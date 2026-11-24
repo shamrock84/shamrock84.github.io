@@ -12,6 +12,9 @@ name: Probe Goodreads RSS + Libby timeline (manual, read-only)
 #   - goodreads_user_id (dispatch input, or the GOODREADS_USER_ID secret):
 #     the number in your Goodreads profile URL. It's public on the profile
 #     anyway, so a plain input is fine.
+#   - GOODREADS_RSS_URL (repository secret, optional but preferred): the
+#     "RSS" link at the bottom of your Goodreads Read shelf page. It carries
+#     a `key`; RUN 2 got 404s without one. The key is redacted in the log.
 #   - LIBBY_TIMELINE_URL (repository secret only): the share link from
 #     Libby's Timeline → Export → Data (json). Anyone with that link can read
 #     the loan history, so it isn't a dispatch input (inputs are shown on the run).
@@ -52,5 +55,6 @@ jobs:
       - name: Probe Goodreads RSS and the Libby timeline link
         env:
           GOODREADS_USER_ID: ${{ inputs.goodreads_user_id || secrets.GOODREADS_USER_ID }}
+          GOODREADS_RSS_URL: ${{ secrets.GOODREADS_RSS_URL }}
           LIBBY_TIMELINE_URL: ${{ secrets.LIBBY_TIMELINE_URL }}
         run: node scripts/probe-books.mjs

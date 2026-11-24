@@ -11,8 +11,10 @@
 // egress proxy rejects both), which is why this is a probe and not code.
 // No credentials, read-only GETs. Either half is skipped when its input is unset.
 //
-// Inputs (env): GOODREADS_USER_ID (the number in your profile URL; a
-// "12345-name" slug is accepted) and LIBBY_TIMELINE_URL (the share link).
+// Inputs (env): GOODREADS_RSS_URL (the RSS link at the bottom of a shelf
+// page, with its `key`; preferred), or GOODREADS_USER_ID (the number in
+// your profile URL, a "12345-name" slug or the profile URL itself), and
+// LIBBY_TIMELINE_URL (the share link).
 // The Libby link is a capability URL (anyone who has it can read your loan
 // history), so the workflow passes it as a secret, not a dispatch input.
 //
@@ -54,13 +56,31 @@
 //   - .csv (text/csv) and .html (text/html) siblings both answer 200.
 //   Still open: does the same link show a borrow or return made after the
 //   export without re-exporting? Re-run after one and compare entry counts.
+//
+// RUN 2 (2026-11-24): Goodreads `list_rss/<id>` with no `key` answered
+// HTTP 404, text/html "Page not found", for all four shelf variants. Libby
+// unchanged (same ETag, 1 entry). The 404 alone can't tell "needs the key",
+// "feed removed" and "wrong id/private" apart, so the probe now takes the
+// full RSS link (GOODREADS_RSS_URL, with its key) and runs two controls:
+// the profile page, and a famous public account's keyless feed.
 
 const UA = 'Mozilla/5.0 (compatible; personal-site-probe/1.0)';
 // Accepts the bare id, a "12345-name" slug, or a whole profile URL
 // (goodreads.com/user/show/12345-name). RUN 1 skipped Goodreads because
 // the secret held something this didn't recognise as an id.
+// GOODREADS_RSS_URL is the "RSS" link from the bottom of a shelf page
+// (list_rss/<id>?key=…&shelf=…). Its id wins, and its `key` is sent on
+// every feed request. The key is never printed (see redact).
+const goodreadsRss = (process.env.GOODREADS_RSS_URL || '').trim();
 const goodreadsRaw = (process.env.GOODREADS_USER_ID || '').trim();
-const goodreadsId = goodreadsRaw.match(/user\/show\/(\d+)/)?.[1] || goodreadsRaw.match(/^\d+/)?.[0] || '';
+const rssMatch = goodreadsRss.match(/list_rss\/(\d+)/);
+const goodreadsKey = goodreadsRss ? (() => { try { return new URL(goodreadsRss).searchParams.get('key') || ''; } catch { return ''; } })() : '';
+const goodreadsId = rssMatch?.[1] || goodreadsRaw.match(/user\/show\/(\d+)/)?.[1] || goodreadsRaw.match(/^\d+/)?.[0] || '';
+const redact = url => (goodreadsKey ? url.replaceAll(goodreadsKey, '<key>') : url);
+// Control account for the keyless feed: user 1, a Goodreads co-founder's
+// long-public profile. If its keyless feed 404s too, the keyless feed is
+// gone for everyone, not just for us.
+const CONTROL_ID = '1';
 const libbyUrl = (process.env.LIBBY_TIMELINE_URL || '').trim();
 
 async function get(url) {
@@ -108,15 +128,38 @@ async function probeGoodreads() {
       : 'GOODREADS_USER_ID not set; skipped.');
     return;
   }
-  const base = `https://www.goodreads.com/review/list_rss/${goodreadsId}`;
+  const root = 'https://www.goodreads.com';
+  const feed = (id, params = {}) => {
+    const u = new URL(`${root}/review/list_rss/${id}`);
+    if (id === goodreadsId && goodreadsKey) u.searchParams.set('key', goodreadsKey);
+    for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+    return u.toString();
+  };
+  console.log(`id ${goodreadsId}, key ${goodreadsKey ? `present (${goodreadsKey.length} chars)` : 'absent'}`);
+
+  // Controls: separate "wrong id / private" from "feed needs a key" from
+  // "feed gone". A profile page that 200s with a sign-in wall is private.
+  console.log('\n=== controls');
+  const controls = [
+    ['profile page', `${root}/user/show/${goodreadsId}`],
+    ['control feed, keyless (user 1, shelf=read)', feed(CONTROL_ID, { shelf: 'read' })],
+  ];
+  if (goodreadsKey) controls.push(['own feed WITHOUT key (shelf=read)', `${root}/review/list_rss/${goodreadsId}?shelf=read`]);
+  for (const [label, url] of controls) {
+    const r = await get(url);
+    if (r.error) { console.log(`${label}: fetch failed: ${r.error}`); continue; }
+    const title = r.body.match(/<title>([\s\S]*?)<\/title>/)?.[1]?.replace(/<!\[CDATA\[|\]\]>/g, '').replace(/\s+/g, ' ').trim();
+    const signIn = /sign_in|sign in to goodreads|this profile is private/i.test(r.body);
+    console.log(`${label}: HTTP ${r.res.status}, ${r.res.headers.get('content-type')}, ${rssItems(r.body).length} items, title "${truncate(title, 80)}"${signIn ? ', mentions sign-in/private' : ''}${r.res.url !== url ? `, redirected to ${redact(r.res.url)}` : ''}`);
+  }
 
   // 1 + 2: each shelf, first page.
   for (const shelf of ['read', 'currently-reading', 'to-read', null]) {
-    const url = shelf ? `${base}?shelf=${shelf}` : base;
-    console.log(`\n=== ${shelf ?? '(no shelf param)'}: ${url}`);
+    const url = feed(goodreadsId, shelf ? { shelf } : {});
+    console.log(`\n=== ${shelf ?? '(no shelf param)'}: ${redact(url)}`);
     const r = await get(url);
     if (r.error) { console.log(`fetch failed: ${r.error}`); continue; }
-    console.log(`HTTP ${r.res.status}  final URL ${r.res.url}`);
+    console.log(`HTTP ${r.res.status}  final URL ${redact(r.res.url)}`);
     console.log(headerSummary(r.res));
     const items = rssItems(r.body);
     if (!items.length) {
@@ -141,9 +184,9 @@ async function probeGoodreads() {
   // 3: page size and pagination on the read shelf.
   console.log('\n=== pagination (shelf=read)');
   const titlesOf = body => rssItems(body).map(i => i.title);
-  const p1 = await get(`${base}?shelf=read&page=1`);
-  const p2 = await get(`${base}?shelf=read&page=2`);
-  const big = await get(`${base}?shelf=read&per_page=200`);
+  const p1 = await get(feed(goodreadsId, { shelf: 'read', page: '1' }));
+  const p2 = await get(feed(goodreadsId, { shelf: 'read', page: '2' }));
+  const big = await get(feed(goodreadsId, { shelf: 'read', per_page: '200' }));
   if (p1.error || p2.error || big.error) {
     console.log(`fetch failed: ${p1.error || p2.error || big.error}`);
     return;
