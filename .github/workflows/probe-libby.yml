@@ -1,0 +1,46 @@
+name: Probe Libby timeline (manual, read-only)
+
+# Deliberately workflow_dispatch ONLY — never add a schedule trigger here, the
+# same rule the other manual workflows follow.
+#
+# Shows what a future myBooks page could read from Libby's Timeline export
+# share link, which is unreachable from the sandbox this repo is edited
+# from. See scripts/probe-libby.mjs's header, which also records why
+# Goodreads isn't probed (its RSS feeds were retired in October 2026).
+#
+# Input: LIBBY_TIMELINE_URL (repository secret only): the share link from
+# Libby's Timeline → Export → Data (json). Anyone with that link can read
+# the loan history, so it isn't a dispatch input (inputs are shown on the
+# run). Skipped when missing.
+#
+# Read-only: up to three GETs.
+on:
+  workflow_dispatch: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      # Blobless + sparse checkout: skips mfl/PSD and images/, which no
+      # workflow here reads. Same five directories everywhere on purpose;
+      # see sync-fantasy-rosters.yml for the reasoning and the numbers.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Probe the Libby timeline link
+        env:
+          LIBBY_TIMELINE_URL: ${{ secrets.LIBBY_TIMELINE_URL }}
+        run: node scripts/probe-libby.mjs
