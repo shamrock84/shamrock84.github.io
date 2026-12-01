@@ -8681,7 +8681,7 @@
 			}
 
 			if (league.scoringError) {
-				card.appendChild(el('div', { class: 'error-box', text: `Showing scores from a previous sync — last update failed: ${league.scoringError}` }));
+				card.appendChild(el('div', { class: 'error-box', text: `Showing earlier scores — latest update failed: ${league.scoringError}` }));
 			}
 
 			if (teams.length === 0) {
@@ -17444,7 +17444,15 @@
 				for (const league of pageData.leagues) {
 					const update = byId.get(league.id);
 					if (!update) continue;
-					league.scoring = update.scoring;
+					// A league that failed THIS poll (MFL connect timeouts come
+					// and go per league during a busy game window) keeps the
+					// last scores it had, from an earlier poll or the snapshot,
+					// and only takes the error: renderScoringCard then shows
+					// those scores under a "latest update failed" note instead
+					// of blanking a live matchup on one bad poll. With nothing
+					// earlier to show, the error stands alone as before.
+					const keepEarlier = !update.scoring && update.scoringError && league.scoring?.teams?.length > 0;
+					if (!keepEarlier) league.scoring = update.scoring;
 					league.scoringError = update.scoringError;
 				}
 
