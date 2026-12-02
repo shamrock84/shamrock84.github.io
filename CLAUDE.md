@@ -55,7 +55,7 @@ The invariants live in `.claude/rules/`, one file per subsystem. Claude Code loa
 | Rules file | Covers | Loads on |
 | --- | --- | --- |
 | `sync.md` | Sync degradation, MFL pacing, seasons, draft freeze, workflow checkout rules | sync scripts, `scripts/lib/`, probes, workflows |
-| `rankings-power.md` | FantasyPros rankings, projections, power ranks, the four sync/page duplicates | sync scripts, `myffl.html` |
+| `rankings-power.md` | FantasyPros rankings, projections, power ranks, the five sync/page duplicates | sync scripts, `myffl.html` |
 | `analytics-waivers.md` | Top Available, merged Analytics cards, exposure, Waivers tab | sync scripts, `myffl.html`, `api/waivers.js` |
 | `history.md` | Brackets, placements, payouts, history backfill | sync scripts, `myffl.html`, backfill workflows |
 | `page.md` | Admin tab, problems digest, Scoring drawer, Watchlist, NFL tab, cron endpoints | `myffl.html`, its `api/` endpoints |

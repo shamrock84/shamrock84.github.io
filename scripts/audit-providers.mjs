@@ -163,16 +163,17 @@ for (const league of leagues) {
 
     let rebuilt;
     if (league.weeklyMedianGame) {
-      // config/leagues.json defines the second game as beating the average;
-      // check which rule the provider's record actually follows.
-      const byAverage = rebuildStandings(weeks, { median: 'average' });
-      const byTopHalf = rebuildStandings(weeks, { median: 'top-half' });
-      const avgOk = standingsAgree(fresh, byAverage);
-      const topOk = standingsAgree(fresh, byTopHalf);
-      rebuilt = topOk && !avgOk ? byTopHalf : byAverage;
-      if (topOk && !avgOk) {
-        findings.push({ league: league.name, check: 'audit.median-rule', severity: 'warn',
-          message: 'The record matches a top-half median game, not the beat-the-average rule config/leagues.json documents and medianResult uses — this league\'s weekResult median may be wrong in close weeks' });
+      // Rebuilt with the rule the code uses (top half wins; medianGameResult).
+      // If the record disagrees but matches beat-the-average instead, say so:
+      // that's the code's rule being wrong for this league, not bad standings.
+      rebuilt = rebuildStandings(weeks, { median: 'top-half' });
+      if (!standingsAgree(fresh, rebuilt)) {
+        const byAverage = rebuildStandings(weeks, { median: 'average' });
+        if (standingsAgree(fresh, byAverage)) {
+          rebuilt = byAverage;
+          findings.push({ league: league.name, check: 'audit.median-rule', severity: 'warn',
+            message: 'The record matches a beat-the-average median game, not the top-half rule medianGameResult uses — this league\'s stored weekResult median can be wrong in lopsided weeks' });
+        }
       }
     } else {
       rebuilt = rebuildStandings(weeks);

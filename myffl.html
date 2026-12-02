@@ -10928,14 +10928,31 @@
 			return { live: out, won, lost };
 		}
 
+		// A weekly-median league's second game: 'W' when my score is in the
+		// top half of the week's scores (mine included), 'L' in the bottom
+		// half, 'T' when level with the dividing line on both sides of it;
+		// null with fewer than two scores. A copy of medianGameResult in
+		// api/_lib/weeklyresults.mjs, where the reasoning lives (why top half
+		// and not the average); test-monday-night-mania.mjs checks the two
+		// agree.
+		function medianGameResult(mine, scores) {
+			if (scores.length < 2) return null;
+			const sorted = [...scores].sort((a, b) => b - a);
+			const half = Math.floor(sorted.length / 2);
+			const above = sorted[half - 1];
+			const below = sorted[half];
+			if (above === below && mine === above) return 'T';
+			return mine >= above ? 'W' : 'L';
+		}
+
 		// Predicted record for the week across every head-to-head matchup of
 		// mine: a win where my win probability is above 50, a loss below it, a
 		// tie at exactly 50. Already-decided matchups count as they stand (100
 		// and 0). A matchup with no win probability falls back to the score
 		// margin, and is left out when that is also unreadable, so the total
 		// can be smaller than the league count. A weekly-median league adds a
-		// second decision (my score against the league average). Returns
-		// "W-L" or "W-L-T".
+		// second decision (medianGameResult: is my score in the top half).
+		// Returns "W-L" or "W-L-T".
 		function predictedWeekRecord(leagues) {
 			let w = 0;
 			let l = 0;
@@ -10958,18 +10975,16 @@
 					else t++;
 				}
 				// A weekly-median league (Scott Fish Bowl) plays a second game off
-				// the same score: above the average of every team's score is a W,
-				// below an L, equal a T. This is the score as it stands, not a
-				// projection, so early in the week it is rough.
+				// the same score, won by the top half of the league. This is the
+				// score as it stands, not a projection, so early in the week it is
+				// rough.
 				if (league.weeklyMedianGame) {
 					const scores = teams.map((x) => Number(x.score));
 					const mineScore = Number(mine.score);
-					if (scores.length > 0 && scores.every(Number.isFinite) && Number.isFinite(mineScore)) {
-						const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
-						if (mineScore > avg) w++;
-						else if (mineScore < avg) l++;
-						else t++;
-					}
+					const median = scores.every(Number.isFinite) && Number.isFinite(mineScore) ? medianGameResult(mineScore, scores) : null;
+					if (median === 'W') w++;
+					else if (median === 'L') l++;
+					else if (median === 'T') t++;
 				}
 			}
 			return t > 0 ? `${w}-${l}-${t}` : `${w}-${l}`;
@@ -10980,8 +10995,8 @@
 		// team (minutesRemaining 0 throughout) and someone has scored: a
 		// provider already showing the new week has full minutes and zeros,
 		// and must not read as a 0-0 tie. { week, result, median } with
-		// 'W'|'L'|'T' values; median only for a weekly-median league (my score
-		// against the average of every team's).
+		// 'W'|'L'|'T' values; median only for a weekly-median league
+		// (medianGameResult).
 		function finalScoringResult(league) {
 			if (league.type === 'draftonly') return null;
 			const teams = league.scoring?.teams || [];
@@ -10999,7 +11014,8 @@
 			const out = { week, result: sign(myScore - oppScore) };
 			if (league.weeklyMedianGame) {
 				const scores = teams.map((t) => Number(t.score));
-				if (scores.every(Number.isFinite)) out.median = sign(myScore - scores.reduce((a, b) => a + b, 0) / scores.length);
+				const median = scores.every(Number.isFinite) ? medianGameResult(myScore, scores) : null;
+				if (median) out.median = median;
 			}
 			return out;
 		}

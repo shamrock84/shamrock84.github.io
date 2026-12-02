@@ -38,6 +38,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { resolveBackup } from '../api/_lib/gametime.mjs';
+import { medianGameResult as moduleMedianGameResult } from '../api/_lib/weeklyresults.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const html = fs.readFileSync(path.join(root, 'myffl.html'), 'utf8');
@@ -621,16 +622,21 @@ const games = { MIA: st('pre'), NYJ: st('in'), KC: st('post') };
 	delete f.scoring.teams[0].winProb;
 	assert.equal(ctx.predictedWeekRecord([w, l, f]), '2-1');
 	assert.match(fullText(ctx.renderMondayNightManiaCard([w, l, f], MONDAY)), /Monday Night Mayhem \(predict 2-1\)/);
-	// A weekly-median league (SFB) adds a second decision: my score against
-	// the average of every team's score as it stands.
+	// A weekly-median league (SFB) adds a second decision: is my score, as it
+	// stands, in the top half of every team's (medianGameResult).
 	const m = lg('4', '120.00', '110.00', [pl('a', 'Tyreek Hill', 'MIA', null)], []);
 	m.scoring.teams[0].winProb = 70;
 	m.weeklyMedianGame = true;
 	m.scoring.teams.push({ franchiseId: '9', teamName: 'Third', score: '200.00', isMe: false });
-	// avg = (120+110+200)/3 = 143.33; mine is below it: W + L.
-	assert.equal(ctx.predictedWeekRecord([m]), '1-1');
-	m.scoring.teams[2].score = '50.00'; // avg 93.33; mine is above: W + W.
+	m.scoring.teams.push({ franchiseId: '10', teamName: 'Fourth', score: '100.00', isMe: false });
+	// 200, 120, 110, 100: mine is second of four, top half: W + W.
 	assert.equal(ctx.predictedWeekRecord([m]), '2-0');
+	// Lopsided: 400 drags the average (182.5) above mine, but I'm still
+	// second of four. Beat-the-average would have said W + L.
+	m.scoring.teams[2].score = '400.00';
+	assert.equal(ctx.predictedWeekRecord([m]), '2-0');
+	m.scoring.teams[3].score = '130.00'; // 400, 130, 120, 110: third of four: W + L.
+	assert.equal(ctx.predictedWeekRecord([m]), '1-1');
 }
 
 {
@@ -717,6 +723,23 @@ const games = { MIA: st('pre'), NYJ: st('in'), KC: st('post') };
 	out.pastWeeklyRolloverCutoff = () => false;
 	setState(out, games);
 	assert.equal(out.renderMondayNightManiaCard([w], TUESDAY), null);
+}
+
+{
+	// The page's medianGameResult is a copy of api/_lib/weeklyresults.mjs's
+	// (the sync's stored weekResult and the weekly push use that one); a
+	// drift would make the card and the stored result disagree about the
+	// same week. Compared on seeded random weeks, with scores coarse enough
+	// that ties at the dividing line come up often.
+	const ctx = makeContext();
+	let seed = 12345;
+	const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+	for (let i = 0; i < 3000; i++) {
+		const n = 1 + Math.floor(rand() * 13);
+		const scores = Array.from({ length: n }, () => Math.round(rand() * 20) * 5);
+		const mine = scores[Math.floor(rand() * n)];
+		assert.equal(ctx.medianGameResult(mine, scores), moduleMedianGameResult(mine, scores), `median game drifted for ${mine} in [${scores}]`);
+	}
 }
 
 console.log('test-monday-night-mania: ok');

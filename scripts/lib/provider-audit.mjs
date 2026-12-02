@@ -23,6 +23,8 @@
 // contradicts itself); `warn` when only the committed snapshot disagrees
 // (it is stale, up to 4h old) or for a diagnostic like a score mismatch.
 
+import { medianGameResult } from '../../api/_lib/weeklyresults.mjs';
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEK_MS = 7 * DAY_MS;
 
@@ -54,12 +56,13 @@ const round2 = (n) => Math.round(n * 100) / 100;
 // (or the provider hasn't scored it) and is skipped rather than recorded
 // as a league of 0-0 ties.
 //
-// median: 'average' | 'top-half' | null. A weeklyMedianGame league plays a
-// second game a week off the same score. config/leagues.json defines it as
-// beating the AVERAGE (which is what medianResult does); Sleeper's own
-// setting is named "league median", which would be the top half. The audit
-// rebuilds both and reports which one the provider's record agrees with,
-// rather than assuming.
+// median: 'top-half' | 'average' | null. A weeklyMedianGame league plays a
+// second game a week off the same score. 'top-half' is the rule the code
+// uses (medianGameResult, shared with medianResult, so the audit checks the
+// real thing). 'average' is the rule the code used to follow until this
+// audit showed Sleeper's records don't; it stays as a diagnostic, so a
+// league that turns out to follow it is named rather than reported as
+// wrong standings.
 export function rebuildStandings(weeks, { median = null } = {}) {
   const table = new Map();
   const row = (id) => {
@@ -93,17 +96,13 @@ export function rebuildStandings(weeks, { median = null } = {}) {
       const avg = all.reduce((s, t) => s + t.points, 0) / all.length;
       for (const t of all) decide(row(t.franchiseId), t.points, avg);
     } else if (median === 'top-half') {
-      // Top half win, bottom half lose; a score level with the dividing line
-      // on both sides of it is a tie for everyone on it.
-      const sorted = all.map((t) => t.points).sort((x, y) => y - x);
-      const half = Math.floor(sorted.length / 2);
-      const above = sorted[half - 1];
-      const below = sorted[half];
+      const scores = all.map((t) => t.points);
       for (const t of all) {
         const r = row(t.franchiseId);
-        if (above === below && t.points === above) r.ties++;
-        else if (t.points >= above) r.wins++;
-        else r.losses++;
+        const result = medianGameResult(t.points, scores);
+        if (result === 'W') r.wins++;
+        else if (result === 'L') r.losses++;
+        else if (result === 'T') r.ties++;
       }
     }
   }

@@ -95,16 +95,40 @@ export function myResult(matchups, franchiseId) {
 }
 
 // The second game of a "weekly median" league (config weeklyMedianGame): the
-// manager's score against the average of every team's score that week, taken
-// over all the matchups so a bye's score still counts toward the average.
-// Same null rule as myResult — a week where nobody has scored isn't a tie.
+// top half of the week's scores win it, the bottom half lose it. NOT "beat
+// the average", which is what this used to do: scripts/audit-providers.mjs
+// rebuilt SFB16's whole season from Sleeper's weekly matchups (2026-12-02)
+// and Sleeper's own record matched the top-half rule in all 12 weeks and
+// the average rule in fewer. The two differ whenever a week is lopsided —
+// one huge score drags the average above the second-best team.
+//
+// `scores` is every team's score that week, mine included, so a bye still
+// counts. With an even count the dividing line falls between the two middle
+// scores; a team level with the line on both sides of it (the two middle
+// scores equal) ties. With an odd count the middle team loses, since it
+// isn't in the top half; no odd-sized median league exists to confirm that
+// against. Fewer than two scores has no median game: null.
+//
+// myffl.html carries a copy (medianGameResult, same name) for the Monday
+// Night Mania card; test-monday-night-mania.mjs checks the two agree.
+export function medianGameResult(mine, scores) {
+  if (scores.length < 2) return null;
+  const sorted = [...scores].sort((a, b) => b - a);
+  const half = Math.floor(sorted.length / 2);
+  const above = sorted[half - 1];
+  const below = sorted[half];
+  if (above === below && mine === above) return 'T';
+  return mine >= above ? 'W' : 'L';
+}
+
+// The manager's median game for one week's matchups. Same null rule as
+// myResult — a week where nobody has scored isn't a tie.
 export function medianResult(matchups, franchiseId) {
   const all = matchups.flatMap((m) => m.teams);
   const me = all.find((t) => t.franchiseId === String(franchiseId));
   if (!me || all.every((t) => t.points === 0)) return null;
-  const avg = all.reduce((sum, t) => sum + t.points, 0) / all.length;
-  const result = me.points > avg ? 'W' : me.points < avg ? 'L' : 'T';
-  return { result, points: me.points, avg };
+  const result = medianGameResult(me.points, all.map((t) => t.points));
+  return result ? { result, points: me.points } : null;
 }
 
 export function recordLabel({ wins, losses, ties }) {
