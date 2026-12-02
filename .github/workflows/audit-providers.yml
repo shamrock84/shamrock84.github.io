@@ -13,15 +13,6 @@ name: Audit Standings vs Providers
 on:
   schedule:
     - cron: '43 14 * * 3'
-  # TEMPORARY: lets the audit run from the feature branch before merge (a
-  # workflow_dispatch workflow can't be dispatched until it's on main).
-  # Remove before merging.
-  push:
-    branches: [claude/youthful-brahmagupta-nemmgx]
-    paths:
-      - scripts/audit-providers.mjs
-      - scripts/lib/provider-audit.mjs
-      - .github/workflows/audit-providers.yml
   workflow_dispatch:
     inputs:
       leagues:

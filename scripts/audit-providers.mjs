@@ -115,12 +115,12 @@ async function readEspn(league) {
 
 async function readSleeper(league) {
   // Public endpoint; playoff_week_start is the first playoff week, so the
-  // regular season is the weeks before it.
+  // regular season is the weeks before it. 0 means no head-to-head playoffs
+  // (seen on SFB16, 2026-12-02), so every settled week is regular season.
   const res = await fetch(`https://api.sleeper.app/v1/league/${league.id}`);
   const lg = res.ok ? await res.json() : null;
-  const start = Number(lg?.settings?.playoff_week_start);
-  const regularSeasonWeeks = start > 1 ? start - 1 : null;
-  if (!regularSeasonWeeks) console.log(`[${league.name}] league fetch ${res.status}, playoff_week_start=${JSON.stringify(lg?.settings?.playoff_week_start)}`);
+  const start = lg?.settings?.playoff_week_start;
+  const regularSeasonWeeks = Number(start) > 1 ? Number(start) - 1 : start === 0 ? 18 : null;
   const fresh = await fetchSleeperStandings(league);
   const readWeek = async (week) => sleeperWeekMatchups(await fetchSleeperWeekMatchups(league, week));
   return { regularSeasonWeeks, fresh, readWeek };

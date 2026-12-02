@@ -4,6 +4,7 @@ paths:
   - "scripts/lib/**"
   - "scripts/push-snapshot.sh"
   - "scripts/check-snapshot.mjs"
+  - "scripts/audit-providers.mjs"
   - "scripts/backfill-*"
   - "scripts/probe-*"
   - ".github/workflows/**"
@@ -32,3 +33,4 @@ paths:
 - **`syntax-check.yml` runs every `scripts/test-*.mjs` in one loop; nothing to register.** What a test pins lives in its own header, not the workflow. `test-set-lineup.mjs` is the one exception (it writes to MFL).
 - **Manual workflows (`probe-*.yml`, `test-set-lineup.yml`, `test-login-endpoint.yml`) are `workflow_dispatch`-only — never add a `schedule`.** They exist because providers are unreachable from a sandbox; a new provider field starts with a probe, not with code assuming it exists.
 - **Snapshot consistency checks flag contradictions, not league state** (`lib/snapshot-checks.mjs`, `test-snapshot-checks.mjs`): W=L, PF=PA, matching ids across blocks, `weekResult` vs live scoring. Roster or lineup legality is the problems digest's job; flagging it here fires on accurate data. The sync's `check-snapshot` job runs them after the push and fails only on `error`. Never a `test-*.mjs` over the real snapshot, which would fail unrelated PRs.
+- **The provider audit rebuilds standings from each week's games** (`audit-providers.mjs`, `lib/provider-audit.mjs`, `test-provider-audit.mjs`; weekly `audit-providers.yml`, read-only). A fresh standings mismatch is an `error`; a snapshot-only one is stale. A settled week read back unscored means "couldn't tell", never a comparison. ESPN's past weeks come from `view=mMatchupScore`.
