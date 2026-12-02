@@ -82,6 +82,7 @@ The invariants live in `.claude/rules/`, one file per subsystem. Claude Code loa
 ```bash
 node --check scripts/fetch-rosters.mjs
 for f in scripts/test-*.mjs; do node "$f"; done   # skip test-set-lineup.mjs (real MFL write)
+node scripts/check-snapshot.mjs                    # consistency of the committed snapshot
 python3 -m http.server 8000                        # open /myffl.html; file:// can't fetch data/
 ```
 
