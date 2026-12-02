@@ -260,6 +260,34 @@ function makeProjectPlayer(values, provider, scoring) {
 const LIVE_SCORING_MFL_INTERVAL_MS = 300;
 setMflRequestInterval(LIVE_SCORING_MFL_INTERVAL_MS);
 
+// Vercel kills this function at maxDuration (30s) and answers the page with a
+// bare 504, which costs every league its scores, ESPN and Sleeper included.
+// MFL makes that easy to reach: a host that doesn't answer costs a 10s connect
+// timeout per request, and an MFL league makes up to three requests in a row
+// (names, rates, liveScoring). Three hung requests used the whole budget on
+// 2026-11-30 (Monday night, production: two polls out of three 504'd).
+// So the handler answers by this deadline with whatever has finished, and a
+// league still waiting on MFL gets an error like any other failed league; the
+// page keeps that league's earlier scores under a "latest update failed" note.
+// The 6s left over covers a cold start and the response itself. Requests still
+// in flight are abandoned, not cancelled; their caches fill if they land on a
+// warm instance.
+let liveScoringDeadlineMs = 24000;
+export function setLiveScoringDeadlineMs(ms) {
+  liveScoringDeadlineMs = ms;
+}
+
+function beforeDeadline(promise, deadlineAt) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`no answer from MFL within ${Math.round(liveScoringDeadlineMs / 1000)}s`)),
+      Math.max(0, deadlineAt - Date.now())
+    );
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 async function getMflCookie(username, password) {
   const age = Date.now() - cache.mflCookieAt;
   if (cache.mflCookie && age < COOKIE_TTL_MS) {
@@ -414,6 +442,7 @@ export default async function handler(req, res) {
     return;
   }
 
+  const deadlineAt = Date.now() + liveScoringDeadlineMs;
   const username = process.env.MFL_USERNAME;
   const password = process.env.MFL_PASSWORD;
   if (!username || !password) {
@@ -453,7 +482,7 @@ export default async function handler(req, res) {
   await Promise.all([
     (async () => {
       try {
-        mflCookie = await getMflCookie(username, password);
+        mflCookie = await beforeDeadline(getMflCookie(username, password), deadlineAt);
       } catch (err) {
         mflLoginError = err.message;
       }
@@ -500,7 +529,8 @@ export default async function handler(req, res) {
     // never pays for it. Null on failure — see getMflPlayerMap.
     (async () => {
       if (mflCookie && anyMflLeague) {
-        mflPlayerMap = await getMflPlayerMap(mflCookie);
+        // Null past the deadline, the same as getMflPlayerMap's own failure.
+        mflPlayerMap = await beforeDeadline(getMflPlayerMap(mflCookie), deadlineAt).catch(() => null);
       }
     })(),
     // The MFL half of the stat-breakdown popover (see mfl/README.md): one
@@ -513,7 +543,7 @@ export default async function handler(req, res) {
     // per-game (see getEspnBoxscore's own try/catch below) so one bad game
     // costs only its own players' breakdowns, never the whole poll.
     (async () => {
-      if (mflCookie && anyMflLeague) mflInjuries = await getMflInjuries(mflCookie);
+      if (mflCookie && anyMflLeague) mflInjuries = await beforeDeadline(getMflInjuries(mflCookie), deadlineAt).catch(() => null);
     })(),
     (async () => {
       if (!mflCookie || !anyMflLeague) return;
@@ -571,7 +601,7 @@ export default async function handler(req, res) {
   const results = await Promise.allSettled(
     leagues
       .filter(hasLiveScoring)
-      .map(async (league) => {
+      .map((league) => beforeDeadline((async () => {
         if (league.provider === 'espn') {
           const projectPlayer = makeProjectPlayer(projections, 'espn', league.scoring);
           const scoring = await fetchEspnScoring(league, nflClocks, projectPlayer, pastRolloverCutoff);
@@ -606,7 +636,7 @@ export default async function handler(req, res) {
           league, mflCookie, franchiseInfo, projectPlayer, mflPlayerMap, mflBoxscoreStatIndex, mflRatesByPosition, nflClocks, mflInjuries
         );
         return { id: league.id, name: league.name, scoring, scoringError: null };
-      })
+      })(), deadlineAt))
   );
 
   const leaguesOut = leagues
@@ -616,6 +646,15 @@ export default async function handler(req, res) {
       if (r.status === 'fulfilled') return r.value;
       return { id: league.id, name: league.name, scoring: null, scoringError: r.reason?.message || 'Unknown error' };
     });
+
+  // A league's failure otherwise exists only in this response, which the page
+  // folds into its cards, so Vercel's runtime logs (one hour on Hobby) held no
+  // trace of an MFL connect timeout when one needed explaining. One line per
+  // poll, and only when something failed.
+  const failed = leaguesOut.filter((l) => l.scoringError);
+  if (failed.length) {
+    console.warn(`live-scoring: ${failed.length}/${leaguesOut.length} leagues failed: ${failed.map((l) => `${l.name} (${l.id}): ${l.scoringError}`).join('; ')}`);
+  }
 
   res.status(200).json({
     generatedAt: new Date().toISOString(),
