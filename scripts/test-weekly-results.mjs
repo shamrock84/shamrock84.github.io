@@ -21,6 +21,7 @@ import {
   sleeperWeekMatchups,
   myResult,
   medianResult,
+  medianGameResult,
   summarize,
   buildMessages,
   PUSHOVER_BODY_LIMIT,
@@ -107,20 +108,41 @@ assert.ok(msgs.every((m) => m.body.length <= PUSHOVER_BODY_LIMIT));
 assert.equal(msgs.map((m) => m.body).join('\n').split('\n').length, 40);
 assert.equal(msgs[1].title, `Week 7: 40-0 overall (2/${msgs.length})`);
 
-// Weekly-median league: second decision vs the average of ALL teams' scores.
+// Weekly-median league: second decision is top half vs bottom half of ALL
+// teams' scores (medianGameResult), not beating the average.
 const med = sleeperWeekMatchups([
   { roster_id: 1, matchup_id: 1, points: 200 },
   { roster_id: 2, matchup_id: 1, points: 180 },
   { roster_id: 3, matchup_id: 2, points: 100 },
   { roster_id: 4, matchup_id: 2, points: 120 },
-]); // average 150
+]);
 assert.equal(medianResult(med, 1).result, 'W');
 assert.equal(medianResult(med, 2).result, 'W');
 assert.equal(medianResult(med, 3).result, 'L');
 assert.equal(medianResult(med, 4).result, 'L');
+assert.deepEqual(medianResult(med, 2), { result: 'W', points: 180 });
+// A lopsided week, where the two rules disagree: 400, 120, 110, 100 averages
+// 182.5, so beat-the-average gives 120 an L, but it is second of four and
+// wins the median game. This is the case the provider audit caught.
+const lopsided = sleeperWeekMatchups([
+  { roster_id: 1, matchup_id: 1, points: 400 },
+  { roster_id: 2, matchup_id: 1, points: 120 },
+  { roster_id: 3, matchup_id: 2, points: 110 },
+  { roster_id: 4, matchup_id: 2, points: 100 },
+]);
+assert.deepEqual([1, 2, 3, 4].map((id) => medianResult(lopsided, id).result), ['W', 'W', 'L', 'L'], 'top half wins, however far ahead the leader is');
+// The dividing line: two middle scores level tie with each other.
+assert.deepEqual([1, 2, 3, 4].map((id) => medianResult(sleeperWeekMatchups([
+  { roster_id: 1, matchup_id: 1, points: 150 }, { roster_id: 2, matchup_id: 1, points: 120 },
+  { roster_id: 3, matchup_id: 2, points: 120 }, { roster_id: 4, matchup_id: 2, points: 90 },
+]), id).result), ['W', 'T', 'T', 'L']);
+assert.equal(medianGameResult(130, [130, 120, 120, 90]), 'W', 'above a level line still wins');
+// Odd count: the middle team is not in the top half.
+assert.deepEqual([30, 20, 10].map((p) => medianGameResult(p, [30, 20, 10])), ['W', 'L', 'L']);
+assert.equal(medianGameResult(10, [10]), null, 'one score has no median game');
 assert.equal(medianResult(med, 9), null, 'not in the week');
 assert.equal(medianResult(sleeperWeekMatchups([{ roster_id: 1, matchup_id: 1, points: 0 }, { roster_id: 2, matchup_id: 1, points: 0 }]), 1), null, 'unscored week');
-assert.equal(medianResult(sleeperWeekMatchups([{ roster_id: 1, matchup_id: 1, points: 100 }, { roster_id: 2, matchup_id: 1, points: 100 }]), 1).result, 'T', 'exactly the average');
+assert.equal(medianResult(sleeperWeekMatchups([{ roster_id: 1, matchup_id: 1, points: 100 }, { roster_id: 2, matchup_id: 1, points: 100 }]), 1).result, 'T', 'level with the dividing line');
 {
   // Both decisions count in the overall record and show as W+L; a bye still gets the median game.
   const { overall, lines } = summarize([
@@ -163,7 +185,7 @@ assert.equal((await call({ week: '99' }, { authorization: 'Bearer s' })).body.se
 
 	assert.equal(weekResultEntry(2026, 11, null), null, 'no result (bye, unscored): nothing stored');
 	assert.deepEqual(weekResultEntry(2026, 11, { result: 'W', points: 120.5, oppPoints: 99 }), { season: '2026', week: 11, result: 'W', points: 120.5, oppPoints: 99 });
-	assert.deepEqual(weekResultEntry('2026', 11, { result: 'L', points: 1, oppPoints: 2 }, { result: 'W', points: 1, avg: 0.5 }).median, { result: 'W' });
+	assert.deepEqual(weekResultEntry('2026', 11, { result: 'L', points: 1, oppPoints: 2 }, { result: 'W', points: 1 }).median, { result: 'W' });
 
 	// Points rounded to the hundredth, on the way in and when carried.
 	const summed = mflWeekMatchups({ weeklyResults: { matchup: { franchise: [

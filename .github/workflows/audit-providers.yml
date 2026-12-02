@@ -1,0 +1,63 @@
+name: Audit Standings vs Providers
+
+# Layer 2 of the accuracy checks (scripts/audit-providers.mjs): rebuilds each
+# head-to-head league's W-L-T/PF/PA from the provider's own weekly results
+# and compares it with the standings the sync reads and the committed
+# snapshot. Read-only; it never commits. Runs in Actions because MFL and
+# Sleeper are unreachable from a sandbox.
+#
+# Weekly, Wednesday afternoon UTC: after the Tuesday 08:00 settle line and
+# MFL's stat corrections, at a minute clear of the sync's 17-past runs.
+# GitHub's scheduler can run late or skip (why the SYNC isn't scheduled
+# here); for a weekly audit a late run costs nothing.
+on:
+  schedule:
+    - cron: '43 14 * * 3'
+  workflow_dispatch:
+    inputs:
+      leagues:
+        description: 'Only these leagues (comma-separated names or ids); blank = every head-to-head league'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+# Its own group, deliberately NOT rosters-data-write: GitHub keeps one pending
+# run per group and cancels the older pending one, so sharing the sync's group
+# could silently drop a queued sync. Overlap with a sync costs only MFL rate
+# limit, which the pacing and the off-minute schedule keep small.
+concurrency:
+  group: provider-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      # Same blobless, sparse checkout as every workflow here; the reasoning
+      # and measurements are in sync-fantasy-rosters.yml.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Audit standings against weekly results
+        env:
+          MFL_USERNAME: ${{ secrets.MFL_USERNAME }}
+          MFL_PASSWORD: ${{ secrets.MFL_PASSWORD }}
+          ESPN_S2: ${{ secrets.ESPN_S2 }}
+          ESPN_SWID: ${{ secrets.ESPN_SWID }}
+          AUDIT_LEAGUES: ${{ inputs.leagues }}
+        run: node scripts/audit-providers.mjs
