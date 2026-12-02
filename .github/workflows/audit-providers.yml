@@ -13,9 +13,6 @@ name: Audit Standings vs Providers
 on:
   schedule:
     - cron: '43 14 * * 3'
-  # TEMPORARY, removed in the next commit: one run from the branch.
-  push:
-    branches: [claude/youthful-brahmagupta-nemmgx]
   workflow_dispatch:
     inputs:
       leagues:
