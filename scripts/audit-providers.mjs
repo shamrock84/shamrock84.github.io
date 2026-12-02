@@ -93,9 +93,23 @@ async function readEspn(league) {
   const settings = await espnGet(league, 'view=mSettings');
   const regularSeasonWeeks = Number(settings?.settings?.scheduleSettings?.matchupPeriodCount) || null;
   const fresh = await fetchEspnStandings(league);
-  // The same request api/weekly-results.js makes. Regular-season matchup
-  // periods are one scoring week each, so period N is week N.
-  const readWeek = async (week) => espnWeekMatchups(await espnGet(league, `view=mScoreboard&scoringPeriodId=${week}`), week);
+  // First run (2026-12-02): `view=mScoreboard&scoringPeriodId=N` alone gave
+  // every past week as unscored, so the whole season's schedule is read
+  // once from view=mMatchupScore, falling back per week to the exact request
+  // the sync's weekResult makes (mScoreboard + mTeam) for any week that comes
+  // back empty. Regular-season matchup periods are one scoring week each, so
+  // period N is week N. Which source answered is logged, to settle it.
+  const season = await espnGet(league, 'view=mMatchupScore').catch(() => null);
+  const readWeek = async (week) => {
+    const fromSeason = espnWeekMatchups(season, week);
+    if (fromSeason.some((m) => m.teams.some((t) => t.points !== 0))) {
+      console.log(`[${league.name}] week ${week}: mMatchupScore`);
+      return fromSeason;
+    }
+    const data = await espnGet(league, `view=mScoreboard&view=mTeam&scoringPeriodId=${week}`);
+    console.log(`[${league.name}] week ${week}: mScoreboard+mTeam (mMatchupScore had ${fromSeason.length} matchups, all unscored)`);
+    return espnWeekMatchups(data, week);
+  };
   return { regularSeasonWeeks, fresh, readWeek };
 }
 
@@ -106,6 +120,7 @@ async function readSleeper(league) {
   const lg = res.ok ? await res.json() : null;
   const start = Number(lg?.settings?.playoff_week_start);
   const regularSeasonWeeks = start > 1 ? start - 1 : null;
+  if (!regularSeasonWeeks) console.log(`[${league.name}] league fetch ${res.status}, playoff_week_start=${JSON.stringify(lg?.settings?.playoff_week_start)}`);
   const fresh = await fetchSleeperStandings(league);
   const readWeek = async (week) => sleeperWeekMatchups(await fetchSleeperWeekMatchups(league, week));
   return { regularSeasonWeeks, fresh, readWeek };
@@ -134,6 +149,17 @@ for (const league of leagues) {
 
     const weeks = [];
     for (let week = 1; week <= lastWeek; week++) weeks.push({ week, matchups: await readWeek(week) });
+
+    // A settled week with no scored game means the read failed, not that the
+    // week went unplayed. Rebuilding without it would report every team as
+    // wrong, so the league is "couldn't tell" instead.
+    const unread = weeks.filter((w) => !w.matchups.some((m) => m.teams.some((t) => t.points !== 0))).map((w) => w.week);
+    if (unread.length) {
+      row.result = 'unreadable';
+      findings.push({ league: league.name, check: 'audit.unreadable', severity: 'warn',
+        message: `No scored games read for settled week(s) ${unread.join(', ')}; standings not compared` });
+      continue;
+    }
 
     let rebuilt;
     if (league.weeklyMedianGame) {
