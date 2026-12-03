@@ -120,6 +120,10 @@
 //   This API request must go to api.myfantasyleague.com" from the league host
 //   (not retried against the generic host — no need once the field was found).
 //   Read by mflBlindBidBalance in providers.mjs.
+// RUN 9 (2026-12-03): a Wise Guys auction (Jayden Daniels) the commissioner
+//   removed by hand still shows on the card. foldMflAuctions closes an auction
+//   only on AUCTION_WON. The RUN 9 section, last, asks what MFL records for a
+//   removal. Findings: pending.
 // RUN 3 (2026-10-01):
 //   - The shipped league-scoped kona_player_info request (A), with or
 //     without scoringPeriodId (B), answered HTTP 400 on both leagues.
@@ -134,7 +138,7 @@ import { fileURLToPath } from 'node:url';
 import {
   mflLogin, mflGet, seasonOf, fetchMflLeagueData, espnGet, setMflRequestInterval, loadPlayerMap,
   fetchMflPendingWaivers, fetchMflActiveAuctions, fetchEspnPendingWaivers, fetchEspnPlayerNames,
-  finishedMflAuctions, MFL_AUCTION_LOOKBACK_DAYS,
+  finishedMflAuctions, activeMflAuctions, MFL_AUCTION_LOOKBACK_DAYS,
 } from './lib/providers.mjs';
 
 setMflRequestInterval(300);
@@ -471,5 +475,72 @@ for (const league of mflTargets.filter((l) => l.type !== 'salarycap')) {
     }
   } catch (err) {
     console.log(`  FAILED: ${err.message}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// RUN 9: A CANCELLED AUCTION. The manager reports Wise Guys' Jayden Daniels
+// auction still on the card after the commissioner removed it by hand.
+// foldMflAuctions closes an auction ONLY on AUCTION_WON, so a removal that
+// writes anything else (or nothing) leaves it open until the 30-day lookback
+// forgets it. This asks what MFL actually records, per Salary Cap league:
+//   1. every transaction type in the window, auction or not, with counts;
+//   2. for every auction the fold calls open, which NON-auction rows touch
+//      that player after its last auction row (type, age, field), and whether
+//      the player is on a roster or in the free-agent pool right now;
+//   3. for Jayden Daniels in Wise Guys, every row of any type naming him.
+// Players other than Daniels show only as letters (A, B, ...); bids and team
+// names are never printed; a franchise shows only as commish/team. Daniels is
+// named because the manager named him and his auction is public to the league.
+// ---------------------------------------------------------------------------
+console.log('\n##### RUN 9: CANCELLED AUCTION #####');
+const daniels = [...playerMap.entries()].filter(([, p]) => /Daniels/.test(p.name) && /Jayden/.test(p.name)).map(([id]) => id);
+console.log(`Jayden Daniels MFL id(s): ${daniels.join(',') || '(not found in player map)'}`);
+const rowTouches = (r, id) => Object.entries(r).filter(([, v]) => typeof v === 'string'
+  && v.split(/[|,_\s]+/).includes(id)).map(([k]) => k);
+const who = (f) => (f == null ? '-' : /^0+$/.test(String(f)) ? 'commish' : 'team');
+const ageH = (ts) => `${((Date.now() / 1000 - Number(ts)) / 3600).toFixed(1)}h ago`;
+for (const league of mflTargets.filter((l) => l.type === 'salarycap')) {
+  console.log(`=== ${league.name} (L=${league.id}) ===`);
+  try {
+    const leagueData = await fetchMflLeagueData(league, cookie);
+    const host = leagueData?.league?.baseURL;
+    const tx = await mflGet(`/export?TYPE=transactions&L=${league.id}&DAYS=${MFL_AUCTION_LOOKBACK_DAYS}&JSON=1`, cookie, seasonOf(league), 1, host);
+    const rows = [].concat(tx?.transactions?.transaction ?? []).map((r) => ({ ...r, ts: Number(r.timestamp) || 0 }))
+      .sort((a, b) => a.ts - b.ts);
+    const byType = {};
+    for (const r of rows) byType[r.type] = (byType[r.type] || 0) + 1;
+    console.log(`  types in ${MFL_AUCTION_LOOKBACK_DAYS} days: ${JSON.stringify(byType)}`);
+    const nonAuctionKeys = new Set();
+    for (const r of rows) if (!String(r.type).startsWith('AUCTION')) Object.keys(r).forEach((k) => nonAuctionKeys.add(`${r.type}.${k}`));
+    console.log(`  non-auction row keys: ${[...nonAuctionKeys].join(', ') || '(none)'}`);
+
+    const rostered = new Set();
+    const rs = await mflGet(`/export?TYPE=rosters&L=${league.id}&JSON=1`, cookie, seasonOf(league), 1, host);
+    for (const f of [].concat(rs?.rosters?.franchise ?? [])) for (const p of [].concat(f.player ?? [])) rostered.add(String(p.id));
+    const fa = new Set();
+    const fr = await mflGet(`/export?TYPE=freeAgents&L=${league.id}&JSON=1`, cookie, seasonOf(league), 1, host);
+    for (const p of [].concat(fr?.freeAgents?.leagueUnit?.player ?? [])) fa.add(String(p.id));
+    console.log(`  rosters read: ${rostered.size} players; free agents read: ${fa.size}${fr?.error ? ` (error ${mask(JSON.stringify(fr.error)).slice(0, 160)})` : ''}`);
+
+    const open = activeMflAuctions(tx);
+    const letters = new Map();
+    const label = (id) => (daniels.includes(id) ? 'DANIELS' : (letters.has(id) || letters.set(id, String.fromCharCode(65 + (letters.size % 26))), letters.get(id)));
+    for (const a of open) {
+      const after = rows.filter((r) => r.ts >= (a.lastBidAt || 0) && !String(r.type).startsWith('AUCTION') && rowTouches(r, a.playerId).length);
+      console.log(`  open ${label(a.playerId)}: nominated ${ageH(a.startedAt)}, last bid ${ageH(a.lastBidAt)}, ends ${a.endsAt ? ageH(a.endsAt) : '?'}, bids ${a.bids}; `
+        + `rostered=${rostered.has(a.playerId)} freeAgent=${fa.has(a.playerId)}; later non-auction rows: `
+        + (after.map((r) => `${r.type}[${rowTouches(r, a.playerId).join('/')}] by ${who(r.franchise)} ${ageH(r.ts)}`).join('; ') || 'none'));
+    }
+    if (league.id === '34850') {
+      for (const id of daniels) {
+        const hits = rows.filter((r) => rowTouches(r, id).length);
+        console.log(`  every row naming Daniels (${hits.length}):`);
+        for (const r of hits) console.log(`    ${r.type} [${rowTouches(r, id).join('/')}] by ${who(r.franchise)} ${ageH(r.ts)} keys=${Object.keys(r).join(',')} masked=${JSON.stringify(shape(r))}`);
+        console.log(`  Daniels rostered=${rostered.has(id)} freeAgent=${fa.has(id)}`);
+      }
+    }
+  } catch (err) {
+    console.log(`  FAILED ${err.message}`);
   }
 }
