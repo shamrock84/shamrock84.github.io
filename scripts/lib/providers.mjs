@@ -3398,16 +3398,32 @@ export async function fetchMflPendingWaivers(league, cookie, leagueData) {
 // page, so the AUCTION_WON row appears whenever somebody next looks. endsAt
 // is therefore the moment bidding closes, not the moment MFL records the
 // result, and a past-due auction legitimately reads "Ending" until then.
+//
+// AN AUCTION CAN ALSO END WITHOUT AN AUCTION_WON. RUN 9 (2026-12-03): a
+// Wise Guys player was dropped (FREE_AGENT "|id,"), nominated and bid on,
+// then the commissioner put him back on a roster — a LOAD_ROSTERS row
+// "id,|" with by_commish — and MFL never wrote AUCTION_WON or any cancel
+// type. Reading only the three AUCTION_* types left him "Ending" for a month.
+// So any later non-auction row whose transaction ADDS the player (the
+// segment before the first '|', the same adds|drops form FREE_AGENT uses)
+// closes his auction: a rostered player cannot be up for auction. Such a
+// close is not a win, so it is not counted in `finished` (RUN 5's timing).
 export const AUCTION_END_HOURS = 24;
 const MFL_AUCTION_TYPES = new Set(['AUCTION_INIT', 'AUCTION_BID', 'AUCTION_WON']);
 function foldMflAuctions(transactionsData) {
   const list = asArray(transactionsData?.transactions?.transaction)
-    .filter((t) => MFL_AUCTION_TYPES.has(t?.type) && typeof t.transaction === 'string')
+    .filter((t) => typeof t?.transaction === 'string')
     .map((t) => ({ ...t, ts: Number(t.timestamp) || 0 }))
     .sort((a, b) => a.ts - b.ts);
   const open = new Map();
   const finished = [];
   for (const t of list) {
+    if (!MFL_AUCTION_TYPES.has(t.type)) {
+      // A roster add (FREE_AGENT, LOAD_ROSTERS, ...) ends any open auction
+      // for the player it adds; see RUN 9 above.
+      for (const id of t.transaction.split('|')[0].split(',')) open.delete(id.trim());
+      continue;
+    }
     const [playerId, amount] = t.transaction.split('|');
     if (!playerId) continue;
     if (t.type === 'AUCTION_WON') {

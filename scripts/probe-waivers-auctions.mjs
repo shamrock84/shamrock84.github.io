@@ -123,7 +123,13 @@
 // RUN 9 (2026-12-03): a Wise Guys auction (Jayden Daniels) the commissioner
 //   removed by hand still shows on the card. foldMflAuctions closes an auction
 //   only on AUCTION_WON. The RUN 9 section, last, asks what MFL records for a
-//   removal. Findings: pending.
+//   removal. FOUND: no AUCTION_WON and no cancel type anywhere in any of the
+//   four leagues' 30-day logs. Daniels' rows were FREE_AGENT "|id," (a drop),
+//   AUCTION_INIT, AUCTION_BID, then 7h later LOAD_ROSTERS "id,|" carrying
+//   by_commish — the commissioner put him back on a roster, and he is on one
+//   now (TYPE=rosters). Every other open auction (nine) was a free agent
+//   with no later non-auction row. foldMflAuctions now closes an auction on
+//   any later row that ADDS the player.
 // RUN 3 (2026-10-01):
 //   - The shipped league-scoped kona_player_info request (A), with or
 //     without scoringPeriodId (B), answered HTTP 400 on both leagues.
