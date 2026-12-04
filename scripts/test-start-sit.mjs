@@ -24,6 +24,11 @@
 //     are listed beside him ("start X (#60; or Y #62, Z #63)"), but only on his
 //     scale, only if they also clear the player being benched, only if they
 //     could take his place legally, at most START_SIT_MAX_OPTIONS, each once;
+//   - free agents (`weeklyFreeAgents`, this week's list from the sync) are
+//     close options under the same tests, except they may rank better than
+//     the pick, which they never replace; listed apart as "FA:", at most
+//     START_SIT_MAX_FA_OPTIONS, only for the lineup's week, never someone on
+//     this roster or whose game has started;
 //   - the dismissal key is the week and who to bench (dismissKey), never the
 //     wording, which moves with every rank wobble and option;
 //   - silent for best ball, draft-only, stale (league.error) rosters, a weekly
@@ -287,6 +292,45 @@ for (const provider of ['espn', 'sleeper']) {
 	assert.equal(k1, k2, 'same week, same player benched: same key');
 	assert.equal(k1, `start-sit:w13:${s[3].id}`);
 	assert.notEqual(key(mfl(s, [p('TE', 60)], { lineupWeek: '14', weeklyEcrWeek: 14 }), '14'), k1, 'a new week is a new decision');
+}
+
+// ---- Free agents as close options ----------------------------------------
+{
+	const fa = (name, position, rank, extra = {}) => ({ name, position, team: 'NYJ', rank, ...extra });
+	const withFa = (players, week = 13) => ({ weeklyFreeAgents: { week, players } });
+	const s = baseStarters(); // flex RB at #80
+	const te = p('TE', 60);
+	const r = advise(mfl(s, [te, p('WR', 62)], withFa([fa('Free Better', 'WR', 50), fa('Free Close', 'RB', 64), fa('Free Far', 'WR', 70), fa('Free Qb', 'QB', 1)])));
+	assert.equal(r.label, `Week 13 ECR: bench ${s[3].name} (#80), start ${te.name} (#60; or WR Player${Number(te.id) + 1} #62; FA: Free Better #50, Free Close #64)`,
+		'a free agent better than the pick is still only an option; one within the margin is listed; one beyond it and a QB are not');
+	assert.match(r.short, /\(or W\. Player\d+; FA F\. Better, F\. Close\)$/);
+
+	// Free agents only, no bench option.
+	const only = advise(mfl(baseStarters(), [p('TE', 60)], withFa([fa('Free Close', 'RB', 63)])));
+	assert.match(only.label, /\(#60; FA: Free Close #63\)$/);
+	// At most two.
+	const many = advise(mfl(baseStarters(), [p('TE', 60)], withFa([fa('A One', 'WR', 55), fa('B Two', 'WR', 56), fa('C Three', 'WR', 57)])));
+	assert.match(many.label, /FA: A One #55, B Two #56\)$/);
+}
+{
+	const fa = (name, position, rank, extra = {}) => ({ name, position, team: 'NYJ', rank, ...extra });
+	const base = () => baseStarters();
+	const pick = () => p('TE', 60);
+	const label = (extra) => advise(mfl(base(), [pick()], extra)).label;
+	assert.ok(!label({ weeklyFreeAgents: { week: 12, players: [fa('Last Week', 'WR', 55)] } }).includes('FA'), 'a list for another week is ignored');
+	const started = advise(mfl(base(), [pick()], { weeklyFreeAgents: { week: 13, players: [fa('Kicked Off', 'WR', 55, { team: 'KC' })] } }), { KC: { state: 'in' } });
+	assert.ok(!started.label.includes('FA'), 'a free agent whose game has started is not offered');
+	// The list can be a day stale: someone since added to this roster is not a free agent.
+	const s = base();
+	s[4].name = 'Now Mine';
+	const stale = advise(mfl(s, [pick()], { weeklyFreeAgents: { week: 13, players: [fa('Now Mine', 'WR', 55)] } }));
+	assert.ok(!stale.label.includes('FA'), 'never someone on this roster');
+	// Free agents never create a row on their own: an optimal lineup stays silent.
+	assert.equal(advise(mfl(base(), [], { weeklyFreeAgents: { week: 13, players: [fa('Great Free', 'WR', 1)] } })), null);
+	// And legality holds: no flex, so a free WR is no option for an RB pick.
+	const noFlex = [p('QB', 10), p('RB', 20), p('RB', 80), p('WR', 15), p('WR', 25), p('WR', 35), p('TE', 40), p('PK', 8), p('Def', 8)];
+	const l = mfl(noFlex, [p('RB', 60)], { startingLineup: '1 QB, 2 RB, 3 WR, 1 TE, 1 PK, 1 Def', weeklyFreeAgents: { week: 13, players: [fa('Free Wr', 'WR', 58), fa('Free Rb', 'RB', 61)] } });
+	assert.match(advise(l).label, /\(#60; FA: Free Rb #61\)$/);
 }
 
 // ---- When it stays silent ------------------------------------------------

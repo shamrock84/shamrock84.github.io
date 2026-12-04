@@ -603,8 +603,47 @@ export async function attachWeeklyRankings(leagues, leagueConfigs, { apiKey, sea
       }
     }
     summary.push(`${league.name}: ${matched} overall + ${positional} positional of ${league.players.length} weekly-ranked (week ${overall.week}, ${scoring})`);
+
+    // This week's best free agents, for the start/sit advice's close options
+    // (startSitRecommendation in myffl.html). Only when the league's full
+    // rosters were read this run (rosteredNames; once a day for MFL/ESPN,
+    // every sync for Sleeper); fetch-rosters.mjs carries the list forward
+    // otherwise, like `available`. Only for leagues that set a lineup.
+    const config = configById.get(league.id) || league;
+    const setsLineup = config.type !== 'draftonly' && !(config.tags || []).includes('BestBall');
+    if (setsLineup && Array.isArray(league.rosteredNames) && league.rosteredNames.length > 0) {
+      const qb = present.has('QB') ? lists.get(`QB|${scoring}`) : null;
+      league.weeklyFreeAgents = {
+        week: overall.week,
+        players: weeklyFreeAgentList(overall, qb && qb.week === overall.week ? qb : null, league.rosteredNames),
+      };
+    }
   }
   return summary;
+}
+
+// A league's weekly free agents: the best-ranked unrostered players on this
+// week's overall list (RB/WR/TE, overall scale) and QB list (rank within QB),
+// as { name, position, team, rank }. The page reads `rank` on the scale its
+// position implies, exactly as it reads weeklyEcr / weeklyPosEcr. K and DST
+// are absent because buildRankingList drops them (WIRE_EXCLUDED_POSITIONS),
+// as the wire does. Rostered is judged by normalized name across every
+// franchise, the same join availableFromPool uses. The list is free agents
+// AND waiver players: nothing here can tell them apart.
+export const WEEKLY_FREE_AGENT_LIMIT = { overall: 10, QB: 3 };
+export function weeklyFreeAgentList(overall, qb, rosteredNames) {
+  const rostered = new Set((rosteredNames || []).map(normalizePlayerName).filter(Boolean));
+  const take = (set, limit) => {
+    const out = [];
+    for (const p of set?.list || []) {
+      if (out.length >= limit) break;
+      const key = normalizePlayerName(p.name);
+      if (!key || rostered.has(key) || p.team === 'FA') continue;
+      out.push({ name: p.name, position: p.position, team: p.team, rank: p.rank });
+    }
+    return out;
+  };
+  return [...take(overall, WEEKLY_FREE_AGENT_LIMIT.overall), ...take(qb, WEEKLY_FREE_AGENT_LIMIT.QB)];
 }
 
 // Attaches a `sleeper` object to every player who appears on FantasyPros'
