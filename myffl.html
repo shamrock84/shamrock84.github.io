@@ -11822,6 +11822,7 @@
 		// checks) the lineup is legal and the game states have been read.
 		const START_SIT_OVERALL_POSITIONS = ['RB', 'WR', 'TE'];
 		const START_SIT_MARGIN = { share: 0.1, floor: { overall: 3, position: 2 } };
+		const START_SIT_MAX_OPTIONS = 3;
 		function startSitMargin(rank, overall) {
 			return Math.max(START_SIT_MARGIN.floor[overall ? 'overall' : 'position'], rank * START_SIT_MARGIN.share);
 		}
@@ -11978,16 +11979,61 @@
 			}
 			for (const pair of pairs) if (!pair[1]) pair[1] = ins.shift();
 
+			// Close options. The call to bench someone can be clear while the
+			// choice of replacement is not: three bench players within a few
+			// places of each other are a coin flip, and naming one alone
+			// overstates it. So each starter-to-be carries the bench players
+			// who are not beaten by him by more than his margin (the same
+			// startSitMargin, scaled by his rank), on the same scale, who
+			// would also clear the player being benched, and who could take
+			// his place in the chosen lineup legally: the same position always,
+			// another flex position only under the same slot rule the lineup
+			// was chosen by. Best first, at most START_SIT_MAX_OPTIONS, each
+			// listed once.
+			const chosenKeys = [...chosen].map((e) => e.key);
+			const legalSwap = (inn, alt) => {
+				if (alt.key === inn.key) return true;
+				if (!flexKeys.includes(inn.key) || !flexKeys.includes(alt.key)) return false;
+				const keys = [...chosenKeys];
+				keys.splice(keys.indexOf(inn.key), 1, alt.key);
+				if (slotList) return startSitSlotsMatch(keys, slotList);
+				if (!bounds) return false;
+				const have = (k) => keys.filter((x) => x === k).length;
+				return flexKeys.every((k) => have(k) >= bounds.get(k).min && have(k) <= bounds.get(k).max);
+			};
+			const offered = new Set();
+			const optionsFor = (out, inn) => {
+				const list = pool
+					.filter((e) => !e.starter && !chosen.has(e) && !offered.has(e) && e.rank != null)
+					.filter((e) => isOverall(e.key) === isOverall(inn.key))
+					.filter((e) => e.rank - inn.rank <= startSitMargin(inn.rank, isOverall(inn.key)))
+					.filter((e) => e.value < out.value && legalSwap(inn, e))
+					.sort(byValue)
+					.slice(0, START_SIT_MAX_OPTIONS);
+				list.forEach((e) => offered.add(e));
+				return list;
+			};
+			const options = pairs.map(([out, inn]) => optionsFor(out, inn));
+
 			const list = (names) => (names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 			const full = (e) => `${e.player.name} (${e.note || rankText(e)})`;
 			const brief = (e) => abbreviatePlayerName(e.player.name, e.player.position);
+			const fullWithOptions = (e, i) => (options[i].length
+				? `${e.player.name} (${rankText(e)}; or ${options[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')})`
+				: full(e));
+			const briefWithOptions = (e, i) => (options[i].length
+				? `${brief(e)} (or ${options[i].map(brief).join(', ')})`
+				: brief(e));
 			const benched = pairs.map(([o]) => o);
 			const started = pairs.map(([, i]) => i);
 			return {
 				kind: 'start-sit',
 				player: null,
-				label: `Week ${wk} ECR: bench ${list(benched.map(full))}, start ${list(started.map(full))}`,
-				short: `Wk ${wk}: bench ${list(benched.map(brief))}, start ${list(started.map(brief))}`,
+				// The decision is who sits, this week; the wording moves with
+				// every rank wobble and alternative, so it can't be the key.
+				dismissKey: `w${wk}:${benched.map((e) => e.player.id).sort().join(',')}`,
+				label: `Week ${wk} ECR: bench ${list(benched.map(full))}, start ${list(started.map(fullWithOptions))}`,
+				short: `Wk ${wk}: bench ${list(benched.map(brief))}, start ${list(started.map(briefWithOptions))}`,
 			};
 		}
 
@@ -12332,9 +12378,11 @@
 		// player (league is the outer key): "injury:16148" dismisses that
 		// player's injury row, not injuries in general. A row with no player
 		// (roster limit, short lineup...) has no finer identity than its
-		// wording, so a changed count raises it afresh.
+		// wording, so a changed count raises it afresh — unless it carries a
+		// `dismissKey`, for a row whose wording changes without the decision
+		// changing (start-sit: the week and who to bench).
 		function digestProblemKey(problem) {
-			return `${problem.kind}:${problem.player ? problem.player.id : problem.label}`;
+			return `${problem.kind}:${problem.dismissKey ?? (problem.player ? problem.player.id : problem.label)}`;
 		}
 
 		// Which rows each coverage family can vouch for; see computeLeagueProblems.

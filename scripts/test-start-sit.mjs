@@ -20,6 +20,12 @@
 //   - unranked players are never moved or suggested; a starter on a bye, at the
 //     injury floor or off the active roster is replaced and labelled why;
 //   - kicked-off players are frozen on both sides;
+//   - close options: bench players within the chosen replacement's own margin
+//     are listed beside him ("start X (#60; or Y #62, Z #63)"), but only on his
+//     scale, only if they also clear the player being benched, only if they
+//     could take his place legally, at most START_SIT_MAX_OPTIONS, each once;
+//   - the dismissal key is the week and who to bench (dismissKey), never the
+//     wording, which moves with every rank wobble and option;
 //   - silent for best ball, draft-only, stale (league.error) rosters, a weekly
 //     list for another week, an illegal lineup, and before game states load.
 //
@@ -218,6 +224,69 @@ for (const provider of ['espn', 'sleeper']) {
 	const k = p('PK', 1);
 	const r = advise(mfl(s, [rb, k]));
 	assert.equal(r.label, `Week 13 ECR: bench ${s[3].name} (#80) and ${s[7].name} (PK8), start ${rb.name} (#50) and ${k.name} (PK1)`);
+}
+
+// ---- Close options -------------------------------------------------------
+{
+	const s = baseStarters(); // flex RB at #80
+	const te = p('TE', 60);
+	const wr = p('WR', 62);
+	const rb = p('RB', 63);
+	const far = p('WR', 67);
+	const r = advise(mfl(s, [far, rb, wr, te]));
+	assert.equal(r.label, `Week 13 ECR: bench ${s[3].name} (#80), start ${te.name} (#60; or ${wr.name} #62, ${rb.name} #63)`, 'options within #60\'s margin of 6, best first; #67 is beyond it');
+	assert.match(r.short, /^Wk 13: bench R\. Player\d+, start T\. Player\d+ \(or W\. Player\d+, R\. Player\d+\)$/);
+}
+{
+	// An option must also clear the benched starter: #75 is close to #70, but
+	// not 8 places better than #80.
+	const s = baseStarters();
+	const te = p('TE', 70);
+	assert.equal(advise(mfl(s, [te, p('WR', 75)])).label, `Week 13 ECR: bench ${s[3].name} (#80), start ${te.name} (#70)`);
+}
+{
+	// An option must be able to take the place legally: no flex, so a close WR
+	// can't stand in for the RB coming in.
+	const s = [p('QB', 10), p('RB', 20), p('RB', 80), p('WR', 15), p('WR', 25), p('WR', 35), p('TE', 40), p('PK', 8), p('Def', 8)];
+	const rb = p('RB', 60);
+	const l = mfl(s, [rb, p('WR', 61)], { startingLineup: '1 QB, 2 RB, 3 WR, 1 TE, 1 PK, 1 Def' });
+	assert.equal(advise(l).label, `Week 13 ECR: bench ${s[2].name} (#80), start ${rb.name} (#60)`);
+	// Like-for-like leagues (no slots, no MFL string) offer only the same position.
+	const sleeper = mfl(s, [rb, p('WR', 61), p('RB', 62)], { provider: 'sleeper', startingLineup: undefined, lineupSize: undefined });
+	assert.match(advise(sleeper).label, /\(#60; or RB Player\d+ #62\)$/);
+}
+{
+	// At most START_SIT_MAX_OPTIONS (3), and never across scales.
+	const s = baseStarters();
+	const te = p('TE', 60);
+	const r = advise(mfl(s, [te, p('WR', 61), p('WR', 62), p('RB', 63), p('TE', 64), p('QB', 11)]));
+	assert.equal((r.label.match(/#6\d/g) || []).length, 4, 'the pick plus three options');
+	assert.ok(!r.label.includes('QB'), 'a QB is never a close option for a flex player');
+	// A positional swap lists positional options only.
+	const qb = p('QB', 4);
+	const q = advise(mfl(baseStarters(), [qb, p('QB', 5), p('WR', 1)]));
+	assert.match(q.label, /and QB Player\d+ \(QB4; or QB Player\d+ QB5\)$/, "the QB pick lists only QB options, the WR pick none");
+}
+{
+	// Two swaps: an option is listed once, under the first pick it fits.
+	const s = baseStarters();
+	s[2].bye = WEEK; // RB #30 on a bye, so two RBs go
+	const a = p('RB', 50);
+	const b = p('RB', 52);
+	const c = p('RB', 53);
+	const r = advise(mfl(s, [a, b, c]));
+	assert.equal((r.label.match(new RegExp(c.name, 'g')) || []).length, 1, 'each option once');
+}
+{
+	// The dismissal key is the week and who sits, so a rank wobble or a new
+	// option does not raise a dismissed row afresh, but next week does.
+	const s = baseStarters();
+	const key = (l, wk = WEEK) => context.digestProblemKey(startSitRecommendation(l, wk, {}));
+	const k1 = key(mfl(s, [p('TE', 60)]));
+	const k2 = key(mfl(s.map((x, n) => (n === 3 ? { ...x, weeklyEcr: 85 } : x)), [p('TE', 58), p('WR', 61)]));
+	assert.equal(k1, k2, 'same week, same player benched: same key');
+	assert.equal(k1, `start-sit:w13:${s[3].id}`);
+	assert.notEqual(key(mfl(s, [p('TE', 60)], { lineupWeek: '14', weeklyEcrWeek: 14 }), '14'), k1, 'a new week is a new decision');
 }
 
 // ---- When it stays silent ------------------------------------------------
