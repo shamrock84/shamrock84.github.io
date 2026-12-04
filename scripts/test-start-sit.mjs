@@ -27,7 +27,9 @@
 //   - free agents (`weeklyFreeAgents`, this week's list from the sync) compete
 //     like bench players and can be the pick ("add and start", with a "roster
 //     full, needs N drops" note when the limit is known), carrying their own
-//     margin as a handicap for the roster move; unpicked, they are close
+//     margin as a handicap for the roster move; a free-agent pick lists bench
+//     players within his margin on those handicapped values as the no-drop
+//     alternative ("or from your bench:"); unpicked, free agents are close
 //     options marked FA (at most START_SIT_MAX_FA_OPTIONS); only for the
 //     lineup's week, never someone on this roster or whose game has started;
 //   - the dismissal key is the week and who to bench (dismissKey), never the
@@ -321,9 +323,16 @@ const withFa = (players, week = 13, extra = {}) => ({ weeklyFreeAgents: { week, 
 	const te = p('TE', 64);
 	const r = advise(mfl(s, [te], withFa([fa('Free Wr', 'WR', 60)])));
 	assert.equal(r.label, `Week 13 ECR: bench ${s[3].name} (#80), start ${te.name} (#64; FA: Free Wr #60)`);
-	// Clearly better than the bench (#55 handicaps to 60.5 < 64): he is the pick.
-	const r2 = advise(mfl(baseStarters(), [p('TE', 64)], withFa([fa('Free Wr', 'WR', 55)])));
-	assert.match(r2.label, /, add and start Free Wr \(#55, FA\)$/);
+	// Better than the bench once handicapped (#55 is 60.5 < 64): he is the
+	// pick, and the bench TE, within his margin (5.5) on those same values,
+	// is shown as the no-drop alternative.
+	const te2 = p('TE', 64);
+	const r2 = advise(mfl(baseStarters(), [te2], withFa([fa('Free Wr', 'WR', 55)])));
+	assert.equal(r2.label.slice(r2.label.indexOf(', add')), `, add and start Free Wr (#55, FA; or from your bench: ${te2.name} #64)`);
+	assert.match(r2.short, /add and start F\. Wr \(FA; or bench T\. Player\d+\)$/);
+	// Far ahead of the bench (#40 is 44, margin 4): no bench alternative.
+	const r3 = advise(mfl(baseStarters(), [p('TE', 64)], withFa([fa('Free Wr', 'WR', 40)])));
+	assert.match(r3.label, /, add and start Free Wr \(#40, FA\)$/);
 }
 {
 	// A starter on a bye with nobody on the bench: the wire fills the hole.
@@ -347,7 +356,7 @@ const withFa = (players, week = 13, extra = {}) => ({ weeklyFreeAgents: { week, 
 {
 	// Close options for a free-agent pick are other free agents.
 	const r = advise(mfl(baseStarters(), [], withFa([fa('Free Wr', 'WR', 50), fa('Other Wr', 'WR', 53), fa('Far Wr', 'WR', 70)])));
-	assert.match(r.label, /add and start Free Wr \(#50, FA; or Other Wr #53\)$/);
+	assert.match(r.label, /add and start Free Wr \(#50, FA; other FA: Other Wr #53\)$/);
 	// At most two free-agent options beside a rostered pick.
 	const many = advise(mfl(baseStarters(), [p('TE', 60)], withFa([fa('A One', 'WR', 61), fa('B Two', 'WR', 62), fa('C Three', 'WR', 63)])));
 	assert.match(many.label, /\(#60; FA: A One #61, B Two #62\)$/);

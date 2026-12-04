@@ -12046,7 +12046,12 @@
 				const list = pool
 					.filter((e) => !e.starter && !e.fa && !chosen.has(e) && !offered.has(e) && e.rank != null)
 					.filter((e) => isOverall(e.key) === isOverall(inn.key))
-					.filter((e) => e.rank - inn.rank <= startSitMargin(inn.rank, isOverall(inn.key)))
+					// Judged on the values the lineup was chosen by: for a
+					// rostered pick that is plain rank; for a free-agent pick it
+					// includes his handicap, so a bench player nearly as good
+					// once the roster move is counted is shown as the no-drop
+					// alternative.
+					.filter((e) => e.value - inn.value <= startSitMargin(inn.rank, isOverall(inn.key)))
 					.filter((e) => e.value < out.value && legalSwap(inn, e))
 					.sort(byValue)
 					.slice(0, START_SIT_MAX_OPTIONS);
@@ -12074,14 +12079,24 @@
 			const full = (e) => `${e.player.name} (${e.note || rankText(e)})`;
 			const brief = (e) => abbreviatePlayerName(e.player.name, e.player.position);
 			const fullWithOptions = (e, i) => {
-				if (e.fa) return `${e.player.name} (${rankText(e)}, FA${faOptions[i].length ? `; or ${faOptions[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}` : ''})`;
+				if (e.fa) {
+					const faParts = [`${rankText(e)}, FA`];
+					if (options[i].length) faParts.push(`or from your bench: ${options[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}`);
+					if (faOptions[i].length) faParts.push(`other FA: ${faOptions[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}`);
+					return `${e.player.name} (${faParts.join('; ')})`;
+				}
 				const parts = [];
 				if (options[i].length) parts.push(`or ${options[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}`);
 				if (faOptions[i].length) parts.push(`FA: ${faOptions[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}`);
 				return parts.length ? `${e.player.name} (${[rankText(e), ...parts].join('; ')})` : full(e);
 			};
 			const briefWithOptions = (e, i) => {
-				if (e.fa) return `${brief(e)} (FA${faOptions[i].length ? `; or ${faOptions[i].map(brief).join(', ')}` : ''})`;
+				if (e.fa) {
+					const faParts = ['FA'];
+					if (options[i].length) faParts.push(`or bench ${options[i].map(brief).join(', ')}`);
+					if (faOptions[i].length) faParts.push(`other FA ${faOptions[i].map(brief).join(', ')}`);
+					return `${brief(e)} (${faParts.join('; ')})`;
+				}
 				const parts = [];
 				if (options[i].length) parts.push(`or ${options[i].map(brief).join(', ')}`);
 				if (faOptions[i].length) parts.push(`FA ${faOptions[i].map(brief).join(', ')}`);
