@@ -11714,24 +11714,37 @@
 		// The total uses `lineupSize` (starters.count, shipped by the sync)
 		// when there is one, since the sum of minimums undercounts whenever a
 		// flex slot exists; without it only the floor is checked, as before.
+		//
+		// ESPN and Sleeper with `startingSlots` (the real slot list, see
+		// startSitRecommendation) get the count checks against the number of
+		// slots, and nothing more. Both drop an empty slot from `starters`
+		// (fetchEspnLineup / fetchSleeperLineup), so "fewer starters than
+		// slots" is exactly an empty slot, the one illegal state either
+		// platform lets a lineup reach: both refuse a player in a slot he
+		// can't fill at the moment it is set. Whether each starter fits a slot
+		// is deliberately NOT checked: the snapshot carries one position per
+		// player, ESPN and Sleeper let some players fill slots for a second
+		// position, and a legal lineup with such a player would be flagged.
+		// Without slots, ESPN is skipped entirely: its startingLineup is
+		// position-level and looser than its real rules (providers.mjs
+		// espnStartingLineupRequirement), fine for the watchlist's backup
+		// picker but not for calling a lineup invalid.
 		function lineupValidityProblems(league, wk) {
-			// ESPN's startingLineup is position-level and looser than its real
-			// slot rules (providers.mjs espnStartingLineupRequirement), good
-			// enough to filter the watchlist's backup picker but not to call a
-			// lineup invalid; ESPN enforces its own slots when one is set.
-			if (league.provider === 'espn') return [];
+			const slotCount = Array.isArray(league.startingSlots) && league.startingSlots.length > 0 ? league.startingSlots.length : null;
+			if (league.provider === 'espn' && slotCount == null) return [];
 			const starters = league.starters;
 			if (!Array.isArray(starters) || starters.length === 0) return [];
 			const problems = [];
 			const push = (label, short) => problems.push({ kind: 'invalid-lineup', player: null, label, short });
 
-			const size = Number.isInteger(league.lineupSize) && league.lineupSize > 0 ? league.lineupSize : null;
+			const size = slotCount ?? (Number.isInteger(league.lineupSize) && league.lineupSize > 0 ? league.lineupSize : null);
 			const floor = size ?? parseLineupMinimums(league.startingLineup);
 			if (floor != null && starters.length < floor) {
 				problems.push({ kind: 'short', player: null, label: `Only ${starters.length} of ${size != null ? '' : 'at least '}${floor} starters set for week ${wk}` });
 			} else if (size != null && starters.length > size) {
 				push(`${starters.length} starters set for week ${wk} — the league starts ${size}`, `${starters.length} starters set for week ${wk} — league starts ${size}`);
 			}
+			if (slotCount != null) return problems;
 
 			const bounds = parseLineupBounds(league.startingLineup);
 			if (!bounds) return problems;
