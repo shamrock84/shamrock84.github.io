@@ -11853,6 +11853,22 @@
 			return keys.every((_, i) => place(i, new Array(slots.length).fill(false)));
 		}
 
+		// What adding `adds` free agents needs, judged like rosterRoomProblems:
+		// ROSTER players against effectiveRosterLimit. Null when no add is
+		// recommended, the roster has room, or the limit is unknown (ESPN and
+		// Sleeper carry none unless one is set in Admin), never a guess. Which
+		// player to drop is the manager's call and never suggested: in a
+		// dynasty league a drop can cost far more than a week's points.
+		function startSitRosterNote(league, adds) {
+			if (!adds) return null;
+			const { size } = effectiveRosterLimit(league);
+			if (!Number.isInteger(size) || size <= 0) return null;
+			const room = size - (league.players || []).filter((p) => p.status === 'ROSTER').length;
+			if (room >= adds) return null;
+			const drops = adds - Math.max(room, 0);
+			return `roster full, needs ${drops} drop${drops === 1 ? '' : 's'}`;
+		}
+
 		function startSitRecommendation(league, wk, games = liveGames) {
 			if (league.error) return null;
 			if (league.type === 'draftonly') return null;
@@ -11905,8 +11921,31 @@
 				const rank = rankOf(p, key);
 				if (rank != null) pool.push({ player: p, key, starter: false, locked: false, value: rank, rank, note: null });
 			}
+			// Free agents (`weeklyFreeAgents`, built by the sync from this week's
+			// lists on the daily roster read) compete like bench players and can
+			// be the pick: "add and start". Only a list for the lineup's own
+			// week; never someone already on this roster (the list can be a day
+			// stale) or whose game has started. Marked FA because one may be
+			// gone already or on waivers, and adding him may need a drop
+			// (startSitRosterNote). That cost is why a free agent carries his
+			// own margin as a handicap (value = rank + startSitMargin), the
+			// mirror of the starter's credit: he must beat a bench player by his
+			// margin, and a starter by both margins together, before a lineup
+			// that needs a roster move beats one that doesn't.
+			const fa = league.weeklyFreeAgents;
+			if (fa && Number(fa.week) === Number(wk) && Array.isArray(fa.players)) {
+				const mine = new Set((league.players || []).map((p) => normalizeName(p.name)));
+				for (const p of fa.players) {
+					if (!p || !p.name || !(Number(p.rank) > 0) || mine.has(normalizeName(p.name)) || playerGameStarted(p, games)) continue;
+					const rank = Number(p.rank);
+					const key = lineupPositionKey(p.position);
+					pool.push({ player: { ...p, id: `fa:${p.name}` }, key, starter: false, locked: false, value: rank + startSitMargin(rank, isOverall(key)), rank, note: null, fa: true });
+				}
+			}
 
-			const byValue = (a, b) => a.value - b.value || (a.starter === b.starter ? 0 : a.starter ? -1 : 1);
+			// Ties go to the starter, then to a player already rostered.
+			const tier = (e) => (e.starter ? 0 : e.fa ? 2 : 1);
+			const byValue = (a, b) => a.value - b.value || tier(a) - tier(b);
 			const startersAt = (keys) => pool.filter((e) => e.starter && keys.includes(e.key)).length;
 			const chosen = new Set();
 			const slotList = Array.isArray(league.startingSlots) && league.startingSlots.length > 0
@@ -12005,7 +12044,7 @@
 			const offered = new Set();
 			const optionsFor = (out, inn) => {
 				const list = pool
-					.filter((e) => !e.starter && !chosen.has(e) && !offered.has(e) && e.rank != null)
+					.filter((e) => !e.starter && !e.fa && !chosen.has(e) && !offered.has(e) && e.rank != null)
 					.filter((e) => isOverall(e.key) === isOverall(inn.key))
 					.filter((e) => e.rank - inn.rank <= startSitMargin(inn.rank, isOverall(inn.key)))
 					.filter((e) => e.value < out.value && legalSwap(inn, e))
@@ -12016,21 +12055,9 @@
 			};
 			const options = pairs.map(([out, inn]) => optionsFor(out, inn));
 
-			// Free agents (`weeklyFreeAgents`, built by the sync from this
-			// week's lists on the daily roster read) pass the same tests as a
-			// bench option, except that one may rank better than the pick: he
-			// is only an option, never the pick, because adding him means a
-			// drop and maybe a waiver claim. Only a list for the lineup's own
-			// week; never someone already on this roster (the list can be a day
-			// stale) or whose game has started. Listed apart, marked FA: they
-			// may already be gone, or on waivers.
-			const fa = league.weeklyFreeAgents;
-			const mine = new Set((league.players || []).map((p) => normalizeName(p.name)));
-			const freeAgents = fa && Number(fa.week) === Number(wk) && Array.isArray(fa.players)
-				? fa.players
-					.filter((p) => p && p.name && Number(p.rank) > 0 && !mine.has(normalizeName(p.name)) && !playerGameStarted(p, games))
-					.map((p) => ({ player: { ...p, id: `fa:${p.name}` }, key: lineupPositionKey(p.position), starter: false, rank: Number(p.rank), value: Number(p.rank), fa: true }))
-				: [];
+			// Free agents not picked are close options under the same tests,
+			// listed apart (at most START_SIT_MAX_FA_OPTIONS) and marked FA.
+			const freeAgents = pool.filter((e) => e.fa && !chosen.has(e));
 			const faOffered = new Set();
 			const faOptions = pairs.map(([out, inn]) => {
 				const picked = freeAgents
@@ -12047,27 +12074,37 @@
 			const full = (e) => `${e.player.name} (${e.note || rankText(e)})`;
 			const brief = (e) => abbreviatePlayerName(e.player.name, e.player.position);
 			const fullWithOptions = (e, i) => {
+				if (e.fa) return `${e.player.name} (${rankText(e)}, FA${faOptions[i].length ? `; or ${faOptions[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}` : ''})`;
 				const parts = [];
 				if (options[i].length) parts.push(`or ${options[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}`);
 				if (faOptions[i].length) parts.push(`FA: ${faOptions[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}`);
 				return parts.length ? `${e.player.name} (${[rankText(e), ...parts].join('; ')})` : full(e);
 			};
 			const briefWithOptions = (e, i) => {
+				if (e.fa) return `${brief(e)} (FA${faOptions[i].length ? `; or ${faOptions[i].map(brief).join(', ')}` : ''})`;
 				const parts = [];
 				if (options[i].length) parts.push(`or ${options[i].map(brief).join(', ')}`);
 				if (faOptions[i].length) parts.push(`FA ${faOptions[i].map(brief).join(', ')}`);
 				return parts.length ? `${brief(e)} (${parts.join('; ')})` : brief(e);
 			};
 			const benched = pairs.map(([o]) => o);
-			const started = pairs.map(([, i]) => i);
+			// Rostered picks are "start", free agents "add and start"; each
+			// keeps its own close options.
+			const started = pairs.map(([, e], i) => [e, i]).filter(([e]) => !e.fa);
+			const added = pairs.map(([, e], i) => [e, i]).filter(([e]) => e.fa);
+			const verbs = (render) => [
+				started.length ? `start ${list(started.map(([e, i]) => render(e, i)))}` : null,
+				added.length ? `add and start ${list(added.map(([e, i]) => render(e, i)))}` : null,
+			].filter(Boolean).join(', ');
+			const note = startSitRosterNote(league, added.length);
 			return {
 				kind: 'start-sit',
 				player: null,
 				// The decision is who sits, this week; the wording moves with
 				// every rank wobble and alternative, so it can't be the key.
 				dismissKey: `w${wk}:${benched.map((e) => e.player.id).sort().join(',')}`,
-				label: `Week ${wk} ECR: bench ${list(benched.map(full))}, start ${list(started.map(fullWithOptions))}`,
-				short: `Wk ${wk}: bench ${list(benched.map(brief))}, start ${list(started.map(briefWithOptions))}`,
+				label: `Week ${wk} ECR: bench ${list(benched.map(full))}, ${verbs(fullWithOptions)}${note ? ` — ${note}` : ''}`,
+				short: `Wk ${wk}: bench ${list(benched.map(brief))}, ${verbs(briefWithOptions)}${note ? ` — ${note}` : ''}`,
 			};
 		}
 
