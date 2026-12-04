@@ -11823,6 +11823,7 @@
 		const START_SIT_OVERALL_POSITIONS = ['RB', 'WR', 'TE'];
 		const START_SIT_MARGIN = { share: 0.1, floor: { overall: 3, position: 2 } };
 		const START_SIT_MAX_OPTIONS = 3;
+		const START_SIT_MAX_FA_OPTIONS = 2;
 		function startSitMargin(rank, overall) {
 			return Math.max(START_SIT_MARGIN.floor[overall ? 'overall' : 'position'], rank * START_SIT_MARGIN.share);
 		}
@@ -12015,15 +12016,48 @@
 			};
 			const options = pairs.map(([out, inn]) => optionsFor(out, inn));
 
+			// Free agents (`weeklyFreeAgents`, built by the sync from this
+			// week's lists on the daily roster read) pass the same tests as a
+			// bench option, except that one may rank better than the pick: he
+			// is only an option, never the pick, because adding him means a
+			// drop and maybe a waiver claim. Only a list for the lineup's own
+			// week; never someone already on this roster (the list can be a day
+			// stale) or whose game has started. Listed apart, marked FA: they
+			// may already be gone, or on waivers.
+			const fa = league.weeklyFreeAgents;
+			const mine = new Set((league.players || []).map((p) => normalizeName(p.name)));
+			const freeAgents = fa && Number(fa.week) === Number(wk) && Array.isArray(fa.players)
+				? fa.players
+					.filter((p) => p && p.name && Number(p.rank) > 0 && !mine.has(normalizeName(p.name)) && !playerGameStarted(p, games))
+					.map((p) => ({ player: { ...p, id: `fa:${p.name}` }, key: lineupPositionKey(p.position), starter: false, rank: Number(p.rank), value: Number(p.rank), fa: true }))
+				: [];
+			const faOffered = new Set();
+			const faOptions = pairs.map(([out, inn]) => {
+				const picked = freeAgents
+					.filter((e) => !faOffered.has(e) && isOverall(e.key) === isOverall(inn.key))
+					.filter((e) => e.rank - inn.rank <= startSitMargin(inn.rank, isOverall(inn.key)))
+					.filter((e) => e.value < out.value && legalSwap(inn, e))
+					.sort(byValue)
+					.slice(0, START_SIT_MAX_FA_OPTIONS);
+				picked.forEach((e) => faOffered.add(e));
+				return picked;
+			});
+
 			const list = (names) => (names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 			const full = (e) => `${e.player.name} (${e.note || rankText(e)})`;
 			const brief = (e) => abbreviatePlayerName(e.player.name, e.player.position);
-			const fullWithOptions = (e, i) => (options[i].length
-				? `${e.player.name} (${rankText(e)}; or ${options[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')})`
-				: full(e));
-			const briefWithOptions = (e, i) => (options[i].length
-				? `${brief(e)} (or ${options[i].map(brief).join(', ')})`
-				: brief(e));
+			const fullWithOptions = (e, i) => {
+				const parts = [];
+				if (options[i].length) parts.push(`or ${options[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}`);
+				if (faOptions[i].length) parts.push(`FA: ${faOptions[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}`);
+				return parts.length ? `${e.player.name} (${[rankText(e), ...parts].join('; ')})` : full(e);
+			};
+			const briefWithOptions = (e, i) => {
+				const parts = [];
+				if (options[i].length) parts.push(`or ${options[i].map(brief).join(', ')}`);
+				if (faOptions[i].length) parts.push(`FA ${faOptions[i].map(brief).join(', ')}`);
+				return parts.length ? `${brief(e)} (${parts.join('; ')})` : brief(e);
+			};
 			const benched = pairs.map(([o]) => o);
 			const started = pairs.map(([, i]) => i);
 			return {

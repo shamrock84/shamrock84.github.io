@@ -2229,6 +2229,7 @@ async function main() {
       // up within four hours rather than at the next daily read.
       league.available = null;
       league.availableAt = null;
+      league.weeklyFreeAgents = null;
       // A half-drafted league's power rank is a ranking of who drafted
       // earliest, so it goes the way the wire does.
       league.power = null;
@@ -2237,6 +2238,12 @@ async function main() {
     } else if (league.available == null) {
       league.available = prev?.available ?? null;
       league.availableAt = prev?.availableAt ?? null;
+    }
+    // This week's free agents (attachWeeklyRankings) ride the same daily
+    // roster read and are carried forward the same way. They carry their own
+    // week, so a carried list for last week is ignored by the page.
+    if (!league.draftInProgress && league.weeklyFreeAgents === undefined) {
+      league.weeklyFreeAgents = prev?.weeklyFreeAgents ?? null;
     }
     // Carried forward on the runs that skip the daily roster read, exactly
     // like `available` — a power object computed this run was assigned above
