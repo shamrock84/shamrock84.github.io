@@ -862,6 +862,17 @@ const rosterLimits = (overrides = {}) => ({ size: 28, taxi: 4, ir: 0, position: 
 	assert.equal(out.stale.length, 0);
 	out = digest(injured());
 	assert.equal(out.rows[0].dismissed, false);
+
+	// The digest is login-only, and the per-league counts are its badges, so
+	// logged out there are none (a badge would point at a strip that isn't there).
+	store.delete('myfflDigestDismissals');
+	context.__injured = injured();
+	vm.runInContext(`pageData = { year: ${YEAR}, leagues: [__injured] };`, context);
+	vm.runInContext('invalidateProblemCounts();', context);
+	assert.deepEqual(JSON.parse(JSON.stringify(context.leagueProblemCounts())), {});
+	vm.runInContext("authToken = 'tok'; invalidateProblemCounts();", context);
+	assert.ok(context.leagueProblemCounts().L1 >= 1, 'logged in, the injured starter counts');
+	vm.runInContext('authToken = null; pageData = null; invalidateProblemCounts();', context);
 }
 
 console.log('test-problems-digest: all assertions passed');
