@@ -1,0 +1,230 @@
+// Start/sit advice in the problems digest — startSitRecommendation in
+// myffl.html, raised by computeLeagueProblems as one gold 'start-sit' row per
+// league: "Week N ECR: bench X, start Y".
+//
+// What is pinned, and why each matters (all of these fail silently):
+//   - the two FantasyPros scales are never compared: RB/WR/TE compete on the
+//     weekly overall rank (`weeklyEcr`), QB/K/DST only within their own
+//     position (`weeklyPosEcr`) and keep their starter count, so a superflex
+//     never gets "start a QB over a WR" off two unrelated numbers;
+//   - only MFL gets the cross-position flex decision (its requirement string
+//     plus lineupSize is the real rule); ESPN and Sleeper get like-for-like
+//     swaps only, which are legal under any slot layout;
+//   - a starter keeps his place unless beaten by MORE than START_SIT_MARGIN
+//     places (10 overall, 4 within a position; a tie keeps him), so coin-flip
+//     neighbours raise nothing;
+//   - unranked players are never moved or suggested; a starter on a bye, at the
+//     injury floor or off the active roster is replaced and labelled why;
+//   - kicked-off players are frozen on both sides;
+//   - silent for best ball, draft-only, stale (league.error) rosters, a weekly
+//     list for another week, an illegal lineup, and before game states load.
+//
+// Same vm approach as test-problems-digest.mjs: the page's real script runs
+// with the browser globals stubbed.
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const html = fs.readFileSync(path.join(root, 'myffl.html'), 'utf8');
+const scriptSource = html.match(/<script>([\s\S]*)<\/script>/)[1];
+
+function fakeElement() {
+	return {
+		value: '', textContent: '', disabled: false, dataset: {}, style: {},
+		classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+		addEventListener() {}, removeEventListener() {},
+		appendChild: (child) => child, removeChild: (child) => child,
+		insertBefore: (child) => child, remove() {}, focus() {}, setAttribute() {},
+		querySelector: () => null, querySelectorAll: () => [], closest: () => null,
+	};
+}
+const context = {
+	console,
+	localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+	setTimeout, clearTimeout, setInterval, clearInterval,
+	document: {
+		addEventListener() {}, getElementById: () => fakeElement(), createElement: () => fakeElement(),
+		createTextNode: () => fakeElement(), querySelector: () => null, querySelectorAll: () => [],
+		visibilityState: 'visible', body: fakeElement(),
+	},
+	window: { addEventListener() {} },
+	fetch: async () => ({ ok: false, status: 503, json: async () => ({}) }),
+};
+vm.createContext(context);
+vm.runInContext(scriptSource, context);
+const { computeLeagueProblems, startSitRecommendation } = context;
+
+const DIGEST_ALERT_KINDS = JSON.parse(scriptSource.match(/DIGEST_ALERT_KINDS = (\[[^\]]*\])/)[1].replace(/'/g, '"'));
+assert.ok(!DIGEST_ALERT_KINDS.includes('start-sit'), 'advice is a gold row, not a red one');
+
+const YEAR = 2026;
+const WEEK = '13';
+let nextId = 1;
+// p('WR', 40) is a healthy active-roster WR ranked #40 this week; QB/PK/Def
+// ranks land in weeklyPosEcr as the sync puts them.
+function p(position, rank, extra = {}) {
+	const id = String(nextId++);
+	const overall = ['RB', 'WR', 'TE'].includes(position);
+	return {
+		id, name: `${position} Player${id}`, position, team: 'BUF', status: 'ROSTER', bye: '7', injuryStatus: null,
+		...(rank == null ? {} : overall ? { weeklyEcr: rank } : { weeklyPosEcr: rank }),
+		...extra,
+	};
+}
+// An MFL dynasty league, one RB/WR/TE flex: 1 QB, 2-3 RB, 2-3 WR, 1-2 TE, 1 PK, 1 Def, 9 starters.
+function mfl(starters, bench, overrides = {}) {
+	return {
+		id: 'L', type: 'dynasty', provider: 'mfl', season: '2026', draftInProgress: false, tags: [],
+		startingLineup: '1 QB, 2-3 RB, 2-3 WR, 1-2 TE, 1 PK, 1 Def', lineupSize: 9,
+		lineupWeek: WEEK, weeklyEcrWeek: Number(WEEK),
+		starters: starters.map((x) => x.id), players: [...starters, ...bench],
+		...overrides,
+	};
+}
+function baseStarters() {
+	return [p('QB', 10), p('RB', 20), p('RB', 30), p('RB', 80), p('WR', 15), p('WR', 25), p('TE', 40), p('PK', 8), p('Def', 8)];
+}
+const advise = (league, games = {}) => startSitRecommendation(league, WEEK, games);
+
+// ---- MFL: the flex is decided across RB/WR/TE ----------------------------
+{
+	const s = baseStarters();
+	const te = p('TE', 60);
+	const r = advise(mfl(s, [te]));
+	assert.equal(r.kind, 'start-sit');
+	assert.equal(r.player, null);
+	assert.equal(r.label, `Week 13 ECR: bench ${s[3].name} (#80), start ${te.name} (#60)`, 'a TE can take the flex RB\'s place');
+	assert.match(r.short, /^Wk 13: bench R\. Player\d+, start T\. Player\d+$/);
+}
+{
+	const s = baseStarters();
+	assert.equal(advise(mfl(s, [p('WR', 70)])), null, 'ten places better is a tie with the margin, and a tie keeps the starter');
+	assert.ok(advise(mfl(s, [p('WR', 69)])), 'eleven places is enough');
+}
+{
+	// No flex: 3 WR fixed. A WR on the bench can't displace an RB.
+	const s = [p('QB', 10), p('RB', 20), p('RB', 90), p('WR', 15), p('WR', 25), p('WR', 35), p('TE', 40), p('PK', 5), p('Def', 5)];
+	const l = mfl(s, [p('WR', 50)], { startingLineup: '1 QB, 2 RB, 3 WR, 1 TE, 1 PK, 1 Def' });
+	assert.equal(advise(l), null, 'a position at its maximum takes no one from another');
+}
+{
+	// The RB minimum holds: the only bench option over the margin is a WR,
+	// but benching an RB would leave one, under the minimum of two.
+	// WR allows up to 4 here, so only the RB minimum stands in the way.
+	const s = [p('QB', 10), p('RB', 20), p('RB', 90), p('WR', 15), p('WR', 25), p('WR', 35), p('TE', 40), p('PK', 5), p('Def', 5)];
+	const wide = { startingLineup: '1 QB, 2-3 RB, 2-4 WR, 1-2 TE, 1 PK, 1 Def' };
+	assert.equal(advise(mfl(s, [p('WR', 50)], wide)), null, 'never under a position\'s minimum');
+	assert.ok(advise(mfl(s, [p('RB', 50)], wide)), 'while an RB for the RB is fine');
+}
+
+// ---- Two scales are never compared ---------------------------------------
+{
+	// Superflex: 1-2 QB. A bench QB ranked QB2 is on a different scale from the
+	// flex WR's overall #80, so the QB count stays as set...
+	const s = [p('QB', 10), p('RB', 20), p('RB', 30), p('WR', 15), p('WR', 25), p('WR', 80), p('TE', 40), p('PK', 5), p('Def', 5)];
+	const sf = { startingLineup: '1-2 QB, 2-3 RB, 2-3 WR, 1-2 TE, 1 PK, 1 Def', tags: ['Superflex'] };
+	const qb2 = p('QB', 2);
+	assert.equal(advise(mfl(s, [qb2], sf)).label, `Week 13 ECR: bench ${s[0].name} (QB10), start ${qb2.name} (QB2)`, 'no QB-for-WR call off two unrelated ranks: the WR at #80 stays');
+	// ...while a QB-for-QB swap is still made, on the positional scale.
+	const better = p('QB', 4);
+	const r = advise(mfl(s, [better], sf));
+	assert.equal(r.label, `Week 13 ECR: bench ${s[0].name} (QB10), start ${better.name} (QB4)`);
+	assert.equal(advise(mfl(s, [p('QB', 6)], sf)), null, 'four positional places only ties the margin');
+}
+{
+	const s = baseStarters();
+	const k = p('PK', 1);
+	assert.match(advise(mfl(s, [k])).label, /bench PK Player\d+ \(PK8\), start PK Player\d+ \(PK1\)$/, 'kickers swap within their own list');
+	const d = p('Def', 1, { position: 'DEF' });
+	assert.match(advise(mfl(s, [d])).label, /\(DEF8\).*\(DEF1\)$/, 'Def and DEF are the same slot');
+}
+
+// ---- ESPN and Sleeper: like-for-like only --------------------------------
+for (const provider of ['espn', 'sleeper']) {
+	const s = baseStarters();
+	const extra = provider === 'sleeper' ? { startingLineup: undefined, lineupSize: undefined } : { lineupSize: undefined };
+	assert.equal(advise(mfl(s, [p('WR', 40)], { provider, ...extra })), null, `${provider}: no cross-position flex call without the real slots`);
+	const rb = p('RB', 40);
+	assert.equal(advise(mfl(s, [rb], { provider, ...extra })).label, `Week 13 ECR: bench ${s[3].name} (#80), start ${rb.name} (#40)`, `${provider}: RB for RB is legal under any slot layout`);
+}
+
+// ---- Who can be moved ----------------------------------------------------
+{
+	const s = baseStarters();
+	s[2].bye = WEEK;
+	const rb = p('RB', 95);
+	assert.match(advise(mfl(s, [rb])).label, /\(bye\), start RB Player\d+ \(#95\)$/, 'a starter on bye goes for any ranked replacement, labelled why');
+	const s2 = baseStarters();
+	s2[2].injuryStatus = 'O';
+	assert.match(advise(mfl(s2, [p('RB', 95)])).label, /\(O\), start/, 'an Out starter is replaced');
+	const s3 = baseStarters();
+	s3[2].injuryStatus = 'Q';
+	assert.equal(advise(mfl(s3, [p('RB', 95)])), null, 'a Questionable starter keeps his rank');
+	const s4 = baseStarters();
+	s4[2].status = 'TAXI_SQUAD';
+	assert.match(advise(mfl(s4, [p('RB', 95)])).label, /\(taxi squad\), start/, 'a taxi player in the lineup is replaced');
+}
+{
+	const s = baseStarters();
+	assert.equal(advise(mfl(s, [p('RB', 40, { injuryStatus: 'D' })])), null, 'a Doubtful bench player is never suggested');
+	assert.ok(advise(mfl(s, [p('RB', 40, { injuryStatus: 'Q' })])), 'a Questionable one can be');
+	assert.equal(advise(mfl(s, [p('RB', 40, { status: 'TAXI_SQUAD' })])), null, 'nor anyone off the active roster');
+	assert.equal(advise(mfl(s, [p('RB', 40, { bye: WEEK })])), null, 'nor anyone on a bye');
+	assert.equal(advise(mfl(s, [p('RB', null)])), null, 'nor anyone the weekly list does not place');
+}
+{
+	const s = baseStarters();
+	delete s[3].weeklyEcr;
+	assert.equal(advise(mfl(s, [p('RB', 40)])), null, 'an unranked healthy starter is kept: we can\'t tell he is worse');
+}
+{
+	const s = baseStarters();
+	s[3].team = 'KC';
+	const games = { KC: { state: 'in' } };
+	assert.equal(advise(mfl(s, [p('RB', 40)]), games), null, 'a starter whose game is under way is frozen');
+	const s2 = baseStarters();
+	assert.equal(advise(mfl(s2, [p('RB', 40, { team: 'KC' })]), { KC: { state: 'post' } }), null, 'so is a bench player whose game has started');
+}
+
+// ---- Two swaps read in matching order ------------------------------------
+{
+	const s = baseStarters();
+	const rb = p('RB', 50);
+	const k = p('PK', 1);
+	const r = advise(mfl(s, [rb, k]));
+	assert.equal(r.label, `Week 13 ECR: bench ${s[3].name} (#80) and ${s[7].name} (PK8), start ${rb.name} (#50) and ${k.name} (PK1)`);
+}
+
+// ---- When it stays silent ------------------------------------------------
+{
+	const s = baseStarters();
+	const bench = [p('RB', 40)];
+	assert.ok(advise(mfl(s, bench)));
+	assert.equal(advise(mfl(s, bench, { tags: ['BestBall'] })), null, 'best ball picks its own lineup');
+	assert.equal(advise(mfl(s, bench, { type: 'draftonly' })), null, 'draft-only has no lineup');
+	assert.equal(advise(mfl(s, bench, { weeklyEcrWeek: 12 })), null, 'last week\'s list is not this week\'s advice');
+	assert.equal(advise(mfl(s, bench, { weeklyEcrWeek: undefined })), null, 'no weekly list, no advice (never the ROS rank)');
+	assert.equal(advise(mfl(s, bench, { error: 'MFL 429' })), null, 'not off a stale fallback roster');
+}
+
+// ---- Through computeLeagueProblems ---------------------------------------
+{
+	const s = baseStarters();
+	const l = mfl(s, [p('RB', 40)]);
+	const kinds = (ps) => [...ps].map((x) => x.kind);
+	assert.deepEqual(kinds(computeLeagueProblems(l, YEAR, {}, true, true)), ['start-sit']);
+	assert.deepEqual(kinds(computeLeagueProblems(l, YEAR, {}, false, true)), [], 'waits for the game states');
+	assert.deepEqual(kinds(computeLeagueProblems(l, YEAR, {}, true, false)), [], 'held before the rollover cutoff like every lineup row');
+	const short = mfl(s.slice(0, 8), [p('RB', 40)]);
+	assert.ok(!kinds(computeLeagueProblems(short, YEAR, {}, true, true)).includes('start-sit'), 'no advice on an illegal lineup');
+	const coverage = { roster: false, lineup: false, players: false };
+	computeLeagueProblems(l, YEAR, {}, true, true, coverage);
+	assert.equal(coverage.players, true);
+	assert.equal(context.digestKindCovered('start-sit', { roster: true, lineup: true, players: false }), false, 'a dismissal is only pruned once game states were read');
+}
+
+console.log('start/sit advice: ok');
