@@ -11821,7 +11821,7 @@
 		// start/sit signal), the roster isn't stale fallback, and (the caller
 		// checks) the lineup is legal and the game states have been read.
 		const START_SIT_OVERALL_POSITIONS = ['RB', 'WR', 'TE'];
-		const START_SIT_MARGIN = { share: 0.15, floor: { overall: 3, position: 2 } };
+		const START_SIT_MARGIN = { share: 0.1, floor: { overall: 3, position: 2 } };
 		function startSitMargin(rank, overall) {
 			return Math.max(START_SIT_MARGIN.floor[overall ? 'overall' : 'position'], rank * START_SIT_MARGIN.share);
 		}

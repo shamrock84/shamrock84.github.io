@@ -14,7 +14,7 @@
 //     slot layout. The slot parsers (espnStartingSlots, sleeperStartingSlots)
 //     are pinned here too, on the real ESPN counts and Sleeper's real layout;
 //   - a starter keeps his place unless beaten by MORE than his margin
-//     (startSitMargin: 15% of his rank, floored at 3 places overall and 2
+//     (startSitMargin: 10% of his rank, floored at 3 places overall and 2
 //     within a position; a tie keeps him), so coin-flip neighbours raise
 //     nothing, and a gap counts for more near the top of a list than deep in it;
 //   - unranked players are never moved or suggested; a starter on a bye, at the
@@ -107,24 +107,24 @@ const advise = (league, games = {}) => startSitRecommendation(league, WEEK, game
 }
 {
 	const s = baseStarters();
-	// The flex RB is #80: margin 12 (15% of 80).
-	assert.equal(advise(mfl(s, [p('WR', 68)])), null, 'twelve places better is a tie with the margin, and a tie keeps the starter');
-	assert.ok(advise(mfl(s, [p('WR', 67)])), 'thirteen places is enough');
+	// The flex RB is #80: margin 8 (10% of 80).
+	assert.equal(advise(mfl(s, [p('WR', 72)])), null, 'eight places better is a tie with the margin, and a tie keeps the starter');
+	assert.ok(advise(mfl(s, [p('WR', 71)])), 'nine places is enough');
 }
 {
 	// The margin scales with the starter's rank, and floors near the top.
 	const flexAt = (rank) => [p('QB', 10), p('RB', 5), p('RB', 10), p('RB', rank), p('WR', 3), p('WR', 8), p('TE', 12), p('PK', 8), p('Def', 8)];
 	assert.ok(advise(mfl(flexAt(20), [p('WR', 16)])), '#20 vs #16: four places clears the floor of 3');
 	assert.equal(advise(mfl(flexAt(20), [p('WR', 17)])), null, '#20 vs #17: three places only ties the floor');
-	assert.equal(advise(mfl(flexAt(120), [p('WR', 102)])), null, '#120 vs #102: eighteen places ties 15% of 120');
-	assert.ok(advise(mfl(flexAt(120), [p('WR', 101)])), '#120 vs #101 is enough');
+	assert.equal(advise(mfl(flexAt(120), [p('WR', 108)])), null, '#120 vs #108: twelve places ties 10% of 120');
+	assert.ok(advise(mfl(flexAt(120), [p('WR', 107)])), '#120 vs #107 is enough');
 	assert.equal(advise(mfl(flexAt(120), [p('WR', 116)])), null, 'the gap that counts at #20 is noise at #120');
-	// Within a position: QB10's margin is the floor of 2, QB40's is 6.
+	// Within a position: QB10's margin is the floor of 2, QB40's is 4.
 	const qbAt = (rank) => [p('QB', rank), ...flexAt(30).slice(1)];
 	assert.equal(advise(mfl(qbAt(10), [p('QB', 8)])), null, 'QB10 vs QB8 ties the floor');
 	assert.ok(advise(mfl(qbAt(10), [p('QB', 7)])), 'QB10 vs QB7 is enough');
-	assert.equal(advise(mfl(qbAt(40), [p('QB', 34)])), null, 'QB40 vs QB34 ties 15% of 40');
-	assert.ok(advise(mfl(qbAt(40), [p('QB', 33)])), 'QB40 vs QB33 is enough');
+	assert.equal(advise(mfl(qbAt(40), [p('QB', 36)])), null, 'QB40 vs QB36 ties 10% of 40');
+	assert.ok(advise(mfl(qbAt(40), [p('QB', 35)])), 'QB40 vs QB35 is enough');
 }
 {
 	// No flex: 3 WR fixed. A WR on the bench can't displace an RB.
