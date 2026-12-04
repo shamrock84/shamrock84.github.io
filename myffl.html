@@ -11714,24 +11714,37 @@
 		// The total uses `lineupSize` (starters.count, shipped by the sync)
 		// when there is one, since the sum of minimums undercounts whenever a
 		// flex slot exists; without it only the floor is checked, as before.
+		//
+		// ESPN and Sleeper with `startingSlots` (the real slot list, see
+		// startSitRecommendation) get the count checks against the number of
+		// slots, and nothing more. Both drop an empty slot from `starters`
+		// (fetchEspnLineup / fetchSleeperLineup), so "fewer starters than
+		// slots" is exactly an empty slot, the one illegal state either
+		// platform lets a lineup reach: both refuse a player in a slot he
+		// can't fill at the moment it is set. Whether each starter fits a slot
+		// is deliberately NOT checked: the snapshot carries one position per
+		// player, ESPN and Sleeper let some players fill slots for a second
+		// position, and a legal lineup with such a player would be flagged.
+		// Without slots, ESPN is skipped entirely: its startingLineup is
+		// position-level and looser than its real rules (providers.mjs
+		// espnStartingLineupRequirement), fine for the watchlist's backup
+		// picker but not for calling a lineup invalid.
 		function lineupValidityProblems(league, wk) {
-			// ESPN's startingLineup is position-level and looser than its real
-			// slot rules (providers.mjs espnStartingLineupRequirement), good
-			// enough to filter the watchlist's backup picker but not to call a
-			// lineup invalid; ESPN enforces its own slots when one is set.
-			if (league.provider === 'espn') return [];
+			const slotCount = Array.isArray(league.startingSlots) && league.startingSlots.length > 0 ? league.startingSlots.length : null;
+			if (league.provider === 'espn' && slotCount == null) return [];
 			const starters = league.starters;
 			if (!Array.isArray(starters) || starters.length === 0) return [];
 			const problems = [];
 			const push = (label, short) => problems.push({ kind: 'invalid-lineup', player: null, label, short });
 
-			const size = Number.isInteger(league.lineupSize) && league.lineupSize > 0 ? league.lineupSize : null;
+			const size = slotCount ?? (Number.isInteger(league.lineupSize) && league.lineupSize > 0 ? league.lineupSize : null);
 			const floor = size ?? parseLineupMinimums(league.startingLineup);
 			if (floor != null && starters.length < floor) {
 				problems.push({ kind: 'short', player: null, label: `Only ${starters.length} of ${size != null ? '' : 'at least '}${floor} starters set for week ${wk}` });
 			} else if (size != null && starters.length > size) {
 				push(`${starters.length} starters set for week ${wk} — the league starts ${size}`, `${starters.length} starters set for week ${wk} — league starts ${size}`);
 			}
+			if (slotCount != null) return problems;
 
 			const bounds = parseLineupBounds(league.startingLineup);
 			if (!bounds) return problems;
@@ -11770,13 +11783,24 @@
 		//     only swaps within itself on `weeklyPosEcr`. In a superflex that
 		//     means "a second QB or a third WR" is left to the manager: no
 		//     number we hold can answer it.
-		// Slot model. MFL's requirement string plus `lineupSize` IS its lineup
-		// rule (per-position ranges and a total), so MFL gets the flex
-		// decision. ESPN's string is looser than its real slots and Sleeper
-		// ships none, so there every position, RB/WR/TE included, keeps its
-		// count and only like-for-like swaps are offered: those are legal under
-		// any slot layout. A cross-position flex call there would need the
-		// real slot list in the snapshot.
+		// Slot model, best source first:
+		//   - `startingSlots` (ESPN and Sleeper; espnStartingSlots /
+		//     sleeperStartingSlots in providers.mjs): one entry per slot, the
+		//     positions it accepts joined by '+'. A lineup is legal when its
+		//     players can be matched one-to-one onto the slots
+		//     (startSitSlotsMatch). The players forced in (locked ones, and the
+		//     fixed-count positions' picks) go first, then RB/WR/TE best first,
+		//     each kept only if the lineup still matches. Sets that can be
+		//     matched onto slots form a matroid, so best-first greedy is the
+		//     optimum, not an approximation. A current lineup that doesn't
+		//     match the slots means the slots or the lineup are stale: silent;
+		//   - MFL's requirement string plus `lineupSize` IS its lineup rule
+		//     (per-position ranges and a total), so the flex is decided against
+		//     the ranges directly;
+		//   - with neither (an ESPN or Sleeper league from before the sync
+		//     shipped slots, or ESPN's looser string alone), every position
+		//     keeps its count and only like-for-like swaps are offered: those
+		//     are legal under any slot layout.
 		// Noise. A starter keeps his place unless a bench player beats him by
 		// more than START_SIT_MARGIN places (the incumbent's rank is credited
 		// by the margin and a tie keeps him), because FantasyPros' neighbouring
@@ -11796,6 +11820,27 @@
 
 		function digestInjuryFlagged(inj) {
 			return !!inj && (INJURY_SETTLED.includes(inj) || DIGEST_ALSO_FLAGGED.includes(inj) || injurySeverityRank(inj) >= injurySeverityRank(DIGEST_INJURY_FLOOR));
+		}
+
+		// Whether players at these positions (lineupPositionKey spelling) can
+		// each take a different slot, every slot an array of the positions it
+		// accepts: bipartite matching by augmenting paths, at lineup sizes
+		// (ten-odd slots) a few hundred steps.
+		function startSitSlotsMatch(keys, slots) {
+			if (keys.length > slots.length) return false;
+			const owner = new Array(slots.length).fill(-1);
+			const place = (i, seen) => {
+				for (let j = 0; j < slots.length; j++) {
+					if (seen[j] || !slots[j].includes(keys[i])) continue;
+					seen[j] = true;
+					if (owner[j] < 0 || place(owner[j], seen)) {
+						owner[j] = i;
+						return true;
+					}
+				}
+				return false;
+			};
+			return keys.every((_, i) => place(i, new Array(slots.length).fill(false)));
 		}
 
 		function startSitRecommendation(league, wk, games = liveGames) {
@@ -11854,8 +11899,14 @@
 			const byValue = (a, b) => a.value - b.value || (a.starter === b.starter ? 0 : a.starter ? -1 : 1);
 			const startersAt = (keys) => pool.filter((e) => e.starter && keys.includes(e.key)).length;
 			const chosen = new Set();
-			const bounds = league.provider === 'espn' ? null : parseLineupBounds(league.startingLineup);
-			const flexKeys = bounds ? START_SIT_OVERALL_POSITIONS.filter((k) => bounds.has(k)) : [];
+			const slotList = Array.isArray(league.startingSlots) && league.startingSlots.length > 0
+				? league.startingSlots.map((slot) => String(slot).split('+').map(lineupPositionKey))
+				: null;
+			if (slotList && !startSitSlotsMatch(pool.filter((e) => e.starter).map((e) => e.key), slotList)) return null;
+			const bounds = slotList || league.provider === 'espn' ? null : parseLineupBounds(league.startingLineup);
+			const flexKeys = slotList
+				? START_SIT_OVERALL_POSITIONS.filter((k) => slotList.some((slot) => slot.includes(k)))
+				: bounds ? START_SIT_OVERALL_POSITIONS.filter((k) => bounds.has(k)) : [];
 
 			// Fixed-count positions: keep the count, pick the best within.
 			for (const key of new Set(pool.map((e) => e.key))) {
@@ -11867,10 +11918,24 @@
 				group.filter((e) => !e.locked).sort(byValue).slice(0, n - locked.length).forEach((e) => chosen.add(e));
 			}
 
-			// RB/WR/TE under MFL's ranges: locked first, each position up to its
-			// minimum with its own best, then the remaining slots to the best
-			// player whose position is still under its maximum.
-			if (flexKeys.length > 0) {
+			// RB/WR/TE onto the real slots: best first, kept while it matches.
+			if (slotList && flexKeys.length > 0) {
+				let left = startersAt(flexKeys);
+				const keys = [];
+				const take = (e) => { chosen.add(e); left--; };
+				pool.filter((e) => e.locked && flexKeys.includes(e.key)).forEach(take);
+				chosen.forEach((e) => keys.push(e.key));
+				for (const e of pool.filter((x) => flexKeys.includes(x.key) && !chosen.has(x)).sort(byValue)) {
+					if (left <= 0) break;
+					if (!startSitSlotsMatch([...keys, e.key], slotList)) continue;
+					keys.push(e.key);
+					take(e);
+				}
+				if (left > 0) return null;
+			} else if (bounds && flexKeys.length > 0) {
+				// RB/WR/TE under MFL's ranges: locked first, each position up to
+				// its minimum with its own best, then the remaining slots to the
+				// best player whose position is still under its maximum.
 				let slots = startersAt(flexKeys);
 				const count = new Map(flexKeys.map((k) => [k, 0]));
 				const take = (e) => { chosen.add(e); count.set(e.key, count.get(e.key) + 1); slots--; };

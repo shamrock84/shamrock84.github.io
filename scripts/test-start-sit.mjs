@@ -7,9 +7,12 @@
 //     weekly overall rank (`weeklyEcr`), QB/K/DST only within their own
 //     position (`weeklyPosEcr`) and keep their starter count, so a superflex
 //     never gets "start a QB over a WR" off two unrelated numbers;
-//   - only MFL gets the cross-position flex decision (its requirement string
-//     plus lineupSize is the real rule); ESPN and Sleeper get like-for-like
-//     swaps only, which are legal under any slot layout;
+//   - the flex is decided against the real slots where the snapshot has them
+//     (`startingSlots`, ESPN and Sleeper: a lineup is legal when its players
+//     match one-to-one onto slots), else against MFL's requirement string plus
+//     lineupSize; with neither, only like-for-like swaps, legal under any
+//     slot layout. The slot parsers (espnStartingSlots, sleeperStartingSlots)
+//     are pinned here too, on the real ESPN counts and Sleeper's real layout;
 //   - a starter keeps his place unless beaten by MORE than START_SIT_MARGIN
 //     places (10 overall, 4 within a position; a tie keeps him), so coin-flip
 //     neighbours raise nothing;
@@ -27,6 +30,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { espnStartingSlots, sleeperStartingSlots } from './lib/providers.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const html = fs.readFileSync(path.join(root, 'myffl.html'), 'utf8');
@@ -225,6 +229,64 @@ for (const provider of ['espn', 'sleeper']) {
 	computeLeagueProblems(l, YEAR, {}, true, true, coverage);
 	assert.equal(coverage.players, true);
 	assert.equal(context.digestKindCovered('start-sit', { roster: true, lineup: true, players: false }), false, 'a dismissal is only pruned once game states were read');
+}
+
+// ---- The real slot list (ESPN and Sleeper) -------------------------------
+// Real counts from probe-espn-lineup-slot-counts.mjs RUN 1, as in
+// test-espn-lineup-requirement.mjs.
+const counts = (o) => ({ lineupSlotCounts: Object.fromEntries(Array.from({ length: 25 }, (_, i) => [String(i), o[i] || 0])) });
+const LHF = espnStartingSlots(counts({ 0: 1, 2: 2, 5: 2, 16: 1, 17: 1, 20: 7, 21: 1, 23: 1 }));
+assert.deepEqual([...LHF], ['QB', 'RB', 'RB', 'WR+TE', 'WR+TE', 'Def', 'PK', 'RB+WR+TE'], 'one entry per slot, bench and IR left out, ordered by slot id');
+const OTHER = espnStartingSlots(counts({ 0: 1, 2: 2, 4: 2, 6: 1, 16: 1, 17: 1, 20: 6, 23: 1 }));
+assert.deepEqual([...OTHER], ['QB', 'RB', 'RB', 'WR', 'WR', 'TE', 'Def', 'PK', 'RB+WR+TE']);
+assert.equal(espnStartingSlots(counts({ 0: 1, 8: 1 })), null, 'an unknown slot id (IDP) is null, never a partial list');
+assert.equal(espnStartingSlots(undefined), null);
+// probe-live-scoring-players.mjs RUN 1: the Sleeper league is 8 FLEX + 2 SUPER_FLEX.
+const SFB = sleeperStartingSlots([...Array(8).fill('FLEX'), 'SUPER_FLEX', 'SUPER_FLEX', 'BN', 'BN', 'IR', 'TAXI']);
+assert.deepEqual([...SFB], [...Array(8).fill('RB+WR+TE'), 'QB+RB+WR+TE', 'QB+RB+WR+TE'], 'bench, IR and taxi are not lineup slots');
+assert.deepEqual([...sleeperStartingSlots(['QB', 'K', 'DEF', 'WRRB_FLEX', 'REC_FLEX'])], ['QB', 'K', 'DEF', 'WR+RB', 'WR+TE']);
+assert.equal(sleeperStartingSlots(['QB', 'DL']), null, 'an IDP slot is null');
+assert.equal(sleeperStartingSlots(undefined), null);
+
+{
+	// LHF: QB, 2 RB, 2 WR/TE, FLEX, D/ST, K, with an RB in the flex. A bench WR
+	// now gets the flex call that the requirement string alone couldn't give.
+	const s = [p('QB', 10), p('RB', 20), p('RB', 30), p('WR', 15), p('WR', 25), p('RB', 80), p('PK', 8), p('Def', 8)];
+	const espn = { provider: 'espn', startingLineup: '1 QB, 2-3 RB, 0-3 WR, 0-3 TE, 1 PK, 1 Def', lineupSize: undefined, startingSlots: LHF };
+	const wr = p('WR', 40);
+	assert.equal(advise(mfl(s, [wr], espn)).label, `Week 13 ECR: bench ${s[5].name} (#80), start ${wr.name} (#40)`, 'ESPN flex decided on the real slots');
+	assert.equal(advise(mfl(s, [p('WR', 40)], { ...espn, startingSlots: undefined })), null, 'without slots: like-for-like only, as before');
+	// The RB minimum is real here: no third WR can push out a dedicated RB.
+	const s2 = [p('QB', 10), p('RB', 20), p('RB', 90), p('WR', 15), p('WR', 25), p('WR', 35), p('PK', 8), p('Def', 8)];
+	assert.equal(advise(mfl(s2, [p('WR', 50)], espn)), null, 'two RB slots take only RBs');
+	assert.ok(advise(mfl(s2, [p('RB', 50)], espn)), 'an RB for the RB is fine');
+}
+{
+	// No flex at all: a WR can never replace an RB, however good.
+	const s = [p('QB', 10), p('RB', 20), p('RB', 80), p('WR', 5), p('WR', 8), p('TE', 40), p('PK', 8), p('Def', 8)];
+	const slots = ['QB', 'RB', 'RB', 'WR', 'WR', 'TE', 'PK', 'Def'];
+	assert.equal(advise(mfl(s, [p('WR', 1)], { provider: 'espn', startingSlots: slots })), null);
+	// A lineup the slots can't hold (stale slots, or stale lineup) gets no advice.
+	const twoTe = [p('QB', 10), p('RB', 20), p('RB', 80), p('WR', 15), p('TE', 25), p('TE', 40), p('PK', 8), p('Def', 8)];
+	assert.equal(advise(mfl(twoTe, [p('RB', 30)], { provider: 'espn', startingSlots: slots })), null, 'a current lineup that does not match the slots is not judged');
+}
+{
+	// Sleeper SFB: 8 FLEX + 2 SUPER_FLEX, players spelled K/DEF where they exist.
+	const sleeper = { provider: 'sleeper', startingLineup: undefined, lineupSize: undefined, startingSlots: SFB };
+	const s = [p('QB', 10), p('QB', 20), p('RB', 15), p('RB', 25), p('RB', 35), p('RB', 72), p('WR', 10), p('WR', 12), p('TE', 65), p('RB', 21)];
+	const te = p('TE', 30);
+	assert.equal(advise(mfl(s, [te], sleeper)).label, `Week 13 ECR: bench ${s[5].name} (#72), start ${te.name} (#30)`, 'any RB/WR/TE fills a FLEX');
+	// One QB set and a WR in the second superflex: the QB count is kept, since
+	// a bench QB2 against an overall #72 is two different scales.
+	const oneQb = [p('QB', 10), p('WR', 72), p('RB', 15), p('RB', 25), p('RB', 35), p('RB', 40), p('WR', 10), p('WR', 12), p('TE', 65), p('RB', 21)];
+	assert.equal(advise(mfl(oneQb, [p('QB', 2)], sleeper)).label.includes('QB10'), true, 'a QB-for-QB swap is still made');
+	assert.equal(advise(mfl(oneQb, [p('QB', 2)], sleeper)).label.includes('#72'), false, 'the superflex WR is never swapped for a QB');
+}
+{
+	const k = (rank) => p('K', rank);
+	const s = [p('QB', 10), p('RB', 20), k(8), p('DEF', 8)];
+	const better = k(1);
+	assert.match(advise(mfl(s, [better], { provider: 'sleeper', startingSlots: sleeperStartingSlots(['QB', 'RB', 'K', 'DEF']) })).label, /\(PK8\), start .*\(PK1\)$/, 'K and DEF spelling matches on both sides');
 }
 
 console.log('start/sit advice: ok');
