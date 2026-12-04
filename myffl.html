@@ -12081,7 +12081,7 @@
 			const fullWithOptions = (e, i) => {
 				if (e.fa) {
 					const faParts = [`${rankText(e)}, FA`];
-					if (options[i].length) faParts.push(`or from your bench: ${options[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}`);
+					if (options[i].length) faParts.push(`or from your roster: ${options[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}`);
 					if (faOptions[i].length) faParts.push(`other FA: ${faOptions[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}`);
 					return `${e.player.name} (${faParts.join('; ')})`;
 				}
@@ -12093,7 +12093,7 @@
 			const briefWithOptions = (e, i) => {
 				if (e.fa) {
 					const faParts = ['FA'];
-					if (options[i].length) faParts.push(`or bench ${options[i].map(brief).join(', ')}`);
+					if (options[i].length) faParts.push(`or roster ${options[i].map(brief).join(', ')}`);
 					if (faOptions[i].length) faParts.push(`other FA ${faOptions[i].map(brief).join(', ')}`);
 					return `${brief(e)} (${faParts.join('; ')})`;
 				}

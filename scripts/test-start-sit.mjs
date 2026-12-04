@@ -29,7 +29,7 @@
 //     full, needs N drops" note when the limit is known), carrying their own
 //     margin as a handicap for the roster move; a free-agent pick lists bench
 //     players within his margin on those handicapped values as the no-drop
-//     alternative ("or from your bench:"); unpicked, free agents are close
+//     alternative ("or from your roster:"); unpicked, free agents are close
 //     options marked FA (at most START_SIT_MAX_FA_OPTIONS); only for the
 //     lineup's week, never someone on this roster or whose game has started;
 //   - the dismissal key is the week and who to bench (dismissKey), never the
@@ -328,8 +328,8 @@ const withFa = (players, week = 13, extra = {}) => ({ weeklyFreeAgents: { week, 
 	// is shown as the no-drop alternative.
 	const te2 = p('TE', 64);
 	const r2 = advise(mfl(baseStarters(), [te2], withFa([fa('Free Wr', 'WR', 55)])));
-	assert.equal(r2.label.slice(r2.label.indexOf(', add')), `, add and start Free Wr (#55, FA; or from your bench: ${te2.name} #64)`);
-	assert.match(r2.short, /add and start F\. Wr \(FA; or bench T\. Player\d+\)$/);
+	assert.equal(r2.label.slice(r2.label.indexOf(', add')), `, add and start Free Wr (#55, FA; or from your roster: ${te2.name} #64)`);
+	assert.match(r2.short, /add and start F\. Wr \(FA; or roster T\. Player\d+\)$/);
 	// Far ahead of the bench (#40 is 44, margin 4): no bench alternative.
 	const r3 = advise(mfl(baseStarters(), [p('TE', 64)], withFa([fa('Free Wr', 'WR', 40)])));
 	assert.match(r3.label, /, add and start Free Wr \(#40, FA\)$/);
