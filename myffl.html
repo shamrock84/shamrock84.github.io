@@ -11755,6 +11755,169 @@
 			return problems;
 		}
 
+		// ---- Start/sit from this week's ECR --------------------------------
+		// One gold row per league when this week's FantasyPros ECR says a
+		// different legal lineup is clearly better than the one set: "bench X,
+		// start Y" in a single sentence. Pinned by test-start-sit.mjs.
+		//
+		// Scales. The weekly overall list ranks RB/WR/TE only; QB, K and DST
+		// carry a rank within their own position (attachWeeklyRankings in
+		// fantasypros.mjs). The two are never compared (the watchlist's tier
+		// rule, for the same reason), so:
+		//   - RB/WR/TE compete with each other on `weeklyEcr`, which is what
+		//     lets the flex slot be decided;
+		//   - every other position keeps the NUMBER of starters it has now and
+		//     only swaps within itself on `weeklyPosEcr`. In a superflex that
+		//     means "a second QB or a third WR" is left to the manager: no
+		//     number we hold can answer it.
+		// Slot model. MFL's requirement string plus `lineupSize` IS its lineup
+		// rule (per-position ranges and a total), so MFL gets the flex
+		// decision. ESPN's string is looser than its real slots and Sleeper
+		// ships none, so there every position, RB/WR/TE included, keeps its
+		// count and only like-for-like swaps are offered: those are legal under
+		// any slot layout. A cross-position flex call there would need the
+		// real slot list in the snapshot.
+		// Noise. A starter keeps his place unless a bench player beats him by
+		// more than START_SIT_MARGIN places (the incumbent's rank is credited
+		// by the margin and a tie keeps him), because FantasyPros' neighbouring
+		// ranks are coin flips and the digest's failure mode is noise. Nothing
+		// is said about a player the list can't place: an unranked healthy
+		// starter is kept, an unranked bench player is never suggested (on a
+		// bye, or a name the join missed: we can't tell which). A starter on a
+		// bye, at the injury floor, or off the active roster counts as worst,
+		// so the row names his replacement next to the row saying why.
+		// Players whose game has started can't move, either way.
+		// Silent unless: the league isn't best ball or draft-only, the weekly
+		// list is for the lineup's own week (never the ROS rank, which is no
+		// start/sit signal), the roster isn't stale fallback, and (the caller
+		// checks) the lineup is legal and the game states have been read.
+		const START_SIT_OVERALL_POSITIONS = ['RB', 'WR', 'TE'];
+		const START_SIT_MARGIN = { overall: 10, position: 4 };
+
+		function digestInjuryFlagged(inj) {
+			return !!inj && (INJURY_SETTLED.includes(inj) || DIGEST_ALSO_FLAGGED.includes(inj) || injurySeverityRank(inj) >= injurySeverityRank(DIGEST_INJURY_FLOOR));
+		}
+
+		function startSitRecommendation(league, wk, games = liveGames) {
+			if (league.error) return null;
+			if (league.type === 'draftonly') return null;
+			if (Array.isArray(league.tags) && league.tags.includes('BestBall')) return null;
+			if (league.weeklyEcrWeek == null || Number(league.weeklyEcrWeek) !== Number(wk)) return null;
+			const starterIds = (league.starters || []).map(String);
+			if (starterIds.length === 0) return null;
+			const byId = new Map((league.players || []).map((p) => [String(p.id), p]));
+			const starting = new Set(starterIds);
+
+			const isOverall = (key) => START_SIT_OVERALL_POSITIONS.includes(key);
+			const rankOf = (p, key) => {
+				const r = Number(isOverall(key) ? p.weeklyEcr : p.weeklyPosEcr);
+				return Number.isFinite(r) && r > 0 ? r : null;
+			};
+			const rankText = (e) => (isOverall(e.key) ? `#${e.rank}` : `${e.key}${e.rank}`);
+			// Why a starter must go whatever the ranks say, or null.
+			const deadReason = (p) => {
+				if (p.status && !DIGEST_STARTABLE_STATUSES.includes(p.status)) {
+					return ((STATUS_GROUPS.find((g) => g.key === p.status) || {}).label || p.status).toLowerCase();
+				}
+				if (digestInjuryFlagged(p.injuryStatus)) return p.injuryStatus;
+				if (Number(p.bye) > 0 && Number(p.bye) === Number(wk)) return 'bye';
+				return null;
+			};
+
+			// Every player who could be in the lineup: { player, key, starter,
+			// locked, value, rank, note }. Lower value is better.
+			const pool = [];
+			for (const id of starterIds) {
+				const p = byId.get(id);
+				if (!p) return null;
+				const key = lineupPositionKey(p.position);
+				const entry = { player: p, key, starter: true, locked: false, value: Infinity, rank: null, note: null };
+				const kickedOff = playerGameStarted(p, games);
+				const dead = kickedOff ? null : deadReason(p);
+				if (kickedOff) entry.locked = true;
+				else if (dead) entry.note = dead;
+				else {
+					entry.rank = rankOf(p, key);
+					if (entry.rank == null) entry.locked = true;
+					else entry.value = entry.rank - START_SIT_MARGIN[isOverall(key) ? 'overall' : 'position'];
+				}
+				pool.push(entry);
+			}
+			for (const p of league.players || []) {
+				if (starting.has(String(p.id))) continue;
+				if ((p.status || 'ROSTER') !== 'ROSTER' || playerGameStarted(p, games) || deadReason(p)) continue;
+				const key = lineupPositionKey(p.position);
+				const rank = rankOf(p, key);
+				if (rank != null) pool.push({ player: p, key, starter: false, locked: false, value: rank, rank, note: null });
+			}
+
+			const byValue = (a, b) => a.value - b.value || (a.starter === b.starter ? 0 : a.starter ? -1 : 1);
+			const startersAt = (keys) => pool.filter((e) => e.starter && keys.includes(e.key)).length;
+			const chosen = new Set();
+			const bounds = league.provider === 'espn' ? null : parseLineupBounds(league.startingLineup);
+			const flexKeys = bounds ? START_SIT_OVERALL_POSITIONS.filter((k) => bounds.has(k)) : [];
+
+			// Fixed-count positions: keep the count, pick the best within.
+			for (const key of new Set(pool.map((e) => e.key))) {
+				if (flexKeys.includes(key)) continue;
+				const group = pool.filter((e) => e.key === key);
+				const n = startersAt([key]);
+				const locked = group.filter((e) => e.locked);
+				locked.forEach((e) => chosen.add(e));
+				group.filter((e) => !e.locked).sort(byValue).slice(0, n - locked.length).forEach((e) => chosen.add(e));
+			}
+
+			// RB/WR/TE under MFL's ranges: locked first, each position up to its
+			// minimum with its own best, then the remaining slots to the best
+			// player whose position is still under its maximum.
+			if (flexKeys.length > 0) {
+				let slots = startersAt(flexKeys);
+				const count = new Map(flexKeys.map((k) => [k, 0]));
+				const take = (e) => { chosen.add(e); count.set(e.key, count.get(e.key) + 1); slots--; };
+				const open = () => pool.filter((e) => flexKeys.includes(e.key) && !chosen.has(e)).sort(byValue);
+				pool.filter((e) => e.locked && flexKeys.includes(e.key)).forEach(take);
+				for (const k of flexKeys) {
+					for (const e of open().filter((x) => x.key === k)) {
+						if (count.get(k) >= bounds.get(k).min || slots <= 0) break;
+						take(e);
+					}
+				}
+				while (slots > 0) {
+					const next = open().find((e) => count.get(e.key) < bounds.get(e.key).max);
+					if (!next) return null;
+					take(next);
+				}
+			}
+
+			const outs = pool.filter((e) => e.starter && !chosen.has(e));
+			const ins = pool.filter((e) => !e.starter && chosen.has(e));
+			if (outs.length === 0 || outs.length !== ins.length) return null;
+
+			// Pair like with like first, then the rest best-in-for-worst-out, so
+			// the two lists read in matching order.
+			outs.sort((a, b) => b.value - a.value);
+			ins.sort(byValue);
+			const pairs = [];
+			for (const out of outs) {
+				const i = ins.findIndex((e) => e.key === out.key);
+				if (i >= 0) pairs.push([out, ins.splice(i, 1)[0]]);
+				else pairs.push([out, null]);
+			}
+			for (const pair of pairs) if (!pair[1]) pair[1] = ins.shift();
+
+			const list = (names) => (names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+			const full = (e) => `${e.player.name} (${e.note || rankText(e)})`;
+			const brief = (e) => abbreviatePlayerName(e.player.name, e.player.position);
+			const benched = pairs.map(([o]) => o);
+			const started = pairs.map(([, i]) => i);
+			return {
+				kind: 'start-sit',
+				player: null,
+				label: `Week ${wk} ECR: bench ${list(benched.map(full))}, start ${list(started.map(full))}`,
+				short: `Wk ${wk}: bench ${list(benched.map(brief))}, start ${list(started.map(brief))}`,
+			};
+		}
+
 		// Whether a roster sits over any of MFL's own limits — total roster
 		// size, taxi squad, injured reserve, or a per-position cap — computed
 		// from raw counts against the raw limits scripts/lib/providers.mjs
@@ -12046,7 +12209,7 @@
 						continue;
 					}
 					const inj = p.injuryStatus;
-					if (inj && (INJURY_SETTLED.includes(inj) || DIGEST_ALSO_FLAGGED.includes(inj) || injurySeverityRank(inj) >= injurySeverityRank(DIGEST_INJURY_FLOOR))) {
+					if (digestInjuryFlagged(inj)) {
 						const part = p.injuryDetail && p.injuryDetail.part ? ` — ${p.injuryDetail.part}` : '';
 						problems.push({ kind: 'injury', player: p, label: `in the week ${wk} lineup but listed ${inj}${part}`, short: `in week ${wk} lineup but ${inj}${part}` });
 						continue;
@@ -12060,7 +12223,14 @@
 			if (league.starters.length === 0) {
 				problems.push({ kind: 'empty', player: null, label: `No starters set for week ${wk}` });
 			} else {
-				problems.push(...lineupValidityProblems(league, wk));
+				const invalid = lineupValidityProblems(league, wk);
+				problems.push(...invalid);
+				// Advice only on a legal lineup, and only once we know whose game
+				// has started (see startSitRecommendation).
+				if (invalid.length === 0 && attempted) {
+					const advice = startSitRecommendation(league, wk, games);
+					if (advice) problems.push(advice);
+				}
 			}
 			return problems;
 		}
@@ -12100,6 +12270,7 @@
 		function digestKindCovered(kind, coverage) {
 			if (DIGEST_PLAYER_KINDS.includes(kind)) return coverage.players;
 			if (DIGEST_LINEUP_KINDS.includes(kind)) return coverage.lineup;
+			if (kind === 'start-sit') return coverage.players;
 			if (kind === 'sync') return true;
 			return coverage.roster;
 		}
