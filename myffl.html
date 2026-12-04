@@ -7111,10 +7111,10 @@
 			return counts;
 		}
 
-		// Open Problems Digest rows per league id, dismissed ones excluded —
-		// even logged out, where the strip itself still shows them (the
-		// toolbar count is a "needs a look" signal, and a row the manager
-		// already dismissed on this device has been looked at). Memoised
+		// Open Problems Digest rows per league id, dismissed ones excluded.
+		// Empty logged out: the digest is login-only (renderProblemsDigest),
+		// and these counts are its badges — a click on one goes to the strip,
+		// so a count without the strip would point at nothing. Memoised
 		// because every card head asks; renderGrid and every dismiss/restore
 		// clear it (invalidateProblemCounts), same cadence as the digest strip.
 		let problemCountsCache = null;
@@ -7122,7 +7122,7 @@
 		function leagueProblemCounts() {
 			if (problemCountsCache) return problemCountsCache;
 			const counts = {};
-			if (typeof pageData !== 'undefined' && pageData) {
+			if (typeof pageData !== 'undefined' && pageData && isLoggedIn()) {
 				const saved = loadDigestDismissals();
 				for (const league of pageData.leagues || []) {
 					const n = computeLeagueProblems(league, pageData.year)
@@ -12484,8 +12484,8 @@
 
 		// Every league's rows with their dismissal state, plus the stale
 		// dismissals: ones whose problem is no longer raised by a family that
-		// was actually checked. Logged out, nothing is dismissed (the strip
-		// shows everything) and nothing is pruned.
+		// was actually checked. Logged out, nothing is dismissed and nothing
+		// is pruned (the strip itself is login-only; this stays safe anyway).
 		function digestRowsWithDismissals(leagues, year) {
 			const rows = [];
 			const stale = [];
@@ -12513,10 +12513,17 @@
 			schedulePlanPush();
 		}
 
+		// Login-only, like the other cards that read rosters and lineups (the
+		// gate deters a league mate opening the URL, nothing more). Login and
+		// logout both re-render the grid, which calls this again.
 		function renderProblemsDigest() {
 			const digestEl = document.getElementById('digest');
 			if (!digestEl) return;
 			digestEl.innerHTML = '';
+			if (!isLoggedIn()) {
+				digestEl.classList.add('hidden');
+				return;
+			}
 			const { rows, stale } = pageData ? digestRowsWithDismissals(pageData.leagues, pageData.year) : { rows: [], stale: [] };
 			pruneDigestDismissals(stale);
 			const entries = [];
