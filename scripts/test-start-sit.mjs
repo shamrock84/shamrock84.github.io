@@ -24,11 +24,12 @@
 //     are listed beside him ("start X (#60; or Y #62, Z #63)"), but only on his
 //     scale, only if they also clear the player being benched, only if they
 //     could take his place legally, at most START_SIT_MAX_OPTIONS, each once;
-//   - free agents (`weeklyFreeAgents`, this week's list from the sync) are
-//     close options under the same tests, except they may rank better than
-//     the pick, which they never replace; listed apart as "FA:", at most
-//     START_SIT_MAX_FA_OPTIONS, only for the lineup's week, never someone on
-//     this roster or whose game has started;
+//   - free agents (`weeklyFreeAgents`, this week's list from the sync) compete
+//     like bench players and can be the pick ("add and start", with a "roster
+//     full, needs N drops" note when the limit is known), carrying their own
+//     margin as a handicap for the roster move; unpicked, they are close
+//     options marked FA (at most START_SIT_MAX_FA_OPTIONS); only for the
+//     lineup's week, never someone on this roster or whose game has started;
 //   - the dismissal key is the week and who to bench (dismissKey), never the
 //     wording, which moves with every rank wobble and option;
 //   - silent for best ball, draft-only, stale (league.error) rosters, a weekly
@@ -294,43 +295,78 @@ for (const provider of ['espn', 'sleeper']) {
 	assert.notEqual(key(mfl(s, [p('TE', 60)], { lineupWeek: '14', weeklyEcrWeek: 14 }), '14'), k1, 'a new week is a new decision');
 }
 
-// ---- Free agents as close options ----------------------------------------
+// ---- Free agents ---------------------------------------------------------
+// A free agent competes like a bench player and can be the pick ("add and
+// start"), but carries his own margin as a handicap: adding him costs a roster
+// move, so he must beat a bench player by his margin and a starter by both
+// margins. Not picked, he can still be a close option, marked FA.
+const fa = (name, position, rank, extra = {}) => ({ name, position, team: 'NYJ', rank, ...extra });
+const withFa = (players, week = 13, extra = {}) => ({ weeklyFreeAgents: { week, players }, ...extra });
 {
-	const fa = (name, position, rank, extra = {}) => ({ name, position, team: 'NYJ', rank, ...extra });
-	const withFa = (players, week = 13) => ({ weeklyFreeAgents: { week, players } });
-	const s = baseStarters(); // flex RB at #80
-	const te = p('TE', 60);
-	const r = advise(mfl(s, [te, p('WR', 62)], withFa([fa('Free Better', 'WR', 50), fa('Free Close', 'RB', 64), fa('Free Far', 'WR', 70), fa('Free Qb', 'QB', 1)])));
-	assert.equal(r.label, `Week 13 ECR: bench ${s[3].name} (#80), start ${te.name} (#60; or WR Player${Number(te.id) + 1} #62; FA: Free Better #50, Free Close #64)`,
-		'a free agent better than the pick is still only an option; one within the margin is listed; one beyond it and a QB are not');
-	assert.match(r.short, /\(or W\. Player\d+; FA F\. Better, F\. Close\)$/);
-
-	// Free agents only, no bench option.
-	const only = advise(mfl(baseStarters(), [p('TE', 60)], withFa([fa('Free Close', 'RB', 63)])));
-	assert.match(only.label, /\(#60; FA: Free Close #63\)$/);
-	// At most two.
-	const many = advise(mfl(baseStarters(), [p('TE', 60)], withFa([fa('A One', 'WR', 55), fa('B Two', 'WR', 56), fa('C Three', 'WR', 57)])));
-	assert.match(many.label, /FA: A One #55, B Two #56\)$/);
+	// A free agent raises a row on his own when the lineup is otherwise right:
+	// flex RB #80 (credited to 72) vs free WR #60 (handicapped to 66).
+	const s = baseStarters();
+	const r = advise(mfl(s, [], withFa([fa('Free Wr', 'WR', 60)])));
+	assert.equal(r.label, `Week 13 ECR: bench ${s[3].name} (#80), add and start Free Wr (#60, FA)`);
+	assert.match(r.short, /^Wk 13: bench R\. Player\d+, add and start F\. Wr \(FA\)$/);
+	assert.equal(context.digestProblemKey(r), `start-sit:w13:${s[3].id}`, 'keyed on who sits, like any start-sit row');
+	// #66 handicaps to 72.6: not enough against the starter's 72.
+	assert.equal(advise(mfl(baseStarters(), [], withFa([fa('Free Wr', 'WR', 66)]))), null, 'a free agent must clear both margins');
+	assert.ok(advise(mfl(baseStarters(), [], withFa([fa('Free Wr', 'WR', 65)]))), '#65 handicaps to 71.5 and does');
 }
 {
-	const fa = (name, position, rank, extra = {}) => ({ name, position, team: 'NYJ', rank, ...extra });
-	const base = () => baseStarters();
-	const pick = () => p('TE', 60);
-	const label = (extra) => advise(mfl(base(), [pick()], extra)).label;
-	assert.ok(!label({ weeklyFreeAgents: { week: 12, players: [fa('Last Week', 'WR', 55)] } }).includes('FA'), 'a list for another week is ignored');
-	const started = advise(mfl(base(), [pick()], { weeklyFreeAgents: { week: 13, players: [fa('Kicked Off', 'WR', 55, { team: 'KC' })] } }), { KC: { state: 'in' } });
-	assert.ok(!started.label.includes('FA'), 'a free agent whose game has started is not offered');
-	// The list can be a day stale: someone since added to this roster is not a free agent.
-	const s = base();
-	s[4].name = 'Now Mine';
-	const stale = advise(mfl(s, [pick()], { weeklyFreeAgents: { week: 13, players: [fa('Now Mine', 'WR', 55)] } }));
-	assert.ok(!stale.label.includes('FA'), 'never someone on this roster');
-	// Free agents never create a row on their own: an optimal lineup stays silent.
-	assert.equal(advise(mfl(base(), [], { weeklyFreeAgents: { week: 13, players: [fa('Great Free', 'WR', 1)] } })), null);
-	// And legality holds: no flex, so a free WR is no option for an RB pick.
+	// Against a bench player he needs his own margin: bench TE #64 beats free
+	// WR #60 (66), so the TE is the pick and the free agent a close option.
+	const s = baseStarters();
+	const te = p('TE', 64);
+	const r = advise(mfl(s, [te], withFa([fa('Free Wr', 'WR', 60)])));
+	assert.equal(r.label, `Week 13 ECR: bench ${s[3].name} (#80), start ${te.name} (#64; FA: Free Wr #60)`);
+	// Clearly better than the bench (#55 handicaps to 60.5 < 64): he is the pick.
+	const r2 = advise(mfl(baseStarters(), [p('TE', 64)], withFa([fa('Free Wr', 'WR', 55)])));
+	assert.match(r2.label, /, add and start Free Wr \(#55, FA\)$/);
+}
+{
+	// A starter on a bye with nobody on the bench: the wire fills the hole.
+	const s = baseStarters();
+	s[2].bye = WEEK;
+	const r = advise(mfl(s, [], withFa([fa('Free Rb', 'RB', 95)])));
+	assert.equal(r.label, `Week 13 ECR: bench ${s[2].name} (bye), add and start Free Rb (#95, FA)`);
+}
+{
+	// A bench swap and an add together, and the roster note when it is full.
+	const s = baseStarters();
+	s[7].weeklyPosEcr = 12; // PK12
+	const k = p('PK', 4);
+	const both = mfl(s, [k], withFa([fa('Free Wr', 'WR', 50)], 13, { rosterLimit: 10 }));
+	const r = advise(both);
+	assert.match(r.label, new RegExp(`^Week 13 ECR: bench ${s[3].name} \\(#80\\) and ${s[7].name} \\(PK12\\), start ${k.name} \\(PK4\\), add and start Free Wr \\(#50, FA\\) — roster full, needs 1 drop$`));
+	assert.match(r.short, / — roster full, needs 1 drop$/);
+	assert.ok(!advise(mfl(baseStarters(), [p('PK', 4)], withFa([fa('Free Wr', 'WR', 50)], 13, { rosterLimit: 30 }))).label.includes('drop'), 'room on the roster: no note');
+	assert.ok(!advise(mfl(baseStarters(), [], withFa([fa('Free Wr', 'WR', 50)]))).label.includes('drop'), 'no known limit: no note, never a guess');
+}
+{
+	// Close options for a free-agent pick are other free agents.
+	const r = advise(mfl(baseStarters(), [], withFa([fa('Free Wr', 'WR', 50), fa('Other Wr', 'WR', 53), fa('Far Wr', 'WR', 70)])));
+	assert.match(r.label, /add and start Free Wr \(#50, FA; or Other Wr #53\)$/);
+	// At most two free-agent options beside a rostered pick.
+	const many = advise(mfl(baseStarters(), [p('TE', 60)], withFa([fa('A One', 'WR', 61), fa('B Two', 'WR', 62), fa('C Three', 'WR', 63)])));
+	assert.match(many.label, /\(#60; FA: A One #61, B Two #62\)$/);
+}
+{
+	// Same scale and same slot rules as anyone: a free QB is never a flex
+	// pick, and without a flex a free WR can't replace an RB.
+	assert.equal(advise(mfl(baseStarters(), [], withFa([fa('Free Qb', 'QB', 1, { position: 'QB' })]))).label.includes('Free Qb'), true, 'a free QB1 can replace QB10, on the QB scale');
 	const noFlex = [p('QB', 10), p('RB', 20), p('RB', 80), p('WR', 15), p('WR', 25), p('WR', 35), p('TE', 40), p('PK', 8), p('Def', 8)];
-	const l = mfl(noFlex, [p('RB', 60)], { startingLineup: '1 QB, 2 RB, 3 WR, 1 TE, 1 PK, 1 Def', weeklyFreeAgents: { week: 13, players: [fa('Free Wr', 'WR', 58), fa('Free Rb', 'RB', 61)] } });
-	assert.match(advise(l).label, /\(#60; FA: Free Rb #61\)$/);
+	assert.equal(advise(mfl(noFlex, [], withFa([fa('Free Wr', 'WR', 30)], 13, { startingLineup: '1 QB, 2 RB, 3 WR, 1 TE, 1 PK, 1 Def' }))), null);
+}
+{
+	// Never a list for another week, someone already on this roster (the
+	// list can be a day stale), or a free agent whose game has started.
+	assert.equal(advise(mfl(baseStarters(), [], withFa([fa('Free Wr', 'WR', 30)], 12))), null, 'last week\'s list is ignored');
+	const s = baseStarters();
+	s[4].name = 'Now Mine';
+	assert.equal(advise(mfl(s, [], withFa([fa('Now Mine', 'WR', 30)]))), null, 'never someone on this roster');
+	assert.equal(advise(mfl(baseStarters(), [], withFa([fa('Kicked Off', 'WR', 30, { team: 'KC' })])), { KC: { state: 'in' } }), null, 'nor a free agent already playing');
 }
 
 // ---- When it stays silent ------------------------------------------------
