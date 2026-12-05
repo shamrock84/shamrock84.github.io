@@ -54,6 +54,29 @@ const M = ctx.MyBooks;
   assert.deepEqual(JSON.parse(JSON.stringify(M.perYear([]))), { years: [], undated: 0 });
 }
 
+// ---- yearPage: ten years at a time, latest first, full windows -----------
+{
+  const yrs = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => ({ year: from + i, n: 1 }));
+  const span = (pg) => [pg.shown[0]?.year, pg.shown.at(-1)?.year];
+  assert.equal(M.YEAR_WINDOW, 10);
+  const few = M.yearPage(yrs(2021, 2026), 0);
+  assert.deepEqual(span(few), [2021, 2026], 'six years all show');
+  assert.equal(few.earlier, null); assert.equal(few.later, null);
+  const all = yrs(2004, 2026); // 23 years: three pages
+  const latest = M.yearPage(all, 0);
+  assert.deepEqual(span(latest), [2017, 2026], 'opens on the latest ten');
+  assert.equal(latest.later, null, 'nothing later');
+  const back1 = M.yearPage(all, latest.earlier);
+  assert.deepEqual(span(back1), [2007, 2016], 'back a whole window');
+  const back2 = M.yearPage(all, back1.earlier);
+  assert.deepEqual(span(back2), [2004, 2013], 'the oldest window is still a full ten, overlapping');
+  assert.equal(back2.earlier, null, 'nothing earlier');
+  assert.deepEqual(span(M.yearPage(all, back2.later)), [2007, 2016], 'forward retraces the same windows');
+  assert.deepEqual(span(M.yearPage(all, 99)), [2004, 2013], 'an out-of-range page clamps');
+  assert.deepEqual(span(M.yearPage(all, undefined)), [2017, 2026], 'no page is the latest');
+  assert.deepEqual(M.yearPage([], null).shown.length, 0);
+}
+
 // ---- readSince: earliest finished or added year among Read books -----------
 {
   assert.equal(M.readSince([{ finished: '2023-04-01', dateAdded: '2026-12-05' }, { dateAdded: '2021-06-14' }, {}]), 2021);
