@@ -47,8 +47,8 @@
 		{ key: 'ffl', name: 'myFFL', href: '/myffl.html', img: '/images/ffl_black.gif', alt: 'FFL' },
 		// Black on transparent, like the others, so the dark-mode invert filter works on it.
 		{ key: 'fish', name: 'myFish', href: '/fish.html', img: '/images/fishlogo.png', alt: 'Fish — Ice Fishing' },
-		{ key: 'bangers', name: 'myBangers', href: '/bangers.html', img: '/images/bangerslogo.png', alt: 'Certified Banger' },
 		{ key: 'books', name: 'myBooks', href: '/mybooks.html', img: '/images/mybookslogo.png', alt: 'Books' },
+		{ key: 'bangers', name: 'myBangers', href: '/bangers.html', img: '/images/bangerslogo.png', alt: 'Certified Banger' },
 	];
 
 	// The sites either side of `key`, wrapping. Pure, so the test can run it.
