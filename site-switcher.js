@@ -1,5 +1,5 @@
 // The header site switcher shared by myFFL, myVST, myBangers, myFAM (the
-// melbostads.com home page, index.html) and myFish.
+// melbostads.com home page, index.html), myFish and myBooks.
 //
 // Each page loads this from <head> with a plain (non-deferred) script tag and
 // says which site it is: <script src="/site-switcher.js" data-site="ffl">.
@@ -7,7 +7,7 @@
 // "my" + logo markup, so the existing .site-logo dark-mode rules still apply)
 // into a strip, flanked by the previous and next site's logo, faded, each with
 // an arrow. A click on an arrow or neighbour, or a horizontal swipe on the
-// strip, navigates there. Five sites cycle: the last one's "next" is the
+// strip, navigates there. Six sites cycle: the last one's "next" is the
 // first. It behaves the same logged in or out; it only links to public pages.
 //
 // Why it is a plain script in <head> and not deferred: the slide transition
@@ -48,6 +48,7 @@
 		// Black on transparent, like the others, so the dark-mode invert filter works on it.
 		{ key: 'fish', name: 'myFish', href: '/fish.html', img: '/images/fishlogo.png', alt: 'Fish — Ice Fishing' },
 		{ key: 'bangers', name: 'myBangers', href: '/bangers.html', img: '/images/bangerslogo.png', alt: 'Certified Banger' },
+		{ key: 'books', name: 'myBooks', href: '/mybooks.html', img: '/images/mybookslogo.png', alt: 'Books' },
 	];
 
 	// The sites either side of `key`, wrapping. Pure, so the test can run it.

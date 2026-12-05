@@ -5,8 +5,14 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>myBooks</title>
 	<meta property="og:title" content="myBooks"/>
+	<meta property="og:image" content="https://melbostads.com/images/mybookslogo_large.png"/>
+	<link rel="apple-touch-icon" href="/booksicons/apple-touch-icon.png?v=1">
+	<link rel="icon" type="image/png" sizes="32x32" href="/booksicons/favicon-32x32.png?v=1">
+	<link rel="icon" type="image/png" sizes="16x16" href="/booksicons/favicon-16x16.png?v=1">
+	<link rel="shortcut icon" href="/booksicons/favicon.ico?v=1">
 	<meta name="theme-color" media="(prefers-color-scheme: light)" content="#4F2683">
 	<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#140f1e">
+	<script src="/site-switcher.js" data-site="books"></script>
 	<!--
 		myBooks: the manager's reading, from Hardcover.
 
@@ -16,9 +22,9 @@
 		leave out empty fields (no cover, no rating, no finish date...), so every
 		field below is optional except id, title and status.
 
-		Not in the site switcher yet: site-switcher.js needs a black-on-transparent
-		logo per site (test-site-switcher.mjs pins it), and myBooks has none.
-		Until then the masthead is text.
+		Logo images/mybookslogo.png: black on transparent, like the other sites,
+		so the dark-mode invert works; it must match site-switcher.js's SITES
+		entry (test-site-switcher.mjs).
 
 		The page's logic lives in the "mybooks-logic" script as pure functions,
 		so scripts/test-mybooks.mjs can run it in a vm without a browser.
@@ -77,11 +83,18 @@
 		main { max-width: 70rem; margin: 0 auto; padding: 1.2rem 1rem 3rem; display: flex; flex-direction: column; gap: 1rem; }
 		.hidden { display: none !important; }
 
-		header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0.8rem; }
-		h1 { margin: 0; font-size: 2rem; letter-spacing: -0.02em; }
-		h1 .prefix { font-family: Georgia, 'Times New Roman', serif; font-weight: 400; }
-		h1 .name { color: var(--accent); }
-		.subtitle { margin: 0.2rem 0 0; font-size: 0.85rem; color: var(--muted); }
+		/* Centered masthead, same as the other sites (bangers.html), so
+		   site-switcher.js can lift the h1 into its strip. */
+		header { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; text-align: center; }
+		h1 { margin: 0; }
+		.site-title { display: flex; align-items: center; justify-content: center; }
+		.site-logo-prefix {
+			font-family: Georgia, 'Times New Roman', serif; font-weight: 400; font-size: 1.85rem;
+			line-height: 1; color: var(--text); margin-right: 0.15rem; margin-top: 0.75rem;
+		}
+		.site-logo { height: 64px; width: auto; display: block; }
+		@media (prefers-color-scheme: dark) { .site-logo { filter: invert(1); } }
+		.subtitle { margin: 0; font-size: 0.8rem; color: var(--muted); }
 		.pill-link {
 			display: inline-flex; align-items: center; min-height: 44px; padding: 0 1rem;
 			border: 1px solid var(--border); border-radius: 999px; background: var(--card-bg);
@@ -178,10 +191,11 @@
 <body>
 <main>
 	<header>
-		<div>
-			<h1><span class="prefix">my</span><span class="name">Books</span></h1>
-			<p class="subtitle" id="subtitle">Loading…</p>
-		</div>
+		<h1 id="title" class="site-title">
+			<span class="site-logo-prefix">my</span>
+			<img src="images/mybookslogo.png" alt="Books" class="site-logo">
+		</h1>
+		<p class="subtitle" id="subtitle">Loading…</p>
 		<a class="pill-link" id="profile-link" href="https://hardcover.app" target="_blank" rel="noopener">Open in Hardcover</a>
 	</header>
 
