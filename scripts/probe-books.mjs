@@ -1,42 +1,50 @@
-// Asks Libby's Timeline export what a future myBooks page could read from
-// it. Libby (OverDrive) has no patron-data API; what it does offer is the
-// Timeline export's "Data (json)" share link,
-//   https://share.libbyapp.com/data/<uuid>/libbytimeline-all-loans.json.
-// share.libbyapp.com is unreachable from the sandbox this repo is edited
-// from (the egress proxy rejects it), which is why this is a probe and not
-// code. No credentials, read-only GETs. Skipped when its input is unset.
+// Asks the two places a future myBooks page could read reading data from
+// what they actually return. Neither has a public API: Goodreads stopped
+// issuing developer keys in December 2020, and Libby (OverDrive) has never
+// offered a patron-data API. What remains:
+//   - Goodreads: the undocumented per-shelf RSS feed,
+//     https://www.goodreads.com/review/list_rss/<user id>?shelf=<shelf>.
+//     It needs a public profile, and nothing promises it will keep working.
+//   - Libby: the Timeline export's "Data (json)" share link,
+//     https://share.libbyapp.com/data/<uuid>/libbytimeline-all-loans.json.
+// Neither host is reachable from the sandbox this repo is edited from (the
+// egress proxy rejects both), which is why this is a probe and not code.
+// No credentials, read-only GETs. Either half is skipped when its input is unset.
 //
-// Goodreads is not probed any more. Its public API stopped issuing keys in
-// December 2020, and Goodreads retired the shelf RSS feeds
-// (review/list_rss/<id>) in October 2026. Its notice: "RSS feeds have been
-// discontinued ... we retired this low-usage feature" and points to My
-// Books → Import & Export. RUN 2 here saw exactly that: HTTP 404 "Page not
-// found" for every shelf, and the manager found no RSS link on the shelf
-// page. Goodreads data for myBooks means the manual CSV export; don't
-// write an RSS fetcher.
+// Inputs (env): GOODREADS_USER_ID (the number in your profile URL; a
+// "12345-name" slug is accepted) and LIBBY_TIMELINE_URL (the share link).
+// The Libby link is a capability URL (anyone who has it can read your loan
+// history), so the workflow passes it as a secret, not a dispatch input.
 //
-// Input (env): LIBBY_TIMELINE_URL, the share link. It's a capability URL
-// (anyone who has it can read the loan history), so the workflow passes it
-// as a secret, and the uuid is never printed.
-//
-// The questions it answers:
-//   1. Does the share link answer without a session, and what's its shape:
+// The questions it answers, which decide how myBooks gets its data:
+//   Goodreads
+//   1. Does the feed answer at all, for this profile, per shelf (read,
+//      currently-reading, to-read, and the all-shelves default)?
+//   2. What fields does an <item> carry? We hope for: title, author, isbn,
+//      user_rating, user_read_at, user_date_added, user_shelves, cover,
+//      num_pages.
+//   3. How big is a page, does `per_page` raise it, and does `page=2`
+//      return the next books? This decides how the sync walks a long shelf.
+//   Libby
+//   4. Does the share link answer without a session, and what's its shape:
 //      top-level keys, entry count, the field names of an entry?
-//   2. How current is it? The newest entry's timestamp plus the caching
+//   5. How current is it? The newest entry's timestamp plus the caching
 //      headers (Last-Modified / ETag / Cache-Control). Compare the newest
 //      entry with your last borrow: if the link lags behind, it's a frozen
 //      snapshot and needs a re-export to refresh, not a live feed.
-//   3. Do .csv / .html siblings exist at the same path?
+//   6. Do .csv / .html siblings exist at the same path?
 //
 // Output goes to the Actions log. If the repository is public, so is the
 // log. The probe prints counts, field names and two sample entries, so
 // those two titles are visible to anyone who opens the run.
 //
-// RUN 1 (2026-11-24): HTTP 200 with no session, application/json, 841
-// bytes. ETag present, no Last-Modified, `Cache-Control: max-age=0,
-// private, must-revalidate`: served fresh per request, not a static file
-// on a CDN. That suggests, but doesn't prove, that the link tracks new
-// activity.
+// RUN 1 (2026-11-24): Goodreads skipped. GOODREADS_USER_ID was set but
+// didn't start with digits (the parser now also takes a profile URL).
+// Libby answered:
+//   - HTTP 200 with no session, application/json, 841 bytes. ETag present,
+//     no Last-Modified, `Cache-Control: max-age=0, private,
+//     must-revalidate`: served fresh per request, not a static file on a CDN.
+//     That suggests, but doesn't prove, that the link tracks new activity.
 //   - Shape: { version: 1, timeline: [entry] }, 1 entry. Entry fields:
 //     cover {contentType, url} (od-cdn.com image), title {text, url,
 //     titleId}, author, publisher, isbn, timestamp (epoch ms), activity
@@ -44,12 +52,15 @@
 //     url, key}.
 //   - Newest entry 2026-11-22T21:52:18Z.
 //   - .csv (text/csv) and .html (text/html) siblings both answer 200.
-// RUN 2 (2026-11-24): identical (same ETag, 1 entry); no new Libby activity
-// in between, so it says nothing about freshness yet.
 //   Still open: does the same link show a borrow or return made after the
 //   export without re-exporting? Re-run after one and compare entry counts.
 
 const UA = 'Mozilla/5.0 (compatible; personal-site-probe/1.0)';
+// Accepts the bare id, a "12345-name" slug, or a whole profile URL
+// (goodreads.com/user/show/12345-name). RUN 1 skipped Goodreads because
+// the secret held something this didn't recognise as an id.
+const goodreadsRaw = (process.env.GOODREADS_USER_ID || '').trim();
+const goodreadsId = goodreadsRaw.match(/user\/show\/(\d+)/)?.[1] || goodreadsRaw.match(/^\d+/)?.[0] || '';
 const libbyUrl = (process.env.LIBBY_TIMELINE_URL || '').trim();
 
 async function get(url) {
@@ -71,6 +82,78 @@ const truncate = (s, n = 100) => {
   const str = typeof s === 'string' ? s : JSON.stringify(s);
   return str && str.length > n ? `${str.slice(0, n)}…` : str;
 };
+
+// ---------- Goodreads ----------
+
+// Minimal RSS reader: one <item> per book. Only leaf elements are read
+// (text or a single CDATA), so a wrapper such as <book id="…"><num_pages>
+// yields its children rather than hiding them. Regexes are enough for a probe.
+function rssItems(xml) {
+  return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map(m => {
+    const fields = {};
+    for (const f of m[1].matchAll(/<([a-zA-Z_:]+)(?:\s[^>]*)?>(<!\[CDATA\[[\s\S]*?\]\]>|[^<]*)<\/\1>/g)) {
+      fields[f[1]] = f[2].replace(/^<!\[CDATA\[([\s\S]*)\]\]>$/, '$1').trim();
+    }
+    return fields;
+  });
+}
+
+async function probeGoodreads() {
+  console.log('\n######## Goodreads RSS ########');
+  if (!goodreadsId) {
+    // Say which: unset, or set to something without a numeric id (a
+    // username alone isn't enough; the feed URL needs the number).
+    console.log(goodreadsRaw
+      ? `GOODREADS_USER_ID is set (${goodreadsRaw.length} chars, ${/^https?:/.test(goodreadsRaw) ? 'a URL' : 'not a URL'}) but holds no numeric id; skipped. Use the number from goodreads.com/user/show/<number>-name.`
+      : 'GOODREADS_USER_ID not set; skipped.');
+    return;
+  }
+  const base = `https://www.goodreads.com/review/list_rss/${goodreadsId}`;
+
+  // 1 + 2: each shelf, first page.
+  for (const shelf of ['read', 'currently-reading', 'to-read', null]) {
+    const url = shelf ? `${base}?shelf=${shelf}` : base;
+    console.log(`\n=== ${shelf ?? '(no shelf param)'}: ${url}`);
+    const r = await get(url);
+    if (r.error) { console.log(`fetch failed: ${r.error}`); continue; }
+    console.log(`HTTP ${r.res.status}  final URL ${r.res.url}`);
+    console.log(headerSummary(r.res));
+    const items = rssItems(r.body);
+    if (!items.length) {
+      console.log(`no <item>s. Body starts: ${truncate(r.body.replace(/\s+/g, ' '), 600)}`);
+      continue;
+    }
+    const channelTitle = r.body.match(/<channel>[\s\S]*?<title>([\s\S]*?)<\/title>/)?.[1];
+    console.log(`channel title: ${truncate(channelTitle?.replace(/<!\[CDATA\[|\]\]>/g, ''))}`);
+    console.log(`items on page 1: ${items.length}`);
+    if (shelf === 'read') {
+      const allKeys = [...new Set(items.flatMap(Object.keys))];
+      console.log(`item fields (${allKeys.length}): ${allKeys.join(', ')}`);
+      const empty = allKeys.filter(k => items.every(i => !i[k]));
+      console.log(`fields empty on every item: ${empty.join(', ') || '(none)'}`);
+      for (const item of items.slice(0, 2)) {
+        console.log('sample item:');
+        for (const [k, v] of Object.entries(item)) console.log(`  ${k}: ${truncate(v)}`);
+      }
+    }
+  }
+
+  // 3: page size and pagination on the read shelf.
+  console.log('\n=== pagination (shelf=read)');
+  const titlesOf = body => rssItems(body).map(i => i.title);
+  const p1 = await get(`${base}?shelf=read&page=1`);
+  const p2 = await get(`${base}?shelf=read&page=2`);
+  const big = await get(`${base}?shelf=read&per_page=200`);
+  if (p1.error || p2.error || big.error) {
+    console.log(`fetch failed: ${p1.error || p2.error || big.error}`);
+    return;
+  }
+  const t1 = titlesOf(p1.body), t2 = titlesOf(p2.body), tb = titlesOf(big.body);
+  const overlap = t2.filter(t => t1.includes(t)).length;
+  console.log(`page=1: ${t1.length} items | page=2: ${t2.length} items, ${overlap} also on page 1`);
+  console.log(`per_page=200: ${tb.length} items (${tb.length > t1.length ? 'per_page raises the page size' : 'per_page has no effect'})`);
+  if (t2.length && overlap === t2.length) console.log('page=2 repeats page 1: `page` is ignored.');
+}
 
 // ---------- Libby ----------
 
@@ -188,4 +271,5 @@ async function probeLibby() {
   }
 }
 
+await probeGoodreads();
 await probeLibby();
