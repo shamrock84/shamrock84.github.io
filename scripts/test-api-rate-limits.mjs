@@ -72,10 +72,12 @@ function makeFakeStore() {
 let store;
 let githubCalls = 0;
 let githubOk = true;
+let lastGithubUrl = '';
 globalThis.fetch = async (url, init = {}) => {
 	if (String(url).startsWith(STORE_URL)) return store.handle(String(url), init);
 	if (String(url).startsWith('https://api.github.com/')) {
 		githubCalls++;
+		lastGithubUrl = String(url);
 		return githubOk
 			? { ok: true, status: 204, text: async () => '' }
 			: { ok: false, status: 500, text: async () => 'boom' };
@@ -98,11 +100,11 @@ let importCount = 0;
 // fallback timestamp) starts clean — the same thing a cold start does.
 const freshHandler = async (path) => (await import(`${path}?fresh=${importCount++}`)).default;
 
-async function call(handler, { body = {}, ip = '1.1.1.1', token = null } = {}) {
+async function call(handler, { body = {}, ip = '1.1.1.1', token = null, url = undefined } = {}) {
 	const res = fakeRes();
 	const headers = { origin: 'https://melbostads.com', 'x-real-ip': ip };
 	if (token) headers.authorization = `Bearer ${token}`;
-	await handler({ method: 'POST', headers, body }, res);
+	await handler({ method: 'POST', headers, body, url }, res);
 	return res;
 }
 
@@ -122,7 +124,7 @@ process.env.SESSION_SECRET = 'secret';
 process.env.GITHUB_DISPATCH_TOKEN = 'gh';
 
 const { LOGIN_IP_MAX_FAILURES, LOGIN_GLOBAL_MAX_FAILURES } = await import('../api/login.js');
-const { COOLDOWN_MS } = await import('../api/trigger-sync.js');
+const { COOLDOWN_MS, BOOKS_COOLDOWN_MS } = await import('../api/trigger-sync.js');
 // A logged-in caller, for every trigger-sync case below except the auth ones.
 const sync = (handler) => call(handler, { token: createToken(process.env.SESSION_SECRET) });
 
@@ -324,6 +326,30 @@ const sync = (handler) => call(handler, { token: createToken(process.env.SESSION
 	assert.equal(githubCalls, 1, 'without dispatching again');
 	assert.equal((await sync(handler)).statusCode, 429, 'a manual click inside the cooldown is still a 429');
 	delete process.env.GAMETIME_CHECK_SECRET;
+}
+
+{
+	// ?target=books (mybooks.html's button) dispatches sync-books.yml on its own
+	// cooldown key: it never blocks a rosters sync, and rosters never blocks it.
+	store = makeFakeStore();
+	withStoreEnv();
+	githubCalls = 0;
+	githubOk = true;
+	const handler = await freshHandler('../api/trigger-sync.js');
+	const token = createToken(process.env.SESSION_SECRET);
+	const books = () => call(handler, { token, url: '/api/trigger-sync?target=books' });
+
+	assert.equal((await call(handler, { url: '/api/trigger-sync?target=books' })).statusCode, 401, 'books is login-gated too');
+	assert.equal((await books()).statusCode, 200, 'a books sync dispatches');
+	assert.match(lastGithubUrl, /\/workflows\/sync-books\.yml\/dispatches$/, 'to the books workflow');
+	assert.equal((await books()).statusCode, 429, 'with its own cooldown');
+	assert.equal((await sync(handler)).statusCode, 200, 'that does not block a rosters sync');
+	assert.match(lastGithubUrl, /\/workflows\/sync-fantasy-rosters\.yml\/dispatches$/, 'which still goes to rosters by default');
+	assert.ok(store.data.has('sync:books:cooldown') && store.data.has('sync:cooldown'), 'two separate keys');
+	store.advance(BOOKS_COOLDOWN_MS + 1);
+	assert.equal((await books()).statusCode, 200, 'books opens again after its own window');
+	assert.equal((await call(handler, { token, url: '/api/trigger-sync?target=constructor' })).statusCode, 400, 'an unknown target is refused');
+	assert.equal(githubCalls, 3);
 }
 
 {

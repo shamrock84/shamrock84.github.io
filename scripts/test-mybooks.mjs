@@ -6,6 +6,8 @@
 // the books keys colliding with another page's, who may do what (quick-links
 // GET public, the tasks GET and every POST login-gated), the page reaching
 // another site's resources, and BOOKS_TASKS=1 not reaching the task scripts.
+// And the header: the count line and the sync button (api/trigger-sync.js
+// ?target=books, whose own tests are in test-api-rate-limits.mjs).
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -50,6 +52,22 @@ const M = ctx.MyBooks;
   const py = M.perYear([{ finished: '2021-05-01' }, { finished: '2023-01-01T00:00:00' }, { finished: '2023-02-01' }, {}]);
   assert.deepEqual(JSON.parse(JSON.stringify(py)), { years: [{ year: 2021, n: 1 }, { year: 2022, n: 0 }, { year: 2023, n: 2 }], undated: 1 });
   assert.deepEqual(JSON.parse(JSON.stringify(M.perYear([]))), { years: [], undated: 0 });
+}
+
+// ---- readSince: earliest finished or added year among Read books -----------
+{
+  assert.equal(M.readSince([{ finished: '2023-04-01', dateAdded: '2026-12-05' }, { dateAdded: '2021-06-14' }, {}]), 2021);
+  assert.equal(M.readSince([{ finished: '2019-01-01T00:00:00', dateAdded: '2022-01-01' }]), 2019);
+  assert.equal(M.readSince([{}, { finished: 'garbage' }]), null);
+  assert.equal(M.readSince([]), null);
+}
+
+// ---- the header: no Hardcover pill, a login-gated books sync button ---------
+{
+  assert.ok(!html.includes('Open in Hardcover'), 'the "Open in Hardcover" pill is gone');
+  assert.ok(html.includes('id="books-count"') && html.includes("' and counting'"), 'the "X books read since Y and counting" line');
+  assert.ok(/api\/trigger-sync\?target=books'/.test(html), 'the sync button dispatches the books target, never the rosters sync');
+  assert.ok(/id="sync-btn" class="hidden"/.test(html), 'the sync button starts hidden (login-gated)');
 }
 
 // ---- ratings, stars, excerpt, dates ----------------------------------------
