@@ -529,8 +529,8 @@ await test('page: time left is worded hours/minutes, days past a day, and never 
   assert.equal(left(5 * 3600 + 12 * 60 + 30), '5h 12m');
   assert.equal(left(42 * 60 + 5), '42m');
   assert.equal(left(26 * 3600), '1d 2h');
-  assert.equal(left(20), 'Ending');
-  assert.equal(left(-9 * 3600), 'Ending');
+  assert.equal(left(20), 'Ended');
+  assert.equal(left(-9 * 3600), 'Ended');
   assert.equal(formatLeft(null, now), '\u2014');
   assert.equal(formatLeft(undefined, now), '\u2014');
 });
