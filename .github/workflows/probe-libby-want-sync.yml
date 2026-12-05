@@ -1,0 +1,50 @@
+name: Probe Libby want-to-read → Hardcover (manual, read-only)
+
+# Deliberately workflow_dispatch ONLY — never add a schedule trigger here, the
+# same rule the other manual workflows follow.
+#
+# Checks whether the Libby "want to read" tag could be synced one way into
+# Hardcover's Want to Read shelf: the tag export's shape, how many tagged
+# books Hardcover matches by ISBN or title + author, and what the add
+# mutation takes. Sends NO mutation. See
+# scripts/probe-libby-want-sync.mjs's header.
+#
+# Inputs (repository secrets):
+#   - LIBBY_WANT_TAG_URL: Libby → Tags → the tag → Actions → Export Tag →
+#     Data (JSON). Anyone with it can read the tag, so it's a secret.
+#   - HARDCOVER_TOKEN: the same token probe-hardcover.yml uses.
+#
+# Read-only: one GET to Libby; up to ~210 paced GraphQL queries to
+# Hardcover (about 4 minutes), well under its 5,000/day limit.
+on:
+  workflow_dispatch: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Blobless + sparse checkout: skips mfl/PSD and images/, which no
+      # workflow here reads. Same five directories everywhere on purpose;
+      # see sync-fantasy-rosters.yml for the reasoning and the numbers.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Probe Libby tag → Hardcover matching
+        env:
+          LIBBY_WANT_TAG_URL: ${{ secrets.LIBBY_WANT_TAG_URL }}
+          HARDCOVER_TOKEN: ${{ secrets.HARDCOVER_TOKEN }}
+        run: node scripts/probe-libby-want-sync.mjs
