@@ -51,6 +51,27 @@
 //   - Library: 164 user_books: 17 Want to Read, 3 Currently Reading,
 //     132 Read, 4 Paused, 8 Did Not Finish (sums to 164, so the status
 //     labels are right).
+//
+// RUN 2 (2026-12-05, paced, plus the coverage summary): complete.
+//   - The NESTED query works: user_books → user_book_reads, book →
+//     image { url }, contributions { author { name } }. The reported
+//     depth limit of 3 didn't bite at this depth.
+//   - limit 500 returns all 164 rows in ONE request; offset paging also
+//     works (no overlap). One query per sync is enough for this library.
+//   - The Goodreads import keeps date_added (back to 2023) but stamps
+//     created_at with the import day; never use created_at as "added".
+//   - Coverage, Read (132): rating 116, review 1, cover 129, author 132,
+//     pages 130, finished_at 74 (2021-02-20 → 2026-12-04; precision 0 or
+//     1), started_at 0. last_read_date matches finished_at (74). So about
+//     half the Read shelf has no finish date: sort by finished_at, then
+//     date_added.
+//   - Currently Reading (3) and Paused (4): progress lives on
+//     user_book_reads (progress %, progress_pages); started_at mostly null.
+//   - Want to Read 17, DNF 8: cover/author/pages nearly complete, no dates.
+//   - Covers: missing on 6 of 164 (image null, cached_image {}); the page
+//     needs a placeholder. book.image.url and cached_image.url agree.
+//   - privacy_setting_id is 1 on every row: nothing is marked private
+//     today, but a sync should still keep only 1 (public).
 
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const raw = (process.env.HARDCOVER_TOKEN || '').trim();
