@@ -68,6 +68,17 @@ const M = ctx.MyBooks;
   assert.ok(html.includes('id="books-count"') && html.includes("' and counting'"), 'the "X books read since Y and counting" line');
   assert.ok(/api\/trigger-sync\?target=books'/.test(html), 'the sync button dispatches the books target, never the rosters sync');
   assert.ok(/id="sync-btn" class="hidden"/.test(html), 'the sync button starts hidden (login-gated)');
+  assert.ok(/var PROGRESS_PAGE = 3;/.test(html), 'Now reading and Paused page at three books');
+  assert.ok(/var LIST_PAGE = 5;/.test(html), 'Want to read and Did not finish page at five');
+  for (const id of ['reading', 'paused', 'want', 'dnf']) {
+    assert.ok(html.includes(`id="${id}-pager"`) && html.includes(`pagedFill('${id}'`), `${id} is paged`);
+  }
+  assert.ok(!html.includes('want-more'), "Want to read's Show all button is gone (the pager replaced it)");
+  for (const id of ['finished', 'reviews']) {
+    assert.ok(new RegExp(`class="strip [^"]*" id="${id}"`).test(html), `${id} is a one-row strip`);
+    assert.equal((html.match(new RegExp(`class="strip-btn" data-strip="${id}"`, 'g')) || []).length, 2, `${id} has a ‹ and a › arrow`);
+  }
+  assert.ok(!html.includes('finished-more'), "Recently finished's Show more button is gone (the strip replaced it)");
 }
 
 // ---- ratings, stars, excerpt, dates ----------------------------------------
