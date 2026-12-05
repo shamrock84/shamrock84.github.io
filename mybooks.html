@@ -453,7 +453,10 @@
 		<section class="card" aria-labelledby="h-years">
 			<div class="years-split">
 				<div class="years-main">
-					<h2 class="card-heading" id="h-years">Books per year</h2>
+					<div class="card-head">
+						<h2 class="card-heading" id="h-years">Books per year</h2>
+						<div class="pager hidden" id="years-pager"></div>
+					</div>
 					<div id="years"></div>
 					<p class="card-note" id="years-note"></p>
 				</div>
@@ -595,6 +598,24 @@ var MyBooks = (function () {
 		return years.length ? Math.min.apply(null, years) : null;
 	}
 
+	// Ten years of the chart at a time, counted back from the latest: page 0
+	// is the newest ten, page 1 the ten before. The oldest page is still a
+	// full ten (it overlaps the next rather than showing a stub), and paging
+	// forward retraces the same windows.
+	var YEAR_WINDOW = 10;
+	function yearPage(years, page) {
+		var n = years.length;
+		var pages = Math.max(1, Math.ceil(n / YEAR_WINDOW));
+		var p = Math.min(Math.max(0, page || 0), pages - 1);
+		var end = Math.max(Math.min(YEAR_WINDOW, n), n - p * YEAR_WINDOW);
+		return {
+			shown: years.slice(Math.max(0, end - YEAR_WINDOW), end),
+			page: p,
+			earlier: p < pages - 1 ? p + 1 : null,
+			later: p > 0 ? p - 1 : null,
+		};
+	}
+
 	// One row per rating value present (Hardcover allows halves), high to low.
 	function ratingBuckets(books) {
 		var counts = {};
@@ -652,7 +673,7 @@ var MyBooks = (function () {
 
 	return {
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated,
-		perYear: perYear, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
+		perYear: perYear, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
 		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine,
 	};
 })();
@@ -811,22 +832,41 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		updateStrip('reviews');
 	}
 
-	function renderYears(read) {
+	// The chart shows ten years (M.yearPage), the latest first; ‹ › in the
+	// card head step back and forward a window at a time, and stay hidden
+	// while every year fits. Bars are scaled to the busiest year overall, not
+	// the window, so heights compare across pages. A re-render (after a sync)
+	// returns to the latest years.
+	function renderYears(read, pageNo) {
 		var py = M.perYear(read);
 		var box = $('years');
+		var pager = $('years-pager');
 		box.replaceChildren();
+		pager.replaceChildren();
+		pager.classList.toggle('hidden', py.years.length <= M.YEAR_WINDOW);
 		if (!py.years.length) {
 			box.appendChild(el('p', { class: 'empty', text: 'No finish dates yet.' }));
 		} else {
+			var page = M.yearPage(py.years, pageNo);
+			var shown = page.shown;
+			if (py.years.length > M.YEAR_WINDOW) {
+				var prev = el('button', { type: 'button', class: 'pager-btn', 'aria-label': 'Earlier years', text: '‹' });
+				var next = el('button', { type: 'button', class: 'pager-btn', 'aria-label': 'Later years', text: '›' });
+				prev.disabled = page.earlier == null;
+				next.disabled = page.later == null;
+				prev.addEventListener('click', function () { renderYears(read, page.earlier); });
+				next.addEventListener('click', function () { renderYears(read, page.later); });
+				pager.append(prev, el('span', { text: shown[0].year + '–' + shown[shown.length - 1].year }), next);
+			}
 			var max = Math.max.apply(null, py.years.map(function (y) { return y.n; }));
-			var label = py.years.map(function (y) { return y.year + ': ' + y.n; }).join(', ');
-			box.appendChild(el('div', { class: 'chart', role: 'img', 'aria-label': 'Books finished per year. ' + label }, py.years.map(function (y) {
+			var label = shown.map(function (y) { return y.year + ': ' + y.n; }).join(', ');
+			box.appendChild(el('div', { class: 'chart', role: 'img', 'aria-label': 'Books finished per year. ' + label }, shown.map(function (y) {
 				return el('div', { class: 'chart-col', 'aria-hidden': 'true' }, [
 					el('span', { class: 'chart-n', text: String(y.n) }),
 					el('div', { class: 'chart-bar', style: 'height: ' + (max ? Math.round((y.n / max) * 85) : 0) + '%' }),
 				]);
 			})));
-			box.appendChild(el('div', { class: 'chart-labels', 'aria-hidden': 'true' }, py.years.map(function (y) {
+			box.appendChild(el('div', { class: 'chart-labels', 'aria-hidden': 'true' }, shown.map(function (y) {
 				return el('span', { text: "'" + String(y.year).slice(2) });
 			})));
 		}
