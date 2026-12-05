@@ -22,6 +22,15 @@
 //   * each matchup collapses (player rows only; summary, min left and win %
 //     stay): auto when win % is above 80 or below 20, and a hand toggle wins.
 //   * "remaining" means the game is pre or in progress.
+//   * once Monday ends (local midnight) the card becomes Weekly Summary
+//     (W-L) until the rollover cutoff: Won / Lost / Tied leagues, each from
+//     its scoring when that week is over (every team at 0 minutes left) or
+//     from the sync's stored `weekResult` for the same week, the newest week
+//     either names winning; a league already on next week (full minutes,
+//     zeros) is never a 0-0 tie but falls back to its stored result, or is
+//     named under "Not available yet". A weekly-median league's second game
+//     is counted and marked. It renders before any live poll when every
+//     league is accounted for, and waits for the poll otherwise.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -29,6 +38,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { resolveBackup } from '../api/_lib/gametime.mjs';
+import { medianGameResult as moduleMedianGameResult } from '../api/_lib/weeklyresults.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const html = fs.readFileSync(path.join(root, 'myffl.html'), 'utf8');
@@ -612,16 +622,124 @@ const games = { MIA: st('pre'), NYJ: st('in'), KC: st('post') };
 	delete f.scoring.teams[0].winProb;
 	assert.equal(ctx.predictedWeekRecord([w, l, f]), '2-1');
 	assert.match(fullText(ctx.renderMondayNightManiaCard([w, l, f], MONDAY)), /Monday Night Mayhem \(predict 2-1\)/);
-	// A weekly-median league (SFB) adds a second decision: my score against
-	// the average of every team's score as it stands.
+	// A weekly-median league (SFB) adds a second decision: is my score, as it
+	// stands, in the top half of every team's (medianGameResult).
 	const m = lg('4', '120.00', '110.00', [pl('a', 'Tyreek Hill', 'MIA', null)], []);
 	m.scoring.teams[0].winProb = 70;
 	m.weeklyMedianGame = true;
 	m.scoring.teams.push({ franchiseId: '9', teamName: 'Third', score: '200.00', isMe: false });
-	// avg = (120+110+200)/3 = 143.33; mine is below it: W + L.
-	assert.equal(ctx.predictedWeekRecord([m]), '1-1');
-	m.scoring.teams[2].score = '50.00'; // avg 93.33; mine is above: W + W.
+	m.scoring.teams.push({ franchiseId: '10', teamName: 'Fourth', score: '100.00', isMe: false });
+	// 200, 120, 110, 100: mine is second of four, top half: W + W.
 	assert.equal(ctx.predictedWeekRecord([m]), '2-0');
+	// Lopsided: 400 drags the average (182.5) above mine, but I'm still
+	// second of four. Beat-the-average would have said W + L.
+	m.scoring.teams[2].score = '400.00';
+	assert.equal(ctx.predictedWeekRecord([m]), '2-0');
+	m.scoring.teams[3].score = '130.00'; // 400, 130, 120, 110: third of four: W + L.
+	assert.equal(ctx.predictedWeekRecord([m]), '1-1');
+}
+
+{
+	// Weekly Summary: Tuesday before the cutoff, logged in, in season.
+	const ctx = makeContext(LOGGED_IN);
+	setState(ctx, games);
+	const fin = (x, wk = 6) => { x.scoring.week = wk; for (const team of x.scoring.teams) team.minutesRemaining = 0; return x; };
+	const w = fin(lg('1', '120.00', '110.00', [], []));
+	const l = fin(lg('2', '98.40', '110.00', [], []));
+	const t = fin(lg('3', '100.00', '100.00', [], []));
+	const m = fin(lg('5', '120.00', '110.00', [], [], { weeklyMedianGame: true }));
+	m.scoring.teams.push({ franchiseId: '9', teamName: 'Third', score: '200.00', isMe: false, minutesRemaining: 0 });
+	const draft = fin(lg('6', '120.00', '110.00', [], [], { type: 'draftonly' }));
+	const r = ctx.computeWeeklySummary([w, l, t, m, draft]);
+	assert.equal(r.record, '2-2-1');
+	assert.equal(r.week, 6);
+	assert.deepEqual(plain(r.won.map((e) => [e.league.id, e.median])), [['1', false], ['5', false]]);
+	assert.deepEqual(plain(r.lost.map((e) => [e.league.id, e.median])), [['2', false], ['5', true]]);
+	assert.deepEqual(plain(r.tied.map((e) => e.league.id)), ['3']);
+	assert.deepEqual(plain(r.missing), []);
+
+	// A league already on next week (MFL, Tuesday afternoon): full minutes and
+	// zeros are not a 0-0 tie. With a stored result for the week it counts;
+	// with only an older stored result it is named as missing.
+	const rolled = lg('7', '0.00', '0.00', [], []);
+	rolled.scoring.week = 7;
+	for (const team of rolled.scoring.teams) team.minutesRemaining = 540;
+	rolled.weekResult = { season: '2026', week: 6, result: 'W', points: 130, oppPoints: 90 };
+	let s2 = ctx.computeWeeklySummary([w, rolled]);
+	assert.equal(s2.record, '2-0', 'stored week-6 result counts for the rolled-over league');
+	rolled.weekResult = { season: '2026', week: 5, result: 'L', points: 80, oppPoints: 90 };
+	s2 = ctx.computeWeeklySummary([w, rolled]);
+	assert.equal(s2.record, '1-0', 'last week\'s stored result is not this week\'s');
+	assert.deepEqual(plain(s2.missing.map((x) => x.id)), ['7']);
+	// Stored results alone (every provider moved on): the newest stored week.
+	const a = lg('8', '0', '0', [], []);
+	a.weekResult = { season: '2026', week: 6, result: 'L', points: 1, oppPoints: 2, median: { result: 'W' } };
+	rolled.weekResult = { season: '2026', week: 6, result: 'T', points: 3, oppPoints: 3 };
+	s2 = ctx.computeWeeklySummary([a, rolled]);
+	assert.equal(s2.record, '1-1-1');
+	assert.deepEqual(plain(s2.won.map((e) => [e.league.id, e.median])), [['8', true]]);
+	// A live final for a NEWER week than the stored ones wins (Tuesday
+	// before the sync's window opens: stored results are still last week's).
+	const s3 = ctx.computeWeeklySummary([fin(lg('9', '50', '40', [], []), 7), rolled]);
+	assert.equal(s3.week, 7);
+	assert.deepEqual(plain(s3.missing.map((x) => x.id)), ['7']);
+	// Another season's stored result is ignored.
+	vm.runInContext("pageData = { year: 2027 };", ctx);
+	assert.deepEqual(plain(ctx.computeWeeklySummary([rolled]).missing.map((x) => x.id)), ['7']);
+	vm.runInContext("pageData = null;", ctx);
+
+	// The window: Tuesday through the cutoff, never Monday or past it.
+	ctx.pastWeeklyRolloverCutoff = () => false;
+	assert.equal(ctx.weeklySummaryCardIsActive(TUESDAY), true);
+	assert.equal(ctx.weeklySummaryCardIsActive(MONDAY), false);
+	assert.equal(ctx.weeklySummaryCardIsActive(new Date(2026, 6, 14, 12, 0, 0)), false, 'offseason');
+	ctx.pastWeeklyRolloverCutoff = () => true;
+	assert.equal(ctx.weeklySummaryCardIsActive(TUESDAY), false);
+	assert.equal(ctx.renderMondayNightManiaCard([w], TUESDAY), null);
+
+	ctx.pastWeeklyRolloverCutoff = () => false;
+	const card = ctx.renderMondayNightManiaCard([w, l, t], TUESDAY);
+	assert.equal(card.attrs.id, 'weekly-summary');
+	const text = fullText(card);
+	assert.match(text, /^Weekly Summary \(1-1-1\)/);
+	assert.match(text, /Won: L1/);
+	assert.match(text, /Lost: L2/);
+	assert.match(text, /Tied: L3/);
+	assert.doesNotMatch(text, /Mayhem|predict|Not available/);
+	assert.match(fullText(ctx.renderMondayNightManiaCard([m], TUESDAY)), /Lost: L5 \(median\)/);
+	rolled.weekResult = { season: '2026', week: 5, result: 'L', points: 80, oppPoints: 90 };
+	assert.match(fullText(ctx.renderMondayNightManiaCard([w, rolled], TUESDAY)), /Weekly Summary \(1-0\).*Not available yet: L7/s);
+
+	// Before any live poll: draws when every league is accounted for, waits otherwise.
+	setState(ctx, games, false);
+	assert.match(fullText(ctx.renderMondayNightManiaCard([w, l, t], TUESDAY)), /^Weekly Summary \(1-1-1\)/);
+	assert.match(fullText(ctx.renderMondayNightManiaCard([w, rolled], TUESDAY)), /Loading live scores/);
+	rolled.weekResult = { season: '2026', week: 6, result: 'W', points: 130, oppPoints: 90 };
+	assert.match(fullText(ctx.renderMondayNightManiaCard([w, rolled], TUESDAY)), /^Weekly Summary \(2-0\)/, 'stored result: no wait');
+	setState(ctx, games);
+
+	// Logged out: nothing.
+	const out = makeContext();
+	out.pastWeeklyRolloverCutoff = () => false;
+	setState(out, games);
+	assert.equal(out.renderMondayNightManiaCard([w], TUESDAY), null);
+}
+
+{
+	// The page's medianGameResult is a copy of api/_lib/weeklyresults.mjs's
+	// (the sync's stored weekResult and the weekly push use that one); a
+	// drift would make the card and the stored result disagree about the
+	// same week. Compared on seeded random weeks, with scores coarse enough
+	// that ties at the dividing line come up often.
+	const ctx = makeContext();
+	let seed = 12345;
+	const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+	for (let i = 0; i < 3000; i++) {
+		const n = 1 + Math.floor(rand() * 13);
+		const scores = Array.from({ length: n }, () => Math.round(rand() * 20) * 5);
+		const mine = scores[Math.floor(rand() * n)];
+		assert.equal(ctx.medianGameResult(mine, scores), moduleMedianGameResult(mine, scores), `median game drifted for ${mine} in [${scores}]`);
+	}
 }
 
 console.log('test-monday-night-mania: ok');

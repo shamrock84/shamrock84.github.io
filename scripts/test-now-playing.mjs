@@ -323,6 +323,69 @@ function league(id, franchiseId, myPlayers, opponentPlayers = [], type = 'dynast
 	assert.ok(fullText(sundayLiveCard).includes('1 player live right now'), 'Sunday subtitle reads "live right now" once someone actually is');
 }
 
+// Before the first live poll: "Loading" by default, but straight to the
+// empty state when the snapshot's NFL schedule has no game today
+// (nflNoGameToday) — nobody of mine can be playing, whatever week each
+// fantasy provider is showing.
+{
+	const ctx = makeContext(LOGGED_IN);
+	setLiveScoringAttempted(ctx, false);
+	setLiveGames(ctx, {});
+	const snap = league('L60', '0001', []);
+	for (const t of snap.scoring.teams) { delete t.players; t.minutesRemaining = 540; } // MFL already on next week
+	const TUESDAY_NOW = new Date(2026, 10, 24, 18, 0, 0);
+	const MONDAY_NOW = new Date(2026, 10, 23, 18, 0, 0);
+	assert.match(fullText(ctx.renderNowPlayingCard([snap], TUESDAY_NOW)), /Loading live scores/, 'no schedules: unknown, so wait');
+	ctx.__s = { teams: {
+		SF: [{ wk: 11, opp: 'MIN', home: true, at: new Date(2026, 10, 23, 19, 15).toISOString(), r: 'W', pf: 1, pa: 0 }, { wk: 12, opp: 'KC', home: true, at: new Date(2026, 10, 26, 12, 0).toISOString() }],
+		GB: [{ wk: 11, bye: true }],
+	} };
+	vm.runInContext('nflSchedulesData = __s;', ctx);
+	assert.equal(ctx.nflNoGameToday(TUESDAY_NOW), true);
+	assert.equal(ctx.nflNoGameToday(MONDAY_NOW), false);
+	assert.ok(fullText(ctx.renderNowPlayingCard([snap], TUESDAY_NOW)).includes('No players playing today.'), 'no game today: empty state, no loading');
+	assert.match(fullText(ctx.renderNowPlayingCard([snap], MONDAY_NOW)), /Loading live scores/, 'a game today: players only come from the live poll');
+}
+
+// The bye footnote is on this card before the first live poll: with no
+// scoreboard yet, the week comes from the snapshot's schedules alone
+// (nflScheduleWeek: the earliest game without a result), not from the
+// fantasy leagues, which disagree once MFL moves on early.
+{
+	const ctx = makeContext(LOGGED_IN);
+	setLiveScoringAttempted(ctx, false);
+	setLiveGames(ctx, {});
+	const DAY = 86400000;
+	const iso = (ms) => new Date(ms).toISOString();
+	const t = Date.now();
+	ctx.__sched = { teams: {
+		MIN: [{ wk: 11, opp: 'SF', home: false, at: iso(t - 2 * DAY), r: 'L', pf: 10, pa: 35 }, { wk: 12, bye: true }],
+		SF: [{ wk: 11, opp: 'MIN', home: true, at: iso(t - 2 * DAY), r: 'W', pf: 35, pa: 10 }, { wk: 12, opp: 'KC', home: true, at: iso(t + 2 * DAY) }],
+		KC: [{ wk: 11, bye: true }, { wk: 12, opp: 'SF', home: false, at: iso(t + 2 * DAY) }],
+		OLD: [{ wk: 9, opp: 'X', home: true, at: iso(t - 20 * DAY) }],
+	} };
+	vm.runInContext('nflSchedulesData = __sched;', ctx);
+	assert.equal(ctx.nflScheduleWeek(), 12, 'week 11 final: the next unplayed week; a days-old game with no result is ignored');
+	ctx.__sched2 = { teams: { SF: [{ wk: 11, opp: 'MIN', home: true, at: iso(t + DAY) }, { wk: 12, opp: 'KC', home: true, at: iso(t + 8 * DAY) }] } };
+	vm.runInContext('nflSchedulesData = __sched2;', ctx);
+	assert.equal(ctx.nflScheduleWeek(), 11, 'week 11 still to play: week 11');
+	ctx.__sched2.teams.SF[0].at = iso(t - 3 * 3600000);
+	assert.equal(ctx.nflScheduleWeek(), 11, 'kicked off hours ago, no result yet (in progress, or a stale sync): still week 11');
+	vm.runInContext('nflSchedulesData = __sched;', ctx);
+	// Mixed fantasy weeks (MFL on 12, ESPN on 11) don't matter.
+	const mk = (id, wk) => {
+		const l = league(id, '0001', []);
+		l.scoring.week = wk;
+		for (const tm of l.scoring.teams) { delete tm.players; tm.minutesRemaining = 0; }
+		return l;
+	};
+	const TUESDAY_NOW = new Date(2026, 10, 24, 18, 0, 0);
+	const text = fullText(ctx.renderNowPlayingCard([mk('a', 11), mk('b', 11), mk('c', 12)], TUESDAY_NOW));
+	assert.match(text, /Week 12 byes: MIN/, 'footnote on page load, from the schedules');
+	vm.runInContext('gameStatesAttempted = true;', ctx);
+	assert.equal(ctx.nflByeFootnote(), null, 'once the scoreboard answered with no match: nothing, as before');
+}
+
 // Kickers and defenses appear here like any other live starter of mine.
 {
 	const ctx = makeContext();

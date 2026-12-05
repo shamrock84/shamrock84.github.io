@@ -56,6 +56,10 @@ import {
   isPastWeeklyRolloverCutoff,
   WEEKLY_ROLLOVER_CUTOFF,
   currentNflWeek,
+  mflGet,
+  espnGet,
+  seasonOf,
+  fetchSleeperWeekMatchups,
 } from './lib/providers.mjs';
 import {
   attachRankings,
@@ -73,7 +77,19 @@ import {
   createRankingsProvider,
   automaticRankingType,
   lookupPlayer,
+  nflKickoffUtc,
 } from './lib/fantasypros.mjs';
+import {
+  mflWeekMatchups,
+  espnWeekMatchups,
+  sleeperWeekMatchups,
+  myResult,
+  medianResult,
+  storableResultWeek,
+  weekResultEntry,
+  needsWeekResult,
+  carriedWeekResult,
+} from '../api/_lib/weeklyresults.mjs';
 import { resolveMflLeagueInfo, parseLeagueMeta, serializeLeagueMeta } from './lib/league-meta.mjs';
 import { fetchAllDepthCharts, DEPTH_CHART_POSITIONS } from './lib/espn-depth-chart.mjs';
 import { fetchNflStandings } from './lib/espn-standings.mjs';
@@ -91,6 +107,11 @@ import {
 const USERNAME = process.env.MFL_USERNAME;
 const PASSWORD = process.env.MFL_PASSWORD;
 const OUTPUT_PATH = fileURLToPath(new URL('../data/rosters.json', import.meta.url));
+// The Depth Charts card's data, kept out of rosters.json because only the NFL
+// tab reads it: ~180KB raw / ~33KB gzipped, a quarter of what every visitor
+// downloaded on every load. myffl.html fetches it when the NFL tab opens
+// (loadDepthCharts). See serializeDepthCharts.
+const DEPTH_CHARTS_PATH = fileURLToPath(new URL('../data/depth-charts.json', import.meta.url));
 // Not part of the snapshot the page downloads — see lib/league-meta.mjs.
 const LEAGUE_META_PATH = fileURLToPath(new URL('../data/mfl-league-meta.json', import.meta.url));
 const CONFIG_PATH = fileURLToPath(new URL('../config/leagues.json', import.meta.url));
@@ -129,6 +150,24 @@ export function serializeSnapshot(output) {
   for (const [key, value] of Object.entries(output)) {
     if (key === 'leagues' && Array.isArray(value)) {
       parts.push(`${JSON.stringify(key)}: [\n${value.map((l) => JSON.stringify(l)).join(',\n')}\n]`);
+    } else {
+      parts.push(`${JSON.stringify(key)}: ${JSON.stringify(value)}`);
+    }
+  }
+  return `{\n${parts.join(',\n')}\n}\n`;
+}
+
+// Serializes data/depth-charts.json: the depthCharts object itself (what
+// fetchAllDepthCharts returns: generatedAt, teams, teamCount, failureCount),
+// with `teams` ONE LINE PER TEAM for the same readable-diff reason as
+// serializeSnapshot. The page assigns the parsed file to pageData.depthCharts
+// as is, so the shape must stay exactly what the snapshot used to carry.
+export function serializeDepthCharts(depthCharts) {
+  const parts = [];
+  for (const [key, value] of Object.entries(depthCharts)) {
+    if (key === 'teams' && value && typeof value === 'object') {
+      const teams = Object.entries(value).map(([abbr, team]) => `${JSON.stringify(abbr)}: ${JSON.stringify(team)}`);
+      parts.push(`${JSON.stringify(key)}: {\n${teams.join(',\n')}\n}`);
     } else {
       parts.push(`${JSON.stringify(key)}: ${JSON.stringify(value)}`);
     }
@@ -1614,6 +1653,46 @@ async function main() {
     console.log(`Scoring: skipped ${draftonlyScoringSkipped} draft-only league(s), which have no live scoring`);
   }
 
+  // The finished week's result per league (`weekResult`), for the page's
+  // Weekly Summary card. Asked BY NUMBER, with the push's own parsers
+  // (api/_lib/weeklyresults.mjs, where the reasoning lives), because each
+  // provider's "current week" moves on at its own hour and MFL's takes the
+  // old week's scores with it. Only inside storableResultWeek's window
+  // (Tuesday 08:00 UTC to Thursday 08:00 UTC), and only once per league per
+  // week: one extra request per league, once a week. Every other sync, and
+  // any league that fails or has nothing to report yet, carries the
+  // previous entry, so a stored result outlives the provider's rollover.
+  const resultSeason = nflSeasonPhase(new Date()).season;
+  const resultWeek = storableResultWeek(new Date(), nflKickoffUtc(resultSeason));
+  let weekResultsStored = 0;
+  for (const league of LEAGUES) {
+    const target = leagues.find((l) => l.id === league.id);
+    if (!target) continue;
+    const previous = previousById.get(league.id)?.weekResult ?? null;
+    target.weekResult = league.type === 'draftonly' ? null : carriedWeekResult(previous);
+    if (league.type === 'draftonly' || !league.franchiseId || resultWeek == null) continue;
+    if (!needsWeekResult(previous, resultSeason, resultWeek) || unreachable.has(league.id)) continue;
+    try {
+      let matchups;
+      if (league.provider === 'espn') {
+        matchups = espnWeekMatchups(await espnGet(league, `view=mScoreboard&view=mTeam&scoringPeriodId=${resultWeek}`), resultWeek);
+      } else if (league.provider === 'sleeper') {
+        matchups = sleeperWeekMatchups(await fetchSleeperWeekMatchups(league, resultWeek));
+      } else {
+        matchups = mflWeekMatchups(await mflGet(`/export?TYPE=weeklyResults&L=${league.id}&W=${resultWeek}&JSON=1`, cookie, seasonOf(league)));
+      }
+      const median = league.weeklyMedianGame ? medianResult(matchups, league.franchiseId) : null;
+      const entry = weekResultEntry(resultSeason, resultWeek, myResult(matchups, league.franchiseId), median);
+      if (entry) {
+        target.weekResult = entry;
+        weekResultsStored++;
+      }
+    } catch (err) {
+      console.error(`Failed to read week ${resultWeek} result for ${league.name}: ${err.message}`);
+    }
+  }
+  if (resultWeek != null) console.log(`Week ${resultWeek} results: stored ${weekResultsStored} new`);
+
   // fetchMflLineup needs the actual current NFL week (see its own comment) —
   // resolved once here, off Sleeper's public unauthenticated /state/nfl, the
   // same provider-agnostic source api/live-scoring.js already trusts for
@@ -2173,6 +2252,7 @@ async function main() {
       // up within four hours rather than at the next daily read.
       league.available = null;
       league.availableAt = null;
+      league.weeklyFreeAgents = null;
       // A half-drafted league's power rank is a ranking of who drafted
       // earliest, so it goes the way the wire does.
       league.power = null;
@@ -2181,6 +2261,12 @@ async function main() {
     } else if (league.available == null) {
       league.available = prev?.available ?? null;
       league.availableAt = prev?.availableAt ?? null;
+    }
+    // This week's free agents (attachWeeklyRankings) ride the same daily
+    // roster read and are carried forward the same way. They carry their own
+    // week, so a carried list for last week is ignored by the page.
+    if (!league.draftInProgress && league.weeklyFreeAgents === undefined) {
+      league.weeklyFreeAgents = prev?.weeklyFreeAgents ?? null;
     }
     // Carried forward on the runs that skip the daily roster read, exactly
     // like `available` — a power object computed this run was assigned above
@@ -2196,8 +2282,11 @@ async function main() {
   // own (that team just carries no entry); this is only for the whole pass
   // throwing (e.g. the team-list fetch itself failing), which would
   // otherwise write depthCharts: null and blank the tab for one bad sync.
-  if (!depthCharts && previous?.depthCharts) {
-    depthCharts = previous.depthCharts;
+  // The previous copy lives in data/depth-charts.json; a snapshot from before
+  // the split still carries it inline, which is the fallback.
+  if (!depthCharts) {
+    const previousDepthCharts = await readFile(DEPTH_CHARTS_PATH, 'utf8').then(JSON.parse).catch(() => null);
+    depthCharts = previousDepthCharts?.teams ? previousDepthCharts : (previous?.depthCharts ?? null);
   }
   if (!nflStandings && previous?.nflStandings) {
     nflStandings = previous.nflStandings;
@@ -2238,10 +2327,11 @@ async function main() {
     // since a dozen leagues typically draw on the same two or three lists —
     // see rankingPoolKey, which is how a league finds its own.
     rankingPools,
-    // NFL-wide, not per-league — the Depth Charts tab's data. ecrRankingType
-    // is null exactly when depthCharts.teams has no ECR column to offer
-    // (no FANTASYPROS_API_KEY this run and no carried-forward type either).
-    depthCharts,
+    // The Depth Charts card's ECR list type. The depth charts themselves are
+    // in data/depth-charts.json (DEPTH_CHARTS_PATH); this stays here because
+    // it names a list in rankingPools. Null exactly when there is no ECR
+    // column to offer (no FANTASYPROS_API_KEY this run and no carried-forward
+    // type either).
     depthChartEcrType,
     // NFL-wide too — the NFL tab's Standings card. ~3KB.
     nflStandings,
@@ -2264,6 +2354,9 @@ async function main() {
   };
 
   await writeFile(OUTPUT_PATH, serializeSnapshot(output));
+  // Never written as null: with no fresh read and nothing to carry forward,
+  // the file on disk (if any) is left as it is.
+  if (depthCharts) await writeFile(DEPTH_CHARTS_PATH, serializeDepthCharts(depthCharts));
   await writeFile(LEAGUE_META_PATH, serializeLeagueMeta(leagueMeta, LEAGUES.map((l) => l.id)));
   console.log(`Wrote ${OUTPUT_PATH}`);
 }

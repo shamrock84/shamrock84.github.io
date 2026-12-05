@@ -97,3 +97,36 @@ jobs:
           # Survives main moving while the sync ran (a PR merged mid-run used
           # to make a bare `git push` fail and throw the sync's data away).
           bash scripts/push-snapshot.sh
+
+  # Snapshot consistency checks (scripts/check-snapshot.mjs, the rules in
+  # scripts/lib/snapshot-checks.mjs). Its own job, after the push, so a
+  # failing check turns the run red WITHOUT the sync job failing or its data
+  # being held back: the sync degrades, it never fails. Fails only on an
+  # `error` finding (the snapshot contradicts itself); warnings show as
+  # annotations and in the run summary.
+  check-snapshot:
+    needs: sync
+    runs-on: ubuntu-latest
+    steps:
+      # Same blobless, sparse checkout as every workflow here (see the sync
+      # job's comment). `ref: main`, not the default github.sha: the dispatch
+      # commit predates the snapshot the sync job just pushed.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Check snapshot consistency
+        run: node scripts/check-snapshot.mjs

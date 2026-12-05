@@ -10,8 +10,11 @@
 //   * pendingWaivers records are found by SHAPE, so a blind-bid league's
 //     `blindBidWaiverRequest` reads the same as a rolling `waiverRequest`;
 //   * an MFL error body throws rather than reading as "nothing pending";
-//   * an auction is open until an AUCTION_WON for that player, the high bid
-//     and bidder are the LATEST bid's, and a re-opened player counts again;
+//   * an auction is open until an AUCTION_WON for that player, or until a
+//     later non-auction row ADDS him to a roster (RUN 9: a commissioner's
+//     LOAD_ROSTERS, with no AUCTION_WON ever written); a drop does not close
+//     it; the high bid and bidder are the LATEST bid's, and a re-opened
+//     player counts again;
 //   * an auction ends 24h after the high bidder CHANGED — a different bidder
 //     restarts the clock, the same bidder raising does not — and the Auctions
 //     card's "Over In" is that, soonest-ending first;
@@ -132,10 +135,34 @@ await test('auctions: open until won; high bid is the latest', () => {
   });
 });
 
+const H = 3600;
+// RUN 9, Wise Guys: dropped, nominated, bid on, then loaded back onto a
+// roster by the commissioner. MFL wrote no AUCTION_WON and no cancel row.
+await test('auctions: a later roster add closes the auction (commissioner LOAD_ROSTERS)', () => {
+  const log = { transactions: { transaction: [
+    { type: 'FREE_AGENT', franchise: '0005', transaction: '|16581,', timestamp: String(100 * H) },
+    { type: 'AUCTION_INIT', franchise: '0002', transaction: '16581|1|', timestamp: String(101 * H) },
+    { type: 'AUCTION_BID', franchise: '0003', transaction: '16581|2|x forced bid increase', timestamp: String(102 * H) },
+    { type: 'LOAD_ROSTERS', franchise: '0005', by_commish: '1', transaction: '16581,|', timestamp: String(108 * H) },
+    { type: 'AUCTION_INIT', franchise: '0002', transaction: '42|1|', timestamp: String(109 * H) },
+  ] } };
+  assert.deepEqual(activeMflAuctions(log).map((a) => a.playerId), ['42']);
+  assert.equal(finishedMflAuctions(log).length, 0, 'a commissioner close is not a win');
+});
+await test('auctions: a free-agent add closes it; a drop or an unrelated add does not', () => {
+  const ids = (rows) => activeMflAuctions({ transactions: { transaction: [
+    { type: 'AUCTION_INIT', franchise: '0001', transaction: '7|1|', timestamp: String(100 * H) },
+    ...rows,
+  ] } }).map((a) => a.playerId);
+  assert.deepEqual(ids([{ type: 'FREE_AGENT', franchise: '0002', transaction: '8,7,|9,', timestamp: String(101 * H) }]), []);
+  assert.deepEqual(ids([{ type: 'FREE_AGENT', franchise: '0002', transaction: '8,|7,', timestamp: String(101 * H) }]), ['7']);
+  assert.deepEqual(ids([{ type: 'FREE_AGENT', franchise: '0002', transaction: '77,|', timestamp: String(101 * H) }]), ['7']);
+  // An add BEFORE the nomination (he was rostered, then dropped, then put up) leaves it open.
+  assert.deepEqual(ids([{ type: 'FREE_AGENT', franchise: '0002', transaction: '7,|', timestamp: String(99 * H) }]), ['7']);
+});
 // The league rule, as the manager states it: 24 hours after the high bidder
 // CHANGED. RUN 4 found closes as little as 15 minutes after the last bid,
 // which only makes sense if a bidder raising their own bid doesn't restart it.
-const H = 3600;
 await test('auction clock: starts at nomination', () => {
   const [a] = activeMflAuctions({ transactions: { transaction: [
     { type: 'AUCTION_INIT', franchise: '0001', transaction: '7|1|', timestamp: String(100 * H) },
@@ -502,8 +529,8 @@ await test('page: time left is worded hours/minutes, days past a day, and never 
   assert.equal(left(5 * 3600 + 12 * 60 + 30), '5h 12m');
   assert.equal(left(42 * 60 + 5), '42m');
   assert.equal(left(26 * 3600), '1d 2h');
-  assert.equal(left(20), 'Ending');
-  assert.equal(left(-9 * 3600), 'Ending');
+  assert.equal(left(20), 'Ended');
+  assert.equal(left(-9 * 3600), 'Ended');
   assert.equal(formatLeft(null, now), '\u2014');
   assert.equal(formatLeft(undefined, now), '\u2014');
 });

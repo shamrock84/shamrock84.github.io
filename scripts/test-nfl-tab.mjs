@@ -217,6 +217,16 @@ function fullText(node) {
 	const loading = findAll(grid, hasClass('loading-box'));
 	assert.equal(loading.length, 1, 'shows a loading placeholder before the first fetch resolves');
 	assert.equal(findAll(grid, hasClass('nfl-game-row')).length, 0);
+
+	// The bye footnote is there during loading, off the snapshot's week.
+	assert.equal(findAll(grid, hasClass('nfl-bye-footnote')).length, 0, 'no schedules: no footnote');
+	// Week 11 is the only week with a game; SF has no home entry, so there
+	// is no game to draw and the tab stays a loading card.
+	vm.runInContext(`nflSchedulesData = { teams: { KC: [{ wk: 11, bye: true }], SF: [{ wk: 11, opp: 'MIN', home: false, at: new Date(Date.now() + 86400000).toISOString() }] } };`, ctx);
+	const withByes = domNode();
+	ctx.renderNflCards(withByes);
+	assert.equal(findAll(withByes, hasClass('loading-box')).length, 1, 'still loading the games');
+	assert.match(fullText(withByes), /Week 11 byes: KC/, 'byes on screen before the scoreboard lands, from the schedules week');
 }
 
 // No games at all once the fetch has resolved: both cards render their own
@@ -800,6 +810,68 @@ function fireClick(node) {
 	const shared = { id: 'o2', state: 'pre', kickoff: '2026-11-22T18:00:00Z', isHome: true, team: 'BUF', score: 0, odds };
 	const list = ctx.buildNflGamesList({ BUF: shared, MIA: { id: 'o2', state: 'pre', kickoff: '2026-11-22T18:00:00Z', isHome: false, team: 'MIA', score: 0, odds } });
 	assert.deepEqual(JSON.parse(JSON.stringify(list[0].odds)), odds, 'buildNflGamesList carries odds onto the game');
+}
+
+// --- nextNflPollDelayMs: the Scoring tab's kickoff/cutoff rule, plus a
+// failure retry cap and a local-midnight cap.
+{
+	const ctx = makeContext();
+	const fastMs = vm.runInContext('LIVE_SCORING_POLL_MS', ctx);
+	const idleMs = vm.runInContext('LIVE_SCORING_IDLE_POLL_MS', ctx);
+	const HOUR = 3600000;
+	ctx.pastWeeklyRolloverCutoff = () => true;
+	const now = new Date(2026, 10, 26, 6, 0, 0).getTime(); // local Thu 6 AM
+	const toMidnight = new Date(2026, 10, 27, 0, 0, 30).getTime() - now;
+
+	setLiveGames(ctx, { SEA: { state: 'in' } });
+	assert.equal(ctx.nextNflPollDelayMs(now), fastMs, 'a game in progress: fast');
+
+	setLiveGames(ctx, { DET: { state: 'pre', kickoff: new Date(now + 6 * HOUR).toISOString() } });
+	assert.equal(ctx.nextNflPollDelayMs(now), 6 * HOUR, 'sleeps until the kickoff');
+	assert.equal(ctx.nextNflPollDelayMs(now, true), idleMs, 'after a failed fetch: the slow fallback at most');
+
+	setLiveGames(ctx, { DET: { state: 'pre', kickoff: new Date(now + 60 * HOUR).toISOString() } });
+	assert.equal(ctx.nextNflPollDelayMs(now), toMidnight, 'a kickoff days off: wakes at local midnight to redraw the day');
+
+	setLiveGames(ctx, { ATL: { state: 'post' } });
+	assert.equal(ctx.nextNflPollDelayMs(now), idleMs, 'nothing scheduled, cutoff past: the slow fallback');
+}
+
+// --- snapshotNflGames / renderNflCards before the scoreboard: the week is
+// drawn from the snapshot's schedules, then replaced by the scoreboard.
+{
+	const ctx = makeContext();
+	setGameStatesAttempted(ctx, false);
+	setLiveGames(ctx, {});
+	const now = Date.parse('2026-11-24T12:00:00Z');
+	vm.runInContext(`nflSchedulesData = { teams: {
+		SF: [{ wk: 11, opp: 'MIN', home: true, at: '2026-11-23T01:20Z', r: 'W', pf: 35, pa: 10 }],
+		MIN: [{ wk: 11, opp: 'SF', home: false, at: '2026-11-23T01:20Z', r: 'L', pf: 10, pa: 35 }],
+		KC: [{ wk: 11, opp: 'DEN', home: true, at: '2026-11-24T01:15Z' }],
+		DEN: [{ wk: 11, opp: 'KC', home: false, at: '2026-11-24T01:15Z' }],
+		DAL: [{ wk: 11, opp: 'NYG', home: true, at: '2026-11-27T01:15Z' }],
+		NYG: [{ wk: 11, opp: 'DAL', home: false, at: '2026-11-27T01:15Z' }],
+		GB: [{ wk: 11, bye: true }],
+	} };`, ctx);
+	const games = JSON.parse(JSON.stringify(ctx.snapshotNflGames(11, now)));
+	assert.equal(games.length, 3, 'one game per home entry, byes skipped');
+	assert.deepEqual(games.map((g) => [g.away.team, g.home.team, g.state, g.away.score, g.home.score]), [
+		['MIN', 'SF', 'post', 10, 35],
+		['DEN', 'KC', 'unknown', null, null],
+		['NYG', 'DAL', 'pre', null, null],
+	]);
+	assert.equal(games[1].detail, 'Updating…', 'kicked off with no stored result: neither live nor final claimed');
+	assert.deepEqual(JSON.parse(JSON.stringify(ctx.snapshotNflGames(12, now))), [], 'a week with no entries: nothing');
+
+	const grid = domNode();
+	ctx.renderNflCards(grid, new Date(now));
+	assert.equal(findAll(grid, hasClass('loading-box')).length, 0, 'no loading card: the snapshot week is drawn');
+	assert.equal(findAll(grid, hasClass('nfl-game-row')).length, 3);
+	assert.equal(findAll(grid, hasClass('nfl-boxscore-link')).length, 0, 'no ESPN id yet: no link or drawer');
+	const text = fullText(grid);
+	assert.match(text, /MIN.*10.*@.*SF.*35/s);
+	assert.match(text, /Updating…/);
+	assert.match(text, /Week 11 byes: GB/);
 }
 
 console.log('test-nfl-tab.mjs OK');

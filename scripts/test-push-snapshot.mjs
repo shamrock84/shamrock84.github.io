@@ -106,7 +106,7 @@ try {
 
     const run = runScript(clone);
     assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
-    assert.match(run.stdout, /re-applying data\/rosters\.json data\/mfl-league-meta\.json onto the new tip/);
+    assert.match(run.stdout, /re-applying data\/rosters\.json data\/depth-charts\.json data\/mfl-league-meta\.json onto the new tip/);
     assert.equal(originFile(bare, 'data/rosters.json'), '{"generatedAt":"sync"}', "the sync's snapshot landed");
     assert.equal(originFile(bare, 'config/leagues.json'), '{"leagues":["a","b"]}', "the other writer's change was not lost");
     assert.equal(originFile(bare, 'docs/readme.md'), 'outside the sparse set', 'files outside the sparse checkout are intact');
@@ -165,7 +165,7 @@ try {
     writeFileSync(join(clone, 'data/rosters.json'), '{"generatedAt":"sync"}\n');
     const run = runScript(clone, { SNAPSHOT_PUSH_ATTEMPTS: '2' });
     assert.notEqual(run.status, 0, 'gives up with a failure after the last attempt');
-    assert.match(run.stdout + run.stderr, /Could not push data\/rosters\.json data\/mfl-league-meta\.json to main after 2 attempts/);
+    assert.match(run.stdout + run.stderr, /Could not push data\/rosters\.json data\/depth-charts\.json data\/mfl-league-meta\.json to main after 2 attempts/);
     assert.equal(originFile(bare, 'data/rosters.json'), '{"generatedAt":"v1"}', 'main is untouched');
   }
 

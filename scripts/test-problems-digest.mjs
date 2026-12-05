@@ -766,6 +766,24 @@ const rosterLimits = (overrides = {}) => ({ size: 28, taxi: 4, ir: 0, position: 
 	assert.deepEqual(rows(lineup([1, 2, 3, 4, 5, 6, 10, 8, 9], { provider: 'espn' })), [], 'an ESPN league never gets lineup-validity rows');
 	assert.equal(rows(lineup([1, 2, 3, 4, 5, 6, 10, 8, 9], { provider: 'mfl' })).length, 2, 'the same lineup on MFL still does');
 
+	// With the real slot list (startingSlots), ESPN and Sleeper get the count
+	// checks against the number of slots. An empty slot is dropped from
+	// `starters` by both, so one short is exactly one empty slot.
+	const slots9 = ['QB', 'RB', 'RB', 'WR', 'WR', 'TE', 'RB+WR+TE', 'Def', 'PK'];
+	for (const provider of ['espn', 'sleeper']) {
+		const withSlots = (ids) => lineup(ids, { provider, startingSlots: slots9, startingLineup: provider === 'sleeper' ? null : '1 QB, 2-3 RB, 2-3 WR, 1-2 TE, 1 PK, 1 Def' });
+		const shortRows = [...computeLeagueProblems(withSlots([1, 2, 3, 4, 5, 6, 7, 8]), YEAR)].filter((p) => p.kind === 'short');
+		assert.equal(shortRows.length, 1, `${provider}: an empty slot is a short row`);
+		assert.match(shortRows[0].label, /^Only 8 of 9 starters set for week 1$/);
+		assert.ok(DIGEST_ALERT_KINDS.includes('short'), 'and a red one');
+		assert.ok([...computeLeagueProblems(withSlots([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), YEAR)].some((p) => /10 starters set for week 1 — the league starts 9/.test(p.label)), `${provider}: more starters than slots`);
+		assert.deepEqual(kinds(computeLeagueProblems(withSlots([1, 2, 3, 4, 5, 6, 7, 8, 9]), YEAR)), [], `${provider}: a full lineup is silent`);
+		// Slot fit is never judged: the snapshot has one position per player
+		// and both platforms let some players fill a second position's slot.
+		// Four RBs and no TE would fail a fit check, and is still silent.
+		assert.deepEqual(kinds(computeLeagueProblems(withSlots([1, 2, 3, 4, 5, 10, 11, 8, 9]), YEAR)), [], `${provider}: no slot-fit row, ever`);
+	}
+
 	// Best-ball strings have no lineup to set and floor at zero.
 	assert.deepEqual(rows(lineup([1, 2, 3], { startingLineup: '0-2 QB, 0-8 RB, 0-8 WR, 0-8 TE' })).filter((r) => /needs/.test(r)), []);
 
@@ -844,6 +862,17 @@ const rosterLimits = (overrides = {}) => ({ size: 28, taxi: 4, ir: 0, position: 
 	assert.equal(out.stale.length, 0);
 	out = digest(injured());
 	assert.equal(out.rows[0].dismissed, false);
+
+	// The digest is login-only, and the per-league counts are its badges, so
+	// logged out there are none (a badge would point at a strip that isn't there).
+	store.delete('myfflDigestDismissals');
+	context.__injured = injured();
+	vm.runInContext(`pageData = { year: ${YEAR}, leagues: [__injured] };`, context);
+	vm.runInContext('invalidateProblemCounts();', context);
+	assert.deepEqual(JSON.parse(JSON.stringify(context.leagueProblemCounts())), {});
+	vm.runInContext("authToken = 'tok'; invalidateProblemCounts();", context);
+	assert.ok(context.leagueProblemCounts().L1 >= 1, 'logged in, the injured starter counts');
+	vm.runInContext('authToken = null; pageData = null; invalidateProblemCounts();', context);
 }
 
 console.log('test-problems-digest: all assertions passed');

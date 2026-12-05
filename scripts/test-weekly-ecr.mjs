@@ -21,7 +21,7 @@
 //     dropped without touching the rest.
 
 import assert from 'node:assert/strict';
-import { attachWeeklyRankings } from './lib/fantasypros.mjs';
+import { attachWeeklyRankings, weeklyFreeAgentList, WEEKLY_FREE_AGENT_LIMIT } from './lib/fantasypros.mjs';
 
 const GAP = { gapMs: 0 }; // no pacing in tests
 
@@ -154,6 +154,38 @@ try {
 		assert.equal(hurt[0].players[1].weeklyPosEcr, undefined);
 		assert.equal(failCalls.filter((u) => posOf(u) === 'QB').length, 1, 'the failed list is remembered, not re-requested for each league');
 		assert.ok(summary.some((l) => /weekly QB\/PPR failed/.test(l)));
+	}
+
+	// This week's free agents ride the same read, for the start/sit advice's
+	// close options: only when the league's full rosters were read this run
+	// (rosteredNames), only for leagues that set a lineup, RB/WR/TE from the
+	// overall list and QB from its own, never anyone rostered anywhere in the
+	// league, and never a player with no NFL team.
+	{
+		const posOf = (u) => new URL(u).searchParams.get('position');
+		mockFetch((url) => (posOf(url) === 'QB'
+			? { body: { week: 9, players: [fp('Joe Burrow', 3, 'QB'), fp('Free Qb', 7, 'QB')] } }
+			: { body: { week: 9, players: [fp('Abe Runner', 12), fp('Free Wr', 20, 'WR'), fp('Taken Elsewhere', 25), fp('No Team', 30, 'WR', ''), fp('Free Te', 40, 'TE')] } }));
+		const mk = (id, extra = {}) => ({ id, name: id, players: [...roster('Abe Runner'), { id: 'q', name: 'Joe Burrow', position: 'QB', team: 'CIN' }], ...extra });
+		const read = mk('A', { rosteredNames: ['Abe Runner', 'Joe Burrow', 'Taken Elsewhere'] });
+		const notRead = mk('C');
+		const draft = mk('D', { rosteredNames: ['Abe Runner'] });
+		const best = mk('E', { rosteredNames: ['Abe Runner'] });
+		const cfg = [...configs, { id: 'D', type: 'draftonly', scoring: 'PPR' }, { id: 'E', type: 'salarycap', tags: ['BestBall'], scoring: 'PPR' }];
+		await attachWeeklyRankings([read, notRead, draft, best], cfg, { apiKey: 'k', season: '2026', now: IN_SEASON, ...GAP });
+		assert.equal(read.weeklyFreeAgents.week, 9);
+		assert.deepEqual(read.weeklyFreeAgents.players.map((p) => `${p.name}:${p.position}:${p.rank}`), ['Free Wr:WR:20', 'Free Te:TE:40', 'Free Qb:QB:7'], 'unrostered RB/WR/TE then QB, ranks on their own scales');
+		assert.equal(notRead.weeklyFreeAgents, undefined, 'no roster read this run: left for fetch-rosters to carry forward');
+		assert.equal(draft.weeklyFreeAgents, undefined, 'draft-only sets no lineup');
+		assert.equal(best.weeklyFreeAgents, undefined, 'best ball sets its own lineup');
+	}
+	{
+		const list = (n, pos) => ({ list: Array.from({ length: n }, (_, i) => ({ name: `${pos} ${i}`, position: pos, team: 'DAL', rank: i + 1 })) });
+		const out = weeklyFreeAgentList(list(30, 'WR'), list(10, 'QB'), ['WR 0', 'wr 1']);
+		assert.equal(out.filter((p) => p.position === 'WR').length, WEEKLY_FREE_AGENT_LIMIT.overall, 'capped');
+		assert.equal(out.filter((p) => p.position === 'QB').length, WEEKLY_FREE_AGENT_LIMIT.QB);
+		assert.equal(out[0].name, 'WR 2', 'rostered judged by normalized name');
+		assert.deepEqual(weeklyFreeAgentList(null, null, []), []);
 	}
 } finally {
 	globalThis.fetch = realFetch;

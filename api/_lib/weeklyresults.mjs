@@ -95,16 +95,40 @@ export function myResult(matchups, franchiseId) {
 }
 
 // The second game of a "weekly median" league (config weeklyMedianGame): the
-// manager's score against the average of every team's score that week, taken
-// over all the matchups so a bye's score still counts toward the average.
-// Same null rule as myResult — a week where nobody has scored isn't a tie.
+// top half of the week's scores win it, the bottom half lose it. NOT "beat
+// the average", which is what this used to do: scripts/audit-providers.mjs
+// rebuilt SFB16's whole season from Sleeper's weekly matchups (2026-12-02)
+// and Sleeper's own record matched the top-half rule in all 12 weeks and
+// the average rule in fewer. The two differ whenever a week is lopsided —
+// one huge score drags the average above the second-best team.
+//
+// `scores` is every team's score that week, mine included, so a bye still
+// counts. With an even count the dividing line falls between the two middle
+// scores; a team level with the line on both sides of it (the two middle
+// scores equal) ties. With an odd count the middle team loses, since it
+// isn't in the top half; no odd-sized median league exists to confirm that
+// against. Fewer than two scores has no median game: null.
+//
+// myffl.html carries a copy (medianGameResult, same name) for the Monday
+// Night Mania card; test-monday-night-mania.mjs checks the two agree.
+export function medianGameResult(mine, scores) {
+  if (scores.length < 2) return null;
+  const sorted = [...scores].sort((a, b) => b - a);
+  const half = Math.floor(sorted.length / 2);
+  const above = sorted[half - 1];
+  const below = sorted[half];
+  if (above === below && mine === above) return 'T';
+  return mine >= above ? 'W' : 'L';
+}
+
+// The manager's median game for one week's matchups. Same null rule as
+// myResult — a week where nobody has scored isn't a tie.
 export function medianResult(matchups, franchiseId) {
   const all = matchups.flatMap((m) => m.teams);
   const me = all.find((t) => t.franchiseId === String(franchiseId));
   if (!me || all.every((t) => t.points === 0)) return null;
-  const avg = all.reduce((sum, t) => sum + t.points, 0) / all.length;
-  const result = me.points > avg ? 'W' : me.points < avg ? 'L' : 'T';
-  return { result, points: me.points, avg };
+  const result = medianGameResult(me.points, all.map((t) => t.points));
+  return result ? { result, points: me.points } : null;
 }
 
 export function recordLabel({ wins, losses, ties }) {
@@ -165,4 +189,62 @@ export function buildMessages(week, entries) {
     title: chunks.length > 1 ? `${headline} (${i + 1}/${chunks.length})` : headline,
     body,
   }));
+}
+
+// ---- Stored results for the page (scripts/fetch-rosters.mjs) --------------
+//
+// The 4-hourly sync also asks every league for the finished week BY NUMBER,
+// with the same parsers as the push above, and writes the answer onto the
+// league's snapshot entry as `weekResult`, which myffl.html's Weekly Summary
+// card reads. Reading it off each league's live "current week" scoring
+// instead broke the first week it shipped: MFL moved its leagues to the new
+// week on Tuesday afternoon (Nov 24, 2026), which zeroed every MFL score
+// while the card was still meant to be summing the old week.
+
+// The week the sync may store, or null. finishedWeek counts whole UTC days
+// from a 00:00 UTC Thursday, so its "Tuesday" starts at 00:00 UTC, which is
+// Monday evening in the US with Monday night's game still being played. The
+// push gets away with that because it is scheduled for mid-morning; a sync
+// runs every four hours and would store a half-played week. Asking about the
+// moment eight hours earlier starts the window at 08:00 UTC Tuesday (2-3 AM
+// Central, past any Monday game's end) and ends it at 08:00 UTC Thursday.
+export const STORE_RESULT_DELAY_MS = 8 * 60 * 60 * 1000;
+export function storableResultWeek(now, kickoffMs) {
+  return finishedWeek(new Date(now.getTime() - STORE_RESULT_DELAY_MS), kickoffMs);
+}
+
+// The stored shape: { season, week, result, points, oppPoints, median? },
+// with `median` ({ result }) only for a weekly-median league that has one.
+// null when myResult has nothing to report (a bye, or a week not scored yet),
+// which the caller treats as "ask again next sync", never as a result.
+//
+// Points are rounded to the hundredth: MFL's are a sum of each starter's
+// score (mflWeekMatchups), and summing decimals in floating point leaves
+// tails like 97.80000000000001. The W/L/T call is made on the unrounded
+// numbers before this, so rounding can't change it.
+export function weekResultEntry(season, week, result, median) {
+  if (!result) return null;
+  const out = { season: String(season), week, result: result.result, points: roundPoints(result.points), oppPoints: roundPoints(result.oppPoints) };
+  if (median) out.median = { result: median.result };
+  return out;
+}
+
+export function roundPoints(n) {
+  return typeof n === 'number' && Number.isFinite(n) ? Math.round(n * 100) / 100 : n;
+}
+
+// A stored entry as the sync carries it forward, with its points rounded, so
+// an entry written before the rounding existed is tidied on the next sync
+// rather than kept as-is for the rest of the week.
+export function carriedWeekResult(previous) {
+  if (!previous) return null;
+  return { ...previous, points: roundPoints(previous.points), oppPoints: roundPoints(previous.oppPoints) };
+}
+
+// Whether a league still needs asking this sync: nothing stored yet for this
+// season and week. Once stored the answer stands (stat corrections come later
+// in the week and are not worth a request a sync), and outside the window the
+// previous entry is simply carried.
+export function needsWeekResult(previous, season, week) {
+  return !(previous && previous.season === String(season) && previous.week === week);
 }

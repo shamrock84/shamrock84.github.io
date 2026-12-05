@@ -903,6 +903,33 @@ export function slotsFromSleeperRosterPositions(rosterPositions) {
   return entries.length > 0 ? entries : null;
 }
 
+// The whole Sleeper lineup, one entry per slot in roster_positions order, each
+// the positions it accepts joined by '+' in the players' own spelling (K,
+// DEF): the snapshot's `startingSlots`, read by the digest's start/sit advice
+// (startSitRecommendation in myffl.html). Unlike the power-score slots above
+// it keeps kicker and defense, since a lineup is matched slot for slot.
+// Bench, reserve and taxi rows are not lineup slots. Any other label (IDP, a
+// flex this map has never seen) makes the whole list null rather than
+// partial: a missing slot would misjudge which lineups are legal.
+const SLEEPER_STARTING_SLOT_POSITIONS = {
+  QB: ['QB'], RB: ['RB'], WR: ['WR'], TE: ['TE'], K: ['K'], DEF: ['DEF'],
+  ...SLEEPER_FLEX_POSITIONS,
+};
+const SLEEPER_NON_LINEUP_SLOTS = new Set(['BN', 'IR', 'TAXI']);
+
+export function sleeperStartingSlots(rosterPositions) {
+  if (!Array.isArray(rosterPositions)) return null;
+  const slots = [];
+  for (const raw of rosterPositions) {
+    const label = String(raw || '').toUpperCase();
+    if (SLEEPER_NON_LINEUP_SLOTS.has(label)) continue;
+    const accepts = SLEEPER_STARTING_SLOT_POSITIONS[label];
+    if (!accepts) return null;
+    slots.push(accepts.join('+'));
+  }
+  return slots.length > 0 ? slots : null;
+}
+
 // How many players the lineup holds in total, from the same node's `count`.
 // The requirement string above can only give the sum of each slot's minimum,
 // which undercounts whenever a flex slot exists ("1 QB, 2-3 RB, 2-3 WR, 1-2
@@ -2789,6 +2816,28 @@ export function espnStartingLineupRequirement(rosterSettings) {
   return formatStartingLineupRequirement({ league: { starters: { position } } });
 }
 
+// The real ESPN lineup as one entry per slot, each the positions it accepts
+// joined by '+' ("RB+WR+TE"), for the digest's start/sit advice
+// (startSitRecommendation in myffl.html), which needs what the requirement
+// string above can't say: that a WR/TE slot pair holds two players between
+// them. Ordered by slot id so a re-read gives an identical snapshot line.
+// Null on absent settings or any unrecognised slot id, never a partial list:
+// a missing slot would make a legal lineup look unmatchable, or the reverse.
+export function espnStartingSlots(rosterSettings) {
+  const counts = rosterSettings?.lineupSlotCounts;
+  if (!counts || typeof counts !== 'object') return null;
+  const slots = [];
+  const ids = Object.keys(counts).map(Number).sort((a, b) => a - b);
+  for (const id of ids) {
+    const count = Number(counts[id]);
+    if (!Number.isInteger(count) || count <= 0 || ESPN_NON_LINEUP_SLOTS.has(id)) continue;
+    const accepts = ESPN_LINEUP_SLOT_POSITIONS[id];
+    if (!accepts) return null;
+    for (let i = 0; i < count; i++) slots.push(accepts.join('+'));
+  }
+  return slots.length > 0 ? slots : null;
+}
+
 // Bye week for a standard-abbreviation team (ESPN's spelling) out of MFL's
 // nflByeWeeks map. Tries MFL's odd codes first (GB -> GBP), then the team as
 // given, then the Washington/Arizona spelling variants; null when unknown
@@ -2869,8 +2918,10 @@ export async function fetchEspnLeagueRoster(league, byeWeeks) {
   // Never fails the roster read: a settings shape change just leaves the
   // requirement null, which filters nothing (the pre-existing behaviour).
   let startingLineup = null;
+  let startingSlots = null;
   try {
     startingLineup = espnStartingLineupRequirement(data.settings?.rosterSettings);
+    startingSlots = espnStartingSlots(data.settings?.rosterSettings);
   } catch (err) {
     console.error(`Failed to parse starting lineup requirements for ${league.name}: ${err.message}`);
   }
@@ -2885,6 +2936,7 @@ export async function fetchEspnLeagueRoster(league, byeWeeks) {
     url: leagueUrl(league),
     players,
     startingLineup,
+    startingSlots,
     updatedAt: new Date().toISOString(),
     error: null,
   };
@@ -3398,16 +3450,32 @@ export async function fetchMflPendingWaivers(league, cookie, leagueData) {
 // page, so the AUCTION_WON row appears whenever somebody next looks. endsAt
 // is therefore the moment bidding closes, not the moment MFL records the
 // result, and a past-due auction legitimately reads "Ending" until then.
+//
+// AN AUCTION CAN ALSO END WITHOUT AN AUCTION_WON. RUN 9 (2026-12-03): a
+// Wise Guys player was dropped (FREE_AGENT "|id,"), nominated and bid on,
+// then the commissioner put him back on a roster — a LOAD_ROSTERS row
+// "id,|" with by_commish — and MFL never wrote AUCTION_WON or any cancel
+// type. Reading only the three AUCTION_* types left him "Ending" for a month.
+// So any later non-auction row whose transaction ADDS the player (the
+// segment before the first '|', the same adds|drops form FREE_AGENT uses)
+// closes his auction: a rostered player cannot be up for auction. Such a
+// close is not a win, so it is not counted in `finished` (RUN 5's timing).
 export const AUCTION_END_HOURS = 24;
 const MFL_AUCTION_TYPES = new Set(['AUCTION_INIT', 'AUCTION_BID', 'AUCTION_WON']);
 function foldMflAuctions(transactionsData) {
   const list = asArray(transactionsData?.transactions?.transaction)
-    .filter((t) => MFL_AUCTION_TYPES.has(t?.type) && typeof t.transaction === 'string')
+    .filter((t) => typeof t?.transaction === 'string')
     .map((t) => ({ ...t, ts: Number(t.timestamp) || 0 }))
     .sort((a, b) => a.ts - b.ts);
   const open = new Map();
   const finished = [];
   for (const t of list) {
+    if (!MFL_AUCTION_TYPES.has(t.type)) {
+      // A roster add (FREE_AGENT, LOAD_ROSTERS, ...) ends any open auction
+      // for the player it adds; see RUN 9 above.
+      for (const id of t.transaction.split('|')[0].split(',')) open.delete(id.trim());
+      continue;
+    }
     const [playerId, amount] = t.transaction.split('|');
     if (!playerId) continue;
     if (t.type === 'AUCTION_WON') {
@@ -3836,6 +3904,8 @@ export async function fetchSleeperLeagueRoster(league, playerMap, byeWeeks) {
     // Sleeper also spells out the lineup slots on the league object — again
     // free, and consumed/deleted by fetch-rosters.mjs like lineupSlots on MFL.
     lineupSlots: slotsFromSleeperRosterPositions(leagueData.roster_positions),
+    // The full lineup, kept in the snapshot (see sleeperStartingSlots).
+    startingSlots: sleeperStartingSlots(leagueData.roster_positions),
     // Also free: it's a field on the league object fetched above. MFL needs
     // its own request for the same answer.
     draftInProgress: sleeperDraftInProgress(leagueData.status),

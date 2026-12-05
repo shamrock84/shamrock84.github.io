@@ -11,7 +11,8 @@
 	<link rel="icon" type="image/png" sizes="32x32" href="/fflicons/favicon-32x32.png?v=3">
 	<link rel="icon" type="image/png" sizes="16x16" href="/fflicons/favicon-16x16.png?v=3">
 	<link rel="shortcut icon" href="/fflicons/favicon.ico?v=3">
-	<link rel="manifest" href="/fflicons/site.webmanifest?v=3">
+	<link rel="manifest" href="/fflicons/site.webmanifest?v=4">
+	<meta name="apple-mobile-web-app-title" content="myFFL">
 	<meta name="theme-color" media="(prefers-color-scheme: light)" content="#4F2683">
 	<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#140f1e">
 	<style>
@@ -2190,6 +2191,10 @@
 		.monday-decided {
 			margin-bottom: 0.75rem;
 			font-size: 0.85rem;
+		}
+		/* Weekly Summary: leagues with no result for the week yet. */
+		.weekly-summary-missing {
+			color: var(--muted);
 		}
 		.monday-empty {
 			color: var(--muted);
@@ -5697,10 +5702,12 @@
 		// deployed; polling is a no-op while this is empty.
 		const LIVE_SCORING_URL = 'https://shamrock84-github-io.vercel.app/api/live-scoring';
 		const LIVE_SCORING_POLL_MS = 30000;
-		// The fallback cadence for the rest of the week, when the last poll's
-		// own `games` map said nothing was actually live (see
-		// nextLiveScoringDelayMs) — nearly all of a Scoring tab's open time,
-		// since games are live only a handful of hours a week. Polling MFL
+		// The fallback cadence when nothing is live AND the last poll's
+		// scoreboard names no upcoming kickoff or held-week cutoff to wait for
+		// (nextQuietWakeAt) — mostly the hours between the cutoff and the
+		// scoreboard flipping to the new week — and the retry cap after a
+		// failed poll. Otherwise a quiet tab waits for the next kickoff and
+		// polls nothing in between. Polling MFL
 		// every 30s Tuesday afternoon for scores that cannot have changed was
 		// pure waste on top of the drawer-gating fix. Raised from an initial
 		// 2 minutes to 30 on the manager's own request — a starting point,
@@ -5727,6 +5734,9 @@
 		// plain file in the repo, served by Pages like everything else) and
 		// writes it back through Vercel, which validates before committing.
 		const LEAGUES_CONFIG_URL = 'config/leagues.json';
+		// The Depth Charts card's data, split out of data/rosters.json so only
+		// the NFL tab downloads it — see loadDepthCharts.
+		const DEPTH_CHARTS_URL = 'data/depth-charts.json';
 		const SAVE_LEAGUES_URL = 'https://shamrock84-github-io.vercel.app/api/save-leagues';
 		// Planned contract lengths and salaries, stored server-side so they
 		// follow the manager between devices — see api/plans.js.
@@ -7104,10 +7114,10 @@
 			return counts;
 		}
 
-		// Open Problems Digest rows per league id, dismissed ones excluded —
-		// even logged out, where the strip itself still shows them (the
-		// toolbar count is a "needs a look" signal, and a row the manager
-		// already dismissed on this device has been looked at). Memoised
+		// Open Problems Digest rows per league id, dismissed ones excluded.
+		// Empty logged out: the digest is login-only (renderProblemsDigest),
+		// and these counts are its badges — a click on one goes to the strip,
+		// so a count without the strip would point at nothing. Memoised
 		// because every card head asks; renderGrid and every dismiss/restore
 		// clear it (invalidateProblemCounts), same cadence as the digest strip.
 		let problemCountsCache = null;
@@ -7115,7 +7125,7 @@
 		function leagueProblemCounts() {
 			if (problemCountsCache) return problemCountsCache;
 			const counts = {};
-			if (typeof pageData !== 'undefined' && pageData) {
+			if (typeof pageData !== 'undefined' && pageData && isLoggedIn()) {
 				const saved = loadDigestDismissals();
 				for (const league of pageData.leagues || []) {
 					const n = computeLeagueProblems(league, pageData.year)
@@ -8674,7 +8684,7 @@
 			}
 
 			if (league.scoringError) {
-				card.appendChild(el('div', { class: 'error-box', text: `Showing scores from a previous sync — last update failed: ${league.scoringError}` }));
+				card.appendChild(el('div', { class: 'error-box', text: `Showing earlier scores — latest update failed: ${league.scoringError}` }));
 			}
 
 			if (teams.length === 0) {
@@ -9872,11 +9882,17 @@
 			const heading = el('h2', { class: 'card-heading', text: 'Now Playing' });
 			card.appendChild(heading);
 
-			if (!liveScoringAttempted) {
-				// Loading, not empty — force-collapsing here would read as
-				// "nothing playing" before the first poll even answered, same
-				// false-all-clear this card's loading state already guards
-				// against everywhere else.
+			// Loading, not empty — force-collapsing here would read as
+			// "nothing playing" before the first poll even answered, same
+			// false-all-clear this card's loading state already guards
+			// against everywhere else. The one exception: the snapshot's NFL
+			// schedule has no game today (nflNoGameToday), so nobody of mine
+			// can be playing and the empty state is the truth, not a guess.
+			// Read off the schedule, not the fantasy scores: those can't say
+			// "no game today" once a provider has moved to the new week (MFL
+			// on Tuesday afternoon), and on a game day the players can only
+			// come from the live poll (the snapshot strips players[]/bench[]).
+			if (!liveScoringAttempted && !nflNoGameToday(now)) {
 				makeCollapsible(card, heading, 'now-playing');
 				card.appendChild(el('div', { class: 'loading-box', text: 'Loading live scores…' }));
 				return card;
@@ -10388,12 +10404,16 @@
 		// kickoff it's the more actionable of the two, and once every game has
 		// started it empties itself and collapses out of the way. Always
 		// rendered once logged in (loading/empty states rather than null), for
-		// the same position-stability reason Now Playing gives.
+		// the same position-stability reason Now Playing gives — except while
+		// held before the weekly rollover cutoff (Tuesday to Wednesday 7 PM
+		// Central), when it could only say the week isn't open yet: then it is
+		// absent, and the Weekly Summary card takes the top of the tab.
 		//
 		// Reachable directly at myffl.html#watchlist (see init), which is the
 		// link a game-day alert will carry.
 		function renderGameTimeWatchlistCard(leagues, year) {
 			if (!isLoggedIn()) return null;
+			if (!pastWeeklyRolloverCutoff()) return null;
 			const card = el('div', { class: 'card watchlist-card', id: 'watchlist', 'data-view': 'scoring', 'data-league-type': '' });
 			const heading = el('h2', { class: 'card-heading', text: 'Game-Time Watchlist' });
 			card.appendChild(heading);
@@ -10404,14 +10424,10 @@
 				return card;
 			}
 
-			const pastCutoff = pastWeeklyRolloverCutoff();
-			const slots = computeGameTimeWatchlist(leagues, year, liveGames, pastCutoff);
+			const slots = computeGameTimeWatchlist(leagues, year, liveGames, true);
 			makeCollapsible(card, heading, 'watchlist', slots.length === 0);
 			if (slots.length === 0) {
-				const text = pastCutoff
-					? 'No injured players in games yet to kick off.'
-					: `Next week opens ${watchlistCutoffLabel(pageData?.weeklyRolloverCutoff)}.`;
-				card.appendChild(el('div', { class: 'team card-collapse-visible', text }));
+				card.appendChild(el('div', { class: 'team card-collapse-visible', text: 'No injured players in games yet to kick off.' }));
 				return card;
 			}
 
@@ -10690,7 +10706,21 @@
 		// poll, and the idle poll is 30 minutes apart. syncNightCard, run on a
 		// short timer while Scoring polling is on, closes that gap.
 		function nightCardVariant(now = new Date()) {
-			return sundayCardIsActive(now) ? 'sunday' : mondayCardIsActive(now) ? 'monday' : null;
+			return sundayCardIsActive(now) ? 'sunday' : mondayCardIsActive(now) ? 'monday' : weeklySummaryCardIsActive(now) ? 'summary' : null;
+		}
+
+		// Weekly Summary: the night card's third variant, the week's final
+		// record, from the moment Monday Night Mayhem ends (midnight local)
+		// until the weekly rollover cutoff (pastWeeklyRolloverCutoff, Wed 7 PM
+		// Central), which is exactly the span live scoring keeps answering for
+		// the week just played. Central Monday after local midnight is an
+		// Eastern reader's first hour of Tuesday, which the cutoff's own
+		// Tuesday-anchored week would otherwise count as "past".
+		function weeklySummaryCardIsActive(now = new Date()) {
+			if (!nflInSeason(now) || mondayCardIsActive(now) || sundayCardIsActive(now)) return false;
+			const centralDay = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'short' }).format(now);
+			if (centralDay === 'Mon') return now.getDay() === 2;
+			return !pastWeeklyRolloverCutoff(now);
 		}
 		let renderedNightCardVariant = null;
 		// The status line's own ticker (15s) carries the check, so it runs
@@ -10698,6 +10728,16 @@
 		function tickLiveStatus() {
 			renderLiveStatusFreshness();
 			syncNightCard();
+			syncScoringDay();
+		}
+		// Now Playing reads "today" off the local clock, and with nothing live
+		// the next poll can be days away (nextLiveScoringDelayMs), so the
+		// date rolling over repaints the Scoring cards from what is known —
+		// no network call.
+		let renderedScoringDay = null;
+		function syncScoringDay() {
+			if (!pageData || renderedScoringDay === null || new Date().toDateString() === renderedScoringDay) return;
+			rerenderScoringCards();
 		}
 		function syncNightCard() {
 			if (!pageData || nightCardVariant() === renderedNightCardVariant) return;
@@ -10891,14 +10931,31 @@
 			return { live: out, won, lost };
 		}
 
+		// A weekly-median league's second game: 'W' when my score is in the
+		// top half of the week's scores (mine included), 'L' in the bottom
+		// half, 'T' when level with the dividing line on both sides of it;
+		// null with fewer than two scores. A copy of medianGameResult in
+		// api/_lib/weeklyresults.mjs, where the reasoning lives (why top half
+		// and not the average); test-monday-night-mania.mjs checks the two
+		// agree.
+		function medianGameResult(mine, scores) {
+			if (scores.length < 2) return null;
+			const sorted = [...scores].sort((a, b) => b - a);
+			const half = Math.floor(sorted.length / 2);
+			const above = sorted[half - 1];
+			const below = sorted[half];
+			if (above === below && mine === above) return 'T';
+			return mine >= above ? 'W' : 'L';
+		}
+
 		// Predicted record for the week across every head-to-head matchup of
 		// mine: a win where my win probability is above 50, a loss below it, a
 		// tie at exactly 50. Already-decided matchups count as they stand (100
 		// and 0). A matchup with no win probability falls back to the score
 		// margin, and is left out when that is also unreadable, so the total
 		// can be smaller than the league count. A weekly-median league adds a
-		// second decision (my score against the league average). Returns
-		// "W-L" or "W-L-T".
+		// second decision (medianGameResult: is my score in the top half).
+		// Returns "W-L" or "W-L-T".
 		function predictedWeekRecord(leagues) {
 			let w = 0;
 			let l = 0;
@@ -10921,25 +10978,140 @@
 					else t++;
 				}
 				// A weekly-median league (Scott Fish Bowl) plays a second game off
-				// the same score: above the average of every team's score is a W,
-				// below an L, equal a T. This is the score as it stands, not a
-				// projection, so early in the week it is rough.
+				// the same score, won by the top half of the league. This is the
+				// score as it stands, not a projection, so early in the week it is
+				// rough.
 				if (league.weeklyMedianGame) {
 					const scores = teams.map((x) => Number(x.score));
 					const mineScore = Number(mine.score);
-					if (scores.length > 0 && scores.every(Number.isFinite) && Number.isFinite(mineScore)) {
-						const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
-						if (mineScore > avg) w++;
-						else if (mineScore < avg) l++;
-						else t++;
-					}
+					const median = scores.every(Number.isFinite) && Number.isFinite(mineScore) ? medianGameResult(mineScore, scores) : null;
+					if (median === 'W') w++;
+					else if (median === 'L') l++;
+					else if (median === 'T') t++;
 				}
 			}
 			return t > 0 ? `${w}-${l}-${t}` : `${w}-${l}`;
 		}
 
+		// One league's finished-week result from its scoring as it stands
+		// (snapshot or live poll), or null unless that week is over for every
+		// team (minutesRemaining 0 throughout) and someone has scored: a
+		// provider already showing the new week has full minutes and zeros,
+		// and must not read as a 0-0 tie. { week, result, median } with
+		// 'W'|'L'|'T' values; median only for a weekly-median league
+		// (medianGameResult).
+		function finalScoringResult(league) {
+			if (league.type === 'draftonly') return null;
+			const teams = league.scoring?.teams || [];
+			const mine = teams.find((t) => t.isMe);
+			if (!mine || teams.length === 0) return null;
+			if (!teams.every((t) => t.minutesRemaining != null && Number(t.minutesRemaining) === 0)) return null;
+			const matchup = (league.scoring?.matchups || []).find((m) => m.teamIds.length === 2 && m.teamIds.includes(mine.franchiseId));
+			const opp = matchup && teams.find((t) => t.franchiseId === matchup.teamIds.find((id) => id !== mine.franchiseId));
+			const myScore = Number(mine.score);
+			const oppScore = Number(opp?.score);
+			const week = Number(league.scoring?.week);
+			if (!Number.isFinite(myScore) || !Number.isFinite(oppScore) || !Number.isInteger(week)) return null;
+			if (myScore === 0 && oppScore === 0) return null;
+			const sign = (d) => (Math.round(d * 100) > 0 ? 'W' : Math.round(d * 100) < 0 ? 'L' : 'T');
+			const out = { week, result: sign(myScore - oppScore) };
+			if (league.weeklyMedianGame) {
+				const scores = teams.map((t) => Number(t.score));
+				const median = scores.every(Number.isFinite) ? medianGameResult(myScore, scores) : null;
+				if (median) out.median = median;
+			}
+			return out;
+		}
+
+		// { won, lost, tied, record, week, missing } for the week just played.
+		// Each league's result comes from one of two places:
+		//   * its scoring, when that week is over (finalScoringResult) —
+		//     current to the minute, but only while the provider still shows
+		//     the old week;
+		//   * the sync's stored `weekResult` (scripts/fetch-rosters.mjs, asked
+		//     by week number from Tuesday 08:00 UTC), which outlives the
+		//     provider moving on. MFL does that on Tuesday afternoon.
+		// The week summarised is the newest either source names, and a source
+		// on an older week is ignored (a stored result is last week's until the
+		// sync's window opens). Won/lost/tied entries are { league, median };
+		// a weekly-median league's second game counts in the record like the
+		// push's. A league with neither source for that week is listed in
+		// `missing` and left out of the record — never dropped silently, and
+		// never a loss.
+		function computeWeeklySummary(leagues) {
+			const season = pageData?.year != null ? String(pageData.year) : null;
+			const rows = [];
+			for (const league of leagues || []) {
+				if (league.type === 'draftonly') continue;
+				if (!(league.scoring?.teams || []).some((t) => t.isMe) && !league.weekResult) continue;
+				const stored = league.weekResult && (!season || String(league.weekResult.season) === season) ? league.weekResult : null;
+				rows.push({ league, live: finalScoringResult(league), stored });
+			}
+			let week = null;
+			for (const r of rows) {
+				for (const src of [r.live, r.stored]) if (src && (week == null || src.week > week)) week = src.week;
+			}
+			const won = [];
+			const lost = [];
+			const tied = [];
+			const missing = [];
+			const put = (result, entry) => (result === 'W' ? won : result === 'L' ? lost : tied).push(entry);
+			for (const r of rows) {
+				const src = r.live?.week === week ? r.live : r.stored?.week === week ? { result: r.stored.result, median: r.stored.median?.result } : null;
+				if (!src) { missing.push(r.league); continue; }
+				put(src.result, { league: r.league, median: false });
+				if (src.median) put(src.median, { league: r.league, median: true });
+			}
+			const record = tied.length > 0 ? `${won.length}-${lost.length}-${tied.length}` : `${won.length}-${lost.length}`;
+			return { won, lost, tied, record, week, missing };
+		}
+
+		function renderWeeklySummaryCard(leagues) {
+			const cardId = 'weekly-summary';
+			const card = el('div', { class: 'card monday-card', id: cardId, 'data-view': 'scoring', 'data-league-type': '' });
+			const summary = computeWeeklySummary(leagues);
+			// Draws on page load when every league is accounted for; otherwise
+			// the live poll may still supply a final week (before the sync's
+			// window opens), so wait for it once.
+			if (!liveScoringAttempted && summary.missing.length > 0) {
+				const heading = el('h2', { class: 'card-heading', text: 'Weekly Summary' });
+				card.appendChild(heading);
+				makeCollapsible(card, heading, cardId);
+				card.appendChild(el('div', { class: 'loading-box', text: 'Loading live scores…' }));
+				return card;
+			}
+			const { won, lost, tied, record, missing } = summary;
+			const heading = el('h2', { class: 'card-heading', text: `Weekly Summary (${record})` });
+			card.appendChild(heading);
+			makeCollapsible(card, heading, cardId);
+			if (won.length + lost.length + tied.length === 0 && missing.length === 0) {
+				card.appendChild(el('div', { class: 'team', text: 'No results this week.' }));
+				return card;
+			}
+			const box = el('div', { class: 'monday-decided' });
+			const names = (list) => list.map((e) => quickLinkLabelForLeague(e.league) + (e.median ? ' (median)' : '')).join(', ');
+			for (const [list, cls, label] of [[won, 'monday-leading', 'Won: '], [lost, 'monday-trailing', 'Lost: '], [tied, '', 'Tied: ']]) {
+				if (list.length === 0) continue;
+				const line = el('div');
+				line.appendChild(el('strong', cls ? { class: cls, text: label } : { text: label }));
+				line.appendChild(document.createTextNode(names(list)));
+				box.appendChild(line);
+			}
+			// A summary that quietly omits a league reads exactly like a
+			// complete one, so the leagues without a result are named.
+			if (missing.length > 0) {
+				const line = el('div', { class: 'weekly-summary-missing' });
+				line.appendChild(el('strong', { text: 'Not available yet: ' }));
+				line.appendChild(document.createTextNode(missing.map((l) => quickLinkLabelForLeague(l)).join(', ')));
+				box.appendChild(line);
+			}
+			card.appendChild(box);
+			return card;
+		}
+
 		function renderMondayNightManiaCard(leagues, now = new Date()) {
 			if (!isLoggedIn()) return null;
+			if (weeklySummaryCardIsActive(now)) return renderWeeklySummaryCard(leagues);
 			const sunday = sundayCardIsActive(now);
 			if (!sunday && !mondayCardIsActive(now)) return null;
 			// Its own id and collapse key: collapsing Sunday's card must not
@@ -11545,24 +11717,37 @@
 		// The total uses `lineupSize` (starters.count, shipped by the sync)
 		// when there is one, since the sum of minimums undercounts whenever a
 		// flex slot exists; without it only the floor is checked, as before.
+		//
+		// ESPN and Sleeper with `startingSlots` (the real slot list, see
+		// startSitRecommendation) get the count checks against the number of
+		// slots, and nothing more. Both drop an empty slot from `starters`
+		// (fetchEspnLineup / fetchSleeperLineup), so "fewer starters than
+		// slots" is exactly an empty slot, the one illegal state either
+		// platform lets a lineup reach: both refuse a player in a slot he
+		// can't fill at the moment it is set. Whether each starter fits a slot
+		// is deliberately NOT checked: the snapshot carries one position per
+		// player, ESPN and Sleeper let some players fill slots for a second
+		// position, and a legal lineup with such a player would be flagged.
+		// Without slots, ESPN is skipped entirely: its startingLineup is
+		// position-level and looser than its real rules (providers.mjs
+		// espnStartingLineupRequirement), fine for the watchlist's backup
+		// picker but not for calling a lineup invalid.
 		function lineupValidityProblems(league, wk) {
-			// ESPN's startingLineup is position-level and looser than its real
-			// slot rules (providers.mjs espnStartingLineupRequirement), good
-			// enough to filter the watchlist's backup picker but not to call a
-			// lineup invalid; ESPN enforces its own slots when one is set.
-			if (league.provider === 'espn') return [];
+			const slotCount = Array.isArray(league.startingSlots) && league.startingSlots.length > 0 ? league.startingSlots.length : null;
+			if (league.provider === 'espn' && slotCount == null) return [];
 			const starters = league.starters;
 			if (!Array.isArray(starters) || starters.length === 0) return [];
 			const problems = [];
 			const push = (label, short) => problems.push({ kind: 'invalid-lineup', player: null, label, short });
 
-			const size = Number.isInteger(league.lineupSize) && league.lineupSize > 0 ? league.lineupSize : null;
+			const size = slotCount ?? (Number.isInteger(league.lineupSize) && league.lineupSize > 0 ? league.lineupSize : null);
 			const floor = size ?? parseLineupMinimums(league.startingLineup);
 			if (floor != null && starters.length < floor) {
 				problems.push({ kind: 'short', player: null, label: `Only ${starters.length} of ${size != null ? '' : 'at least '}${floor} starters set for week ${wk}` });
 			} else if (size != null && starters.length > size) {
 				push(`${starters.length} starters set for week ${wk} — the league starts ${size}`, `${starters.length} starters set for week ${wk} — league starts ${size}`);
 			}
+			if (slotCount != null) return problems;
 
 			const bounds = parseLineupBounds(league.startingLineup);
 			if (!bounds) return problems;
@@ -11584,6 +11769,361 @@
 				if (!bounds.has(key)) push(`Week ${wk} lineup starts ${have} ${key} — this league has no ${key} slot`, `Week ${wk}: ${have} ${key}, no ${key} slot`);
 			}
 			return problems;
+		}
+
+		// ---- Start/sit from this week's ECR --------------------------------
+		// One gold row per league when this week's FantasyPros ECR says a
+		// different legal lineup is clearly better than the one set: "bench X,
+		// start Y" in a single sentence. Pinned by test-start-sit.mjs.
+		//
+		// Scales. The weekly overall list ranks RB/WR/TE only; QB, K and DST
+		// carry a rank within their own position (attachWeeklyRankings in
+		// fantasypros.mjs). The two are never compared (the watchlist's tier
+		// rule, for the same reason), so:
+		//   - RB/WR/TE compete with each other on `weeklyEcr`, which is what
+		//     lets the flex slot be decided;
+		//   - every other position keeps the NUMBER of starters it has now and
+		//     only swaps within itself on `weeklyPosEcr`. In a superflex that
+		//     means "a second QB or a third WR" is left to the manager: no
+		//     number we hold can answer it.
+		// Slot model, best source first:
+		//   - `startingSlots` (ESPN and Sleeper; espnStartingSlots /
+		//     sleeperStartingSlots in providers.mjs): one entry per slot, the
+		//     positions it accepts joined by '+'. A lineup is legal when its
+		//     players can be matched one-to-one onto the slots
+		//     (startSitSlotsMatch). The players forced in (locked ones, and the
+		//     fixed-count positions' picks) go first, then RB/WR/TE best first,
+		//     each kept only if the lineup still matches. Sets that can be
+		//     matched onto slots form a matroid, so best-first greedy is the
+		//     optimum, not an approximation. A current lineup that doesn't
+		//     match the slots means the slots or the lineup are stale: silent;
+		//   - MFL's requirement string plus `lineupSize` IS its lineup rule
+		//     (per-position ranges and a total), so the flex is decided against
+		//     the ranges directly;
+		//   - with neither (an ESPN or Sleeper league from before the sync
+		//     shipped slots, or ESPN's looser string alone), every position
+		//     keeps its count and only like-for-like swaps are offered: those
+		//     are legal under any slot layout.
+		// Noise. A starter keeps his place unless a bench player beats him by
+		// more than his margin (startSitMargin; the incumbent's rank is
+		// credited by it and a tie keeps him), because FantasyPros'
+		// neighbouring ranks are coin flips and the digest's failure mode is
+		// noise. The margin scales with the starter's rank, since a gap means
+		// more near the top: #20 vs #16 is a real difference, #120 vs #116 is
+		// not. START_SIT_MARGIN.share of his rank, but never under the floor
+		// for his scale, so the top of a list (WR3 vs WR1, QB2 vs QB1) still
+		// needs a few places. Nothing
+		// is said about a player the list can't place: an unranked healthy
+		// starter is kept, an unranked bench player is never suggested (on a
+		// bye, or a name the join missed: we can't tell which). A starter on a
+		// bye, at the injury floor, or off the active roster counts as worst,
+		// so the row names his replacement next to the row saying why.
+		// Players whose game has started can't move, either way.
+		// Silent unless: the league isn't best ball or draft-only, the weekly
+		// list is for the lineup's own week (never the ROS rank, which is no
+		// start/sit signal), the roster isn't stale fallback, and (the caller
+		// checks) the lineup is legal and the game states have been read.
+		const START_SIT_OVERALL_POSITIONS = ['RB', 'WR', 'TE'];
+		const START_SIT_MARGIN = { share: 0.1, floor: { overall: 3, position: 2 } };
+		const START_SIT_MAX_OPTIONS = 3;
+		const START_SIT_MAX_FA_OPTIONS = 2;
+		function startSitMargin(rank, overall) {
+			return Math.max(START_SIT_MARGIN.floor[overall ? 'overall' : 'position'], rank * START_SIT_MARGIN.share);
+		}
+
+		function digestInjuryFlagged(inj) {
+			return !!inj && (INJURY_SETTLED.includes(inj) || DIGEST_ALSO_FLAGGED.includes(inj) || injurySeverityRank(inj) >= injurySeverityRank(DIGEST_INJURY_FLOOR));
+		}
+
+		// Whether players at these positions (lineupPositionKey spelling) can
+		// each take a different slot, every slot an array of the positions it
+		// accepts: bipartite matching by augmenting paths, at lineup sizes
+		// (ten-odd slots) a few hundred steps.
+		function startSitSlotsMatch(keys, slots) {
+			if (keys.length > slots.length) return false;
+			const owner = new Array(slots.length).fill(-1);
+			const place = (i, seen) => {
+				for (let j = 0; j < slots.length; j++) {
+					if (seen[j] || !slots[j].includes(keys[i])) continue;
+					seen[j] = true;
+					if (owner[j] < 0 || place(owner[j], seen)) {
+						owner[j] = i;
+						return true;
+					}
+				}
+				return false;
+			};
+			return keys.every((_, i) => place(i, new Array(slots.length).fill(false)));
+		}
+
+		// What adding `adds` free agents needs, judged like rosterRoomProblems:
+		// ROSTER players against effectiveRosterLimit. Null when no add is
+		// recommended, the roster has room, or the limit is unknown (ESPN and
+		// Sleeper carry none unless one is set in Admin), never a guess. Which
+		// player to drop is the manager's call and never suggested: in a
+		// dynasty league a drop can cost far more than a week's points.
+		function startSitRosterNote(league, adds) {
+			if (!adds) return null;
+			const { size } = effectiveRosterLimit(league);
+			if (!Number.isInteger(size) || size <= 0) return null;
+			const room = size - (league.players || []).filter((p) => p.status === 'ROSTER').length;
+			if (room >= adds) return null;
+			const drops = adds - Math.max(room, 0);
+			return `roster full, needs ${drops} drop${drops === 1 ? '' : 's'}`;
+		}
+
+		function startSitRecommendation(league, wk, games = liveGames) {
+			if (league.error) return null;
+			if (league.type === 'draftonly') return null;
+			if (Array.isArray(league.tags) && league.tags.includes('BestBall')) return null;
+			if (league.weeklyEcrWeek == null || Number(league.weeklyEcrWeek) !== Number(wk)) return null;
+			const starterIds = (league.starters || []).map(String);
+			if (starterIds.length === 0) return null;
+			const byId = new Map((league.players || []).map((p) => [String(p.id), p]));
+			const starting = new Set(starterIds);
+
+			const isOverall = (key) => START_SIT_OVERALL_POSITIONS.includes(key);
+			const rankOf = (p, key) => {
+				const r = Number(isOverall(key) ? p.weeklyEcr : p.weeklyPosEcr);
+				return Number.isFinite(r) && r > 0 ? r : null;
+			};
+			const rankText = (e) => (isOverall(e.key) ? `#${e.rank}` : `${e.key}${e.rank}`);
+			// Why a starter must go whatever the ranks say, or null.
+			const deadReason = (p) => {
+				if (p.status && !DIGEST_STARTABLE_STATUSES.includes(p.status)) {
+					return ((STATUS_GROUPS.find((g) => g.key === p.status) || {}).label || p.status).toLowerCase();
+				}
+				if (digestInjuryFlagged(p.injuryStatus)) return p.injuryStatus;
+				if (Number(p.bye) > 0 && Number(p.bye) === Number(wk)) return 'bye';
+				return null;
+			};
+
+			// Every player who could be in the lineup: { player, key, starter,
+			// locked, value, rank, note }. Lower value is better.
+			const pool = [];
+			for (const id of starterIds) {
+				const p = byId.get(id);
+				if (!p) return null;
+				const key = lineupPositionKey(p.position);
+				const entry = { player: p, key, starter: true, locked: false, value: Infinity, rank: null, note: null };
+				const kickedOff = playerGameStarted(p, games);
+				const dead = kickedOff ? null : deadReason(p);
+				if (kickedOff) entry.locked = true;
+				else if (dead) entry.note = dead;
+				else {
+					entry.rank = rankOf(p, key);
+					if (entry.rank == null) entry.locked = true;
+					else entry.value = entry.rank - startSitMargin(entry.rank, isOverall(key));
+				}
+				pool.push(entry);
+			}
+			for (const p of league.players || []) {
+				if (starting.has(String(p.id))) continue;
+				if ((p.status || 'ROSTER') !== 'ROSTER' || playerGameStarted(p, games) || deadReason(p)) continue;
+				const key = lineupPositionKey(p.position);
+				const rank = rankOf(p, key);
+				if (rank != null) pool.push({ player: p, key, starter: false, locked: false, value: rank, rank, note: null });
+			}
+			// Free agents (`weeklyFreeAgents`, built by the sync from this week's
+			// lists on the daily roster read) compete like bench players and can
+			// be the pick: "add and start". Only a list for the lineup's own
+			// week; never someone already on this roster (the list can be a day
+			// stale) or whose game has started. Marked FA because one may be
+			// gone already or on waivers, and adding him may need a drop
+			// (startSitRosterNote). That cost is why a free agent carries his
+			// own margin as a handicap (value = rank + startSitMargin), the
+			// mirror of the starter's credit: he must beat a bench player by his
+			// margin, and a starter by both margins together, before a lineup
+			// that needs a roster move beats one that doesn't.
+			const fa = league.weeklyFreeAgents;
+			if (fa && Number(fa.week) === Number(wk) && Array.isArray(fa.players)) {
+				const mine = new Set((league.players || []).map((p) => normalizeName(p.name)));
+				for (const p of fa.players) {
+					if (!p || !p.name || !(Number(p.rank) > 0) || mine.has(normalizeName(p.name)) || playerGameStarted(p, games)) continue;
+					const rank = Number(p.rank);
+					const key = lineupPositionKey(p.position);
+					pool.push({ player: { ...p, id: `fa:${p.name}` }, key, starter: false, locked: false, value: rank + startSitMargin(rank, isOverall(key)), rank, note: null, fa: true });
+				}
+			}
+
+			// Ties go to the starter, then to a player already rostered.
+			const tier = (e) => (e.starter ? 0 : e.fa ? 2 : 1);
+			const byValue = (a, b) => a.value - b.value || tier(a) - tier(b);
+			const startersAt = (keys) => pool.filter((e) => e.starter && keys.includes(e.key)).length;
+			const chosen = new Set();
+			const slotList = Array.isArray(league.startingSlots) && league.startingSlots.length > 0
+				? league.startingSlots.map((slot) => String(slot).split('+').map(lineupPositionKey))
+				: null;
+			if (slotList && !startSitSlotsMatch(pool.filter((e) => e.starter).map((e) => e.key), slotList)) return null;
+			const bounds = slotList || league.provider === 'espn' ? null : parseLineupBounds(league.startingLineup);
+			const flexKeys = slotList
+				? START_SIT_OVERALL_POSITIONS.filter((k) => slotList.some((slot) => slot.includes(k)))
+				: bounds ? START_SIT_OVERALL_POSITIONS.filter((k) => bounds.has(k)) : [];
+
+			// Fixed-count positions: keep the count, pick the best within.
+			for (const key of new Set(pool.map((e) => e.key))) {
+				if (flexKeys.includes(key)) continue;
+				const group = pool.filter((e) => e.key === key);
+				const n = startersAt([key]);
+				const locked = group.filter((e) => e.locked);
+				locked.forEach((e) => chosen.add(e));
+				group.filter((e) => !e.locked).sort(byValue).slice(0, n - locked.length).forEach((e) => chosen.add(e));
+			}
+
+			// RB/WR/TE onto the real slots: best first, kept while it matches.
+			if (slotList && flexKeys.length > 0) {
+				let left = startersAt(flexKeys);
+				const keys = [];
+				const take = (e) => { chosen.add(e); left--; };
+				pool.filter((e) => e.locked && flexKeys.includes(e.key)).forEach(take);
+				chosen.forEach((e) => keys.push(e.key));
+				for (const e of pool.filter((x) => flexKeys.includes(x.key) && !chosen.has(x)).sort(byValue)) {
+					if (left <= 0) break;
+					if (!startSitSlotsMatch([...keys, e.key], slotList)) continue;
+					keys.push(e.key);
+					take(e);
+				}
+				if (left > 0) return null;
+			} else if (bounds && flexKeys.length > 0) {
+				// RB/WR/TE under MFL's ranges: locked first, each position up to
+				// its minimum with its own best, then the remaining slots to the
+				// best player whose position is still under its maximum.
+				let slots = startersAt(flexKeys);
+				const count = new Map(flexKeys.map((k) => [k, 0]));
+				const take = (e) => { chosen.add(e); count.set(e.key, count.get(e.key) + 1); slots--; };
+				const open = () => pool.filter((e) => flexKeys.includes(e.key) && !chosen.has(e)).sort(byValue);
+				pool.filter((e) => e.locked && flexKeys.includes(e.key)).forEach(take);
+				for (const k of flexKeys) {
+					for (const e of open().filter((x) => x.key === k)) {
+						if (count.get(k) >= bounds.get(k).min || slots <= 0) break;
+						take(e);
+					}
+				}
+				while (slots > 0) {
+					const next = open().find((e) => count.get(e.key) < bounds.get(e.key).max);
+					if (!next) return null;
+					take(next);
+				}
+			}
+
+			const outs = pool.filter((e) => e.starter && !chosen.has(e));
+			const ins = pool.filter((e) => !e.starter && chosen.has(e));
+			if (outs.length === 0 || outs.length !== ins.length) return null;
+
+			// Pair like with like first, then the rest best-in-for-worst-out, so
+			// the two lists read in matching order.
+			outs.sort((a, b) => b.value - a.value);
+			ins.sort(byValue);
+			const pairs = [];
+			for (const out of outs) {
+				const i = ins.findIndex((e) => e.key === out.key);
+				if (i >= 0) pairs.push([out, ins.splice(i, 1)[0]]);
+				else pairs.push([out, null]);
+			}
+			for (const pair of pairs) if (!pair[1]) pair[1] = ins.shift();
+
+			// Close options. The call to bench someone can be clear while the
+			// choice of replacement is not: three bench players within a few
+			// places of each other are a coin flip, and naming one alone
+			// overstates it. So each starter-to-be carries the bench players
+			// who are not beaten by him by more than his margin (the same
+			// startSitMargin, scaled by his rank), on the same scale, who
+			// would also clear the player being benched, and who could take
+			// his place in the chosen lineup legally: the same position always,
+			// another flex position only under the same slot rule the lineup
+			// was chosen by. Best first, at most START_SIT_MAX_OPTIONS, each
+			// listed once.
+			const chosenKeys = [...chosen].map((e) => e.key);
+			const legalSwap = (inn, alt) => {
+				if (alt.key === inn.key) return true;
+				if (!flexKeys.includes(inn.key) || !flexKeys.includes(alt.key)) return false;
+				const keys = [...chosenKeys];
+				keys.splice(keys.indexOf(inn.key), 1, alt.key);
+				if (slotList) return startSitSlotsMatch(keys, slotList);
+				if (!bounds) return false;
+				const have = (k) => keys.filter((x) => x === k).length;
+				return flexKeys.every((k) => have(k) >= bounds.get(k).min && have(k) <= bounds.get(k).max);
+			};
+			const offered = new Set();
+			const optionsFor = (out, inn) => {
+				const list = pool
+					.filter((e) => !e.starter && !e.fa && !chosen.has(e) && !offered.has(e) && e.rank != null)
+					.filter((e) => isOverall(e.key) === isOverall(inn.key))
+					// Judged on the values the lineup was chosen by: for a
+					// rostered pick that is plain rank; for a free-agent pick it
+					// includes his handicap, so a bench player nearly as good
+					// once the roster move is counted is shown as the no-drop
+					// alternative.
+					.filter((e) => e.value - inn.value <= startSitMargin(inn.rank, isOverall(inn.key)))
+					.filter((e) => e.value < out.value && legalSwap(inn, e))
+					.sort(byValue)
+					.slice(0, START_SIT_MAX_OPTIONS);
+				list.forEach((e) => offered.add(e));
+				return list;
+			};
+			const options = pairs.map(([out, inn]) => optionsFor(out, inn));
+
+			// Free agents not picked are close options under the same tests,
+			// listed apart (at most START_SIT_MAX_FA_OPTIONS) and marked FA.
+			const freeAgents = pool.filter((e) => e.fa && !chosen.has(e));
+			const faOffered = new Set();
+			const faOptions = pairs.map(([out, inn]) => {
+				const picked = freeAgents
+					.filter((e) => !faOffered.has(e) && isOverall(e.key) === isOverall(inn.key))
+					.filter((e) => e.rank - inn.rank <= startSitMargin(inn.rank, isOverall(inn.key)))
+					.filter((e) => e.value < out.value && legalSwap(inn, e))
+					.sort(byValue)
+					.slice(0, START_SIT_MAX_FA_OPTIONS);
+				picked.forEach((e) => faOffered.add(e));
+				return picked;
+			});
+
+			const list = (names) => (names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+			const full = (e) => `${e.player.name} (${e.note || rankText(e)})`;
+			const brief = (e) => abbreviatePlayerName(e.player.name, e.player.position);
+			const fullWithOptions = (e, i) => {
+				if (e.fa) {
+					const faParts = [`${rankText(e)}, FA`];
+					if (options[i].length) faParts.push(`or from your roster: ${options[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}`);
+					if (faOptions[i].length) faParts.push(`other FA: ${faOptions[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}`);
+					return `${e.player.name} (${faParts.join('; ')})`;
+				}
+				const parts = [];
+				if (options[i].length) parts.push(`or ${options[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}`);
+				if (faOptions[i].length) parts.push(`FA: ${faOptions[i].map((o) => `${o.player.name} ${rankText(o)}`).join(', ')}`);
+				return parts.length ? `${e.player.name} (${[rankText(e), ...parts].join('; ')})` : full(e);
+			};
+			const briefWithOptions = (e, i) => {
+				if (e.fa) {
+					const faParts = ['FA'];
+					if (options[i].length) faParts.push(`or roster ${options[i].map(brief).join(', ')}`);
+					if (faOptions[i].length) faParts.push(`other FA ${faOptions[i].map(brief).join(', ')}`);
+					return `${brief(e)} (${faParts.join('; ')})`;
+				}
+				const parts = [];
+				if (options[i].length) parts.push(`or ${options[i].map(brief).join(', ')}`);
+				if (faOptions[i].length) parts.push(`FA ${faOptions[i].map(brief).join(', ')}`);
+				return parts.length ? `${brief(e)} (${parts.join('; ')})` : brief(e);
+			};
+			const benched = pairs.map(([o]) => o);
+			// Rostered picks are "start", free agents "add and start"; each
+			// keeps its own close options.
+			const started = pairs.map(([, e], i) => [e, i]).filter(([e]) => !e.fa);
+			const added = pairs.map(([, e], i) => [e, i]).filter(([e]) => e.fa);
+			const verbs = (render) => [
+				started.length ? `start ${list(started.map(([e, i]) => render(e, i)))}` : null,
+				added.length ? `add and start ${list(added.map(([e, i]) => render(e, i)))}` : null,
+			].filter(Boolean).join(', ');
+			const note = startSitRosterNote(league, added.length);
+			return {
+				kind: 'start-sit',
+				player: null,
+				// The decision is who sits, this week; the wording moves with
+				// every rank wobble and alternative, so it can't be the key.
+				dismissKey: `w${wk}:${benched.map((e) => e.player.id).sort().join(',')}`,
+				label: `Week ${wk} ECR: bench ${list(benched.map(full))}, ${verbs(fullWithOptions)}${note ? ` — ${note}` : ''}`,
+				short: `Wk ${wk}: bench ${list(benched.map(brief))}, ${verbs(briefWithOptions)}${note ? ` — ${note}` : ''}`,
+			};
 		}
 
 		// Whether a roster sits over any of MFL's own limits — total roster
@@ -11756,18 +12296,6 @@
 			return hour >= cutoff.hourCT;
 		}
 
-		// "Wednesday at 7 PM Central" for the Game-Time Watchlist's held
-		// message, off the same snapshot field, so moving the cutoff doesn't
-		// leave the card naming the old time. Only reached while held, which
-		// requires a valid cutoff.
-		function watchlistCutoffLabel(cutoff) {
-			if (!cutoff) return 'later this week';
-			const days = { Sun: 'Sunday', Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday' };
-			const h = cutoff.hourCT;
-			const time = h === 0 ? 'midnight' : h === 12 ? 'noon' : `${h % 12} ${h < 12 ? 'AM' : 'PM'}`;
-			return `${days[cutoff.weekday]} at ${time} Central`;
-		}
-
 		// One league's problems, as { kind, player, label } rows — player is
 		// null for league-level rows, and the label deliberately excludes the
 		// player's name so the renderer can lead with it and hang the team
@@ -11889,7 +12417,7 @@
 						continue;
 					}
 					const inj = p.injuryStatus;
-					if (inj && (INJURY_SETTLED.includes(inj) || DIGEST_ALSO_FLAGGED.includes(inj) || injurySeverityRank(inj) >= injurySeverityRank(DIGEST_INJURY_FLOOR))) {
+					if (digestInjuryFlagged(inj)) {
 						const part = p.injuryDetail && p.injuryDetail.part ? ` — ${p.injuryDetail.part}` : '';
 						problems.push({ kind: 'injury', player: p, label: `in the week ${wk} lineup but listed ${inj}${part}`, short: `in week ${wk} lineup but ${inj}${part}` });
 						continue;
@@ -11903,7 +12431,14 @@
 			if (league.starters.length === 0) {
 				problems.push({ kind: 'empty', player: null, label: `No starters set for week ${wk}` });
 			} else {
-				problems.push(...lineupValidityProblems(league, wk));
+				const invalid = lineupValidityProblems(league, wk);
+				problems.push(...invalid);
+				// Advice only on a legal lineup, and only once we know whose game
+				// has started (see startSitRecommendation).
+				if (invalid.length === 0 && attempted) {
+					const advice = startSitRecommendation(league, wk, games);
+					if (advice) problems.push(advice);
+				}
 			}
 			return problems;
 		}
@@ -11932,9 +12467,11 @@
 		// player (league is the outer key): "injury:16148" dismisses that
 		// player's injury row, not injuries in general. A row with no player
 		// (roster limit, short lineup...) has no finer identity than its
-		// wording, so a changed count raises it afresh.
+		// wording, so a changed count raises it afresh — unless it carries a
+		// `dismissKey`, for a row whose wording changes without the decision
+		// changing (start-sit: the week and who to bench).
 		function digestProblemKey(problem) {
-			return `${problem.kind}:${problem.player ? problem.player.id : problem.label}`;
+			return `${problem.kind}:${problem.dismissKey ?? (problem.player ? problem.player.id : problem.label)}`;
 		}
 
 		// Which rows each coverage family can vouch for; see computeLeagueProblems.
@@ -11943,14 +12480,15 @@
 		function digestKindCovered(kind, coverage) {
 			if (DIGEST_PLAYER_KINDS.includes(kind)) return coverage.players;
 			if (DIGEST_LINEUP_KINDS.includes(kind)) return coverage.lineup;
+			if (kind === 'start-sit') return coverage.players;
 			if (kind === 'sync') return true;
 			return coverage.roster;
 		}
 
 		// Every league's rows with their dismissal state, plus the stale
 		// dismissals: ones whose problem is no longer raised by a family that
-		// was actually checked. Logged out, nothing is dismissed (the strip
-		// shows everything) and nothing is pruned.
+		// was actually checked. Logged out, nothing is dismissed and nothing
+		// is pruned (the strip itself is login-only; this stays safe anyway).
 		function digestRowsWithDismissals(leagues, year) {
 			const rows = [];
 			const stale = [];
@@ -11978,10 +12516,17 @@
 			schedulePlanPush();
 		}
 
+		// Login-only, like the other cards that read rosters and lineups (the
+		// gate deters a league mate opening the URL, nothing more). Login and
+		// logout both re-render the grid, which calls this again.
 		function renderProblemsDigest() {
 			const digestEl = document.getElementById('digest');
 			if (!digestEl) return;
 			digestEl.innerHTML = '';
+			if (!isLoggedIn()) {
+				digestEl.classList.add('hidden');
+				return;
+			}
 			const { rows, stale } = pageData ? digestRowsWithDismissals(pageData.leagues, pageData.year) : { rows: [], stale: [] };
 			pruneDigestDismissals(stale);
 			const entries = [];
@@ -14213,6 +14758,53 @@
 			return bar;
 		}
 
+		// The depth charts are their own file (data/depth-charts.json, written
+		// by the sync beside rosters.json): ~33KB gzipped that only the NFL tab
+		// reads, so it is fetched the first time that tab is shown rather than
+		// riding every page load. Called from switchToView and renderGrid when
+		// the NFL tab is current; a no-op once pageData.depthCharts is set,
+		// which is also the case for a snapshot from before the split that
+		// still carries them inline. init() resets depthChartsLoad with each
+		// new snapshot. A failed read leaves the card absent (the same as a
+		// snapshot without depth charts) and is retried on the next visit.
+		//
+		// On arrival the wrapper is inserted after the last top-level NFL card
+		// rather than through a renderGrid(), which would rebuild every tab
+		// under the reader. Every later renderGrid() draws it inline, since
+		// pageData now has it.
+		let depthChartsLoad = null;
+		function loadDepthCharts() {
+			if (!pageData || pageData.depthCharts || depthChartsLoad || typeof fetch !== 'function') return;
+			const forData = pageData;
+			const load = fetch(`${DEPTH_CHARTS_URL}?t=${Date.now()}`, { cache: 'no-store' })
+				.then((res) => (res.ok ? res.json() : null))
+				.then((depthCharts) => {
+					if (pageData !== forData || !depthCharts?.teams) {
+						if (depthChartsLoad === load) depthChartsLoad = null;
+						return;
+					}
+					pageData.depthCharts = depthCharts;
+					insertDepthChartCards();
+				})
+				.catch(() => {
+					if (depthChartsLoad === load) depthChartsLoad = null;
+				});
+			depthChartsLoad = load;
+		}
+
+		function insertDepthChartCards() {
+			const gridEl = document.getElementById('grid');
+			if (!gridEl || gridEl.querySelector('[data-depth-charts-wrap]')) return;
+			const holder = document.createDocumentFragment();
+			renderDepthChartCards(holder, pageData);
+			if (!holder.firstChild) return;
+			const nflCards = gridEl.querySelectorAll(':scope > .card[data-view="nfl"]');
+			const after = nflCards[nflCards.length - 1];
+			gridEl.insertBefore(holder, after ? after.nextSibling : null);
+			relocateSearchControls();
+			updateVisibility();
+		}
+
 		// Every team card, nested inside one collapsible "Depth Charts" wrapper
 		// card rather than appended to the grid directly as 32 top-level cards
 		// — see this section's own intro comment above. Called unconditionally
@@ -14683,14 +15275,18 @@
 			// above the toggle rather than sharing a row with it, so the
 			// toggle below can be the same unshared full-width strip the
 			// Scoring tab's own drawer uses.
-			row.appendChild(el('a', {
-				class: 'nfl-boxscore-link',
-				href: `https://www.espn.com/nfl/boxscore/_/gameid/${game.id}`,
-				target: '_blank',
-				rel: 'noopener',
-				text: 'ESPN ↗',
-			}));
-			appendNflBoxscoreToggle(row, game);
+			// A row drawn from the snapshot (snapshotNflGames) has no ESPN id
+			// until the scoreboard lands, so no link and no drawer yet.
+			if (game.id) {
+				row.appendChild(el('a', {
+					class: 'nfl-boxscore-link',
+					href: `https://www.espn.com/nfl/boxscore/_/gameid/${game.id}`,
+					target: '_blank',
+					rel: 'noopener',
+					text: 'ESPN ↗',
+				}));
+				appendNflBoxscoreToggle(row, game);
+			}
 
 			return row;
 		}
@@ -14811,8 +15407,10 @@
 		// game to the snapshot's `nflSchedules` (same opponent, kickoff within
 		// 3.5 days, so a flexed game or a schedule up to a sync stale still
 		// matches); the bye teams are then those with a `bye` entry that week.
-		// Returns null, and so renders nothing, when the schedules or the
-		// match are missing: a wrong week would be worse than no footnote.
+		// Before the scoreboard has answered (page load), the week comes from
+		// the schedules alone (nflScheduleWeek), so the footnote is on screen
+		// at once. Returns null, and so renders nothing, when the schedules or
+		// the week are missing: a wrong week would be worse than no footnote.
 		let nflSchedulesData = null;
 		function nflByeFootnote() {
 			const teams = nflSchedulesData?.teams;
@@ -14825,6 +15423,7 @@
 				const entry = (teams[g.home.team] || []).find((e) => !e.bye && e.opp === g.away.team && e.at && Math.abs(new Date(e.at).getTime() - kick) < window);
 				if (entry) { week = entry.wk; break; }
 			}
+			if (week == null && !gameStatesAttempted) week = nflScheduleWeek();
 			if (week == null) return null;
 			const byes = Object.keys(teams).filter((t) => teams[t].some((e) => e.bye && e.wk === week)).sort();
 			if (byes.length === 0) return null;
@@ -14833,6 +15432,55 @@
 				el('span', { class: 'nfl-bye-title', text: `Week ${week} byes:` }),
 				document.createTextNode(` ${byes.join(', ')}`),
 			]);
+		}
+
+		// The NFL week "now", from the snapshot's schedules alone: the week of
+		// the earliest game with no result yet, i.e. the one in progress or up
+		// next. Once Monday night is final that is next week, which (as far as
+		// is known; ESPN can't be reached from the dev sandbox to confirm) is
+		// also when ESPN's scoreboard moves on, early Tuesday. A game with no
+		// result is only counted while its kickoff is under 36 hours old: the
+		// schedules can be four hours stale, so a game just finished may still
+		// lack one, but a game days old without one (postponed, or a gap in
+		// the feed) must not pin the tab to an old week. Falls back to the last
+		// week with any result (season over), or null with no schedules.
+		//
+		// Deliberately not the fantasy scoring week: MFL moves to the new week
+		// on its own clock, observed Tuesday afternoon (Nov 24, 2026) while
+		// ESPN and Sleeper leagues still held the old one, so the leagues
+		// disagree for a day or more.
+		// True only when the snapshot's schedules are loaded and list no game
+		// kicking off on `now`'s local calendar day. Unknown (no schedules) is
+		// false, so a caller waiting on the live poll keeps waiting.
+		function nflNoGameToday(now = new Date()) {
+			const teams = nflSchedulesData?.teams;
+			if (!teams) return false;
+			const sameDay = (d) => d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+			for (const entries of Object.values(teams)) {
+				for (const e of entries) {
+					if (e.bye || !e.at) continue;
+					const d = new Date(e.at);
+					if (!Number.isNaN(d.getTime()) && sameDay(d)) return false;
+				}
+			}
+			return true;
+		}
+
+		function nflScheduleWeek(now = Date.now()) {
+			const teams = nflSchedulesData?.teams;
+			if (!teams) return null;
+			let next = Infinity;
+			let lastPlayed = null;
+			for (const entries of Object.values(teams)) {
+				for (const e of entries) {
+					if (e.bye || !Number.isInteger(e.wk)) continue;
+					if (e.r != null) { if (lastPlayed == null || e.wk > lastPlayed) lastPlayed = e.wk; continue; }
+					const kick = e.at ? new Date(e.at).getTime() : NaN;
+					if (Number.isNaN(kick) || kick < now - 36 * 3600000) continue;
+					if (e.wk < next) next = e.wk;
+				}
+			}
+			return next !== Infinity ? next : lastPlayed;
 		}
 
 		function isGameToday(game) {
@@ -14847,15 +15495,56 @@
 		// pattern as nflInSeason/duringWeeks1Through17/duringIrClearingWindow
 		// — the only way to pin the Sunday branch below to a specific day of
 		// the week in a test without waiting for a real Sunday.
+		// The NFL tab's games for one week, rebuilt from the snapshot's
+		// schedules (nflSchedules) in the same shape buildNflGamesList makes
+		// from the live scoreboard, so the cards can draw on page load and the
+		// scoreboard simply replaces them when it lands. One game per home
+		// team's entry. A result (`r`) makes it final with the home team's own
+		// pf/pa; a kickoff still ahead is `pre`; a kickoff passed with no
+		// result is neither — live, or final since the last sync (up to four
+		// hours stale) — so it says "Updating…" and shows no score. No `id`
+		// (the schedules carry no ESPN event id), which renderNflGameRow reads
+		// as "no ESPN link or box score drawer"; no odds or broadcast either.
+		function snapshotNflGames(week, now = Date.now()) {
+			const teams = nflSchedulesData?.teams;
+			if (!teams || week == null) return [];
+			const games = [];
+			for (const [team, entries] of Object.entries(teams)) {
+				const e = entries.find((x) => x.wk === week && !x.bye && x.home);
+				if (!e || !e.opp || !e.at) continue;
+				const kick = new Date(e.at).getTime();
+				if (Number.isNaN(kick)) continue;
+				const final = e.r != null && e.pf != null && e.pa != null;
+				const state = final ? 'post' : kick > now ? 'pre' : 'unknown';
+				games.push({
+					id: null, state, detail: final ? 'Final' : state === 'unknown' ? 'Updating…' : null,
+					kickoff: e.at, broadcast: null, odds: null,
+					home: { team, score: final ? e.pf : null },
+					away: { team: e.opp, score: final ? e.pa : null },
+				});
+			}
+			return games.sort((a, b) => new Date(a.kickoff) - new Date(b.kickoff));
+		}
+
 		function renderNflCards(gridEl, now = new Date()) {
-			if (!gameStatesAttempted) {
+			// Before the scoreboard lands, draw the snapshot's week instead
+			// (snapshotNflGames); only with no schedules to draw from does the
+			// tab fall back to a loading card. The week is nflScheduleWeek's,
+			// which should be the scoreboard's own (see that function).
+			const snapshotWeek = gameStatesAttempted ? null : nflScheduleWeek(now.getTime());
+			const snapshotGames = gameStatesAttempted ? [] : snapshotNflGames(snapshotWeek, now.getTime());
+			if (!gameStatesAttempted && snapshotGames.length === 0) {
 				const card = el('div', { class: 'card nfl-card', 'data-view': 'nfl' });
 				card.appendChild(el('h2', { class: 'card-heading', text: 'NFL' }));
 				card.appendChild(el('div', { class: 'loading-box', text: 'Loading games…' }));
+				// The byes are on screen while the games load (nflByeFootnote
+				// falls back to the schedules' own week before the scoreboard).
+				const byeNote = nflByeFootnote();
+				if (byeNote) card.appendChild(byeNote);
 				appendNflCard(gridEl, card);
 				return;
 			}
-			const games = buildNflGamesList(liveGames);
+			const games = gameStatesAttempted ? buildNflGamesList(liveGames) : snapshotGames;
 			const isSunday = now.getDay() === 0;
 			const today = games.filter(isGameToday).filter((g) => !isSunday || g.state === 'in');
 			const nowPlayingLabel = isSunday ? 'Games live right now' : 'Games taking place today';
@@ -15388,22 +16077,30 @@
 		let nflPollTimer = null;
 		let nflPollingEnabled = false;
 
-		// Same fast/idle split as nextLiveScoringDelayMs above, and for the
-		// same reason: nearly all of a week has nothing live, so there is no
-		// reason to poll the scoreboard every 30s on a Tuesday afternoon just
-		// because the tab happens to be open.
-		function nextNflPollDelayMs() {
-			const anyLive = Object.values(liveGames).some((g) => g.state === 'in');
-			return anyLive ? LIVE_SCORING_POLL_MS : LIVE_SCORING_IDLE_POLL_MS;
+		// The Scoring tab's rule (nextLiveScoringDelayMs): fast while a game
+		// is in progress, otherwise nothing until the next kickoff or the
+		// weekly cutoff, the slow fallback only when neither is known. Two
+		// NFL-tab additions. A failed fetch retries within the slow fallback
+		// rather than sleeping until a kickoff on a scoreboard it couldn't
+		// refresh. And the wait ends at local midnight at the latest: this tab
+		// has no repaint ticker of its own, and its cards read "today" off the
+		// clock, so the new day is drawn by one cheap poll (gamesOnly, no MFL).
+		function nextNflPollDelayMs(now = Date.now(), failed = false) {
+			let delay = nextLiveScoringDelayMs(now);
+			if (failed) delay = Math.min(delay, LIVE_SCORING_IDLE_POLL_MS);
+			const midnight = new Date(now);
+			midnight.setHours(24, 0, 30, 0);
+			return Math.min(delay, Math.max(midnight.getTime() - now, LIVE_SCORING_POLL_MS));
 		}
 
-		function scheduleNflPoll() {
+		function scheduleNflPoll(failed = false) {
 			if (nflPollTimer) clearTimeout(nflPollTimer);
-			nflPollTimer = setTimeout(refreshNflScoreboard, nextNflPollDelayMs());
+			nflPollTimer = setTimeout(refreshNflScoreboard, nextNflPollDelayMs(Date.now(), failed));
 		}
 
 		async function refreshNflScoreboard() {
 			if (!LIVE_SCORING_URL) return;
+			let failed = true;
 			try {
 				// Omitted entirely when nobody has a stat drawer open — the
 				// common case is one shorter URL, not a query string with
@@ -15418,6 +16115,7 @@
 					liveGames = data.games || {};
 					nflBoxscores = data.boxscores || {};
 					gameStatesAttempted = true;
+					failed = false;
 					rerenderNflCards();
 				}
 			} catch {
@@ -15425,7 +16123,7 @@
 				// leave liveGames/nflBoxscores exactly as they were and let
 				// the next poll retry.
 			} finally {
-				if (nflPollingEnabled) scheduleNflPoll();
+				if (nflPollingEnabled) scheduleNflPoll(failed);
 			}
 		}
 
@@ -16979,6 +17677,7 @@
 			const watchlist = renderGameTimeWatchlistCard(pageData.leagues, pageData.year);
 			if (watchlist) gridEl.appendChild(watchlist);
 			renderedNightCardVariant = nightCardVariant();
+			renderedScoringDay = new Date().toDateString();
 			const mondayNight = renderMondayNightManiaCard(pageData.leagues);
 			if (mondayNight) gridEl.appendChild(mondayNight);
 			const nowPlaying = renderNowPlayingCard(pageData.leagues);
@@ -17042,12 +17741,55 @@
 			return Object.values(liveGames).some((g) => g.state === 'in');
 		}
 
+		// With nothing live, the moment the next poll could find something
+		// new, from the last poll's own scoreboard: the earliest kickoff still
+		// to come (`pre`), or — when the scoreboard lists no game left to play
+		// and the week is still held (Tuesday to the rollover cutoff) — the
+		// cutoff itself, when the new week's matchups open. Until then no
+		// score can move, so polling just stops. null means it can't be known
+		// (every game final with the cutoff already past: the scoreboard has
+		// yet to flip to the new week), and the slow fallback keeps checking.
+		// A kickoff already past but not yet `in` is returned as is; the
+		// caller polls fast until the game shows as started.
+		function nextQuietWakeAt(now = Date.now()) {
+			let earliest = Infinity;
+			for (const g of Object.values(liveGames)) {
+				if (g.state !== 'pre' || !g.kickoff) continue;
+				const t = new Date(g.kickoff).getTime();
+				if (Number.isFinite(t) && t < earliest) earliest = t;
+			}
+			if (earliest !== Infinity) return earliest;
+			if (!pastWeeklyRolloverCutoff(new Date(now))) return nextRolloverCutoffAt(now);
+			return null;
+		}
+
+		// The first whole hour at or after `now` that is past the weekly
+		// rollover cutoff, walking forward an hour at a time (Central's offset
+		// is a whole number of hours, so the cutoff falls on a UTC hour too).
+		// Only called while held, so it is at most two days out.
+		function nextRolloverCutoffAt(now = Date.now()) {
+			const HOUR = 3600000;
+			let t = Math.ceil(now / HOUR) * HOUR;
+			for (let i = 0; i < 8 * 24; i++, t += HOUR) {
+				if (pastWeeklyRolloverCutoff(new Date(t))) return t;
+			}
+			return null;
+		}
+
+		// setTimeout's own limit is ~24.8 days; a day is far inside it and
+		// costs one poll a day at worst.
+		const LIVE_SCORING_MAX_WAIT_MS = 24 * 3600000;
+
 		// How long until the NEXT poll, decided from what the LAST one found
 		// (see anyGameLive). Fast (LIVE_SCORING_POLL_MS) the moment anything
-		// is genuinely live; the slow fallback otherwise, which is most of a
-		// week.
-		function nextLiveScoringDelayMs() {
-			return anyGameLive() ? LIVE_SCORING_POLL_MS : LIVE_SCORING_IDLE_POLL_MS;
+		// is genuinely live; otherwise not until the next kickoff or the
+		// weekly cutoff (nextQuietWakeAt), and the slow fallback only when
+		// neither is known.
+		function nextLiveScoringDelayMs(now = Date.now()) {
+			if (anyGameLive()) return LIVE_SCORING_POLL_MS;
+			const wake = nextQuietWakeAt(now);
+			if (wake == null) return LIVE_SCORING_IDLE_POLL_MS;
+			return Math.min(Math.max(wake - now, LIVE_SCORING_POLL_MS), LIVE_SCORING_MAX_WAIT_MS);
 		}
 
 		// How long ago the last SUCCESSFUL poll landed — Infinity when there
@@ -17068,8 +17810,25 @@
 		// status line is still showing "Live update failed", and coming back
 		// to the tab should retry rather than silently sit on that failure
 		// for up to 30 minutes.
-		function liveScoringDataIsFresh() {
-			return !lastLivePollFailed && msSinceLastLivePoll() < nextLiveScoringDelayMs();
+		//
+		// While waiting on a known kickoff or cutoff, the cache stays fresh
+		// until that moment however long ago it landed: nothing it shows can
+		// have changed before then.
+		function liveScoringDataIsFresh(now = Date.now()) {
+			if (lastLivePollFailed) return false;
+			const since = msSinceLastLivePoll();
+			if (since === Infinity) return false;
+			const wake = anyGameLive() ? null : nextQuietWakeAt(now);
+			if (wake != null) return now < wake && since < LIVE_SCORING_MAX_WAIT_MS;
+			return since < nextLiveScoringDelayMs(now);
+		}
+
+		// The delay startLiveScoringPolling's resume path schedules: what is
+		// left of a fixed interval, or straight to the kickoff/cutoff.
+		function resumeLiveScoringDelayMs(now = Date.now()) {
+			const wake = anyGameLive() ? null : nextQuietWakeAt(now);
+			if (wake != null) return nextLiveScoringDelayMs(now);
+			return Math.max(nextLiveScoringDelayMs(now) - msSinceLastLivePoll(), 0);
 		}
 
 		// Replaces any pending poll rather than stacking a second one — the
@@ -17105,7 +17864,13 @@
 			if (anyGameLive()) {
 				setLiveStatus(`Live updates on — last refreshed ${timeAgo(lastLiveGeneratedAt)}`, false, 'No need to manually refresh');
 			} else {
-				setLiveStatus(`Last refreshed ${timeAgo(lastLiveGeneratedAt)}`, false);
+				// Says when polling resumes, so a long quiet stretch reads as
+				// deliberate rather than stuck.
+				const wake = nextQuietWakeAt();
+				const next = wake != null && wake > Date.now()
+					? ` — next check ${new Date(wake).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`
+					: '';
+				setLiveStatus(`Last refreshed ${timeAgo(lastLiveGeneratedAt)}${next}`, false);
 			}
 		}
 
@@ -17130,7 +17895,15 @@
 				for (const league of pageData.leagues) {
 					const update = byId.get(league.id);
 					if (!update) continue;
-					league.scoring = update.scoring;
+					// A league that failed THIS poll (MFL connect timeouts come
+					// and go per league during a busy game window) keeps the
+					// last scores it had, from an earlier poll or the snapshot,
+					// and only takes the error: renderScoringCard then shows
+					// those scores under a "latest update failed" note instead
+					// of blanking a live matchup on one bad poll. With nothing
+					// earlier to show, the error stands alone as before.
+					const keepEarlier = !update.scoring && update.scoringError && league.scoring?.teams?.length > 0;
+					if (!keepEarlier) league.scoring = update.scoring;
 					league.scoringError = update.scoringError;
 				}
 
@@ -17181,7 +17954,9 @@
 				// so a poll that was already in flight when the reader left
 				// the Scoring tab or backgrounded the browser tab doesn't
 				// restart the chain once it resolves.
-				if (liveScoringPollingEnabled) scheduleLiveScoringPoll();
+				// A failure retries on the slow fallback at most, never waits out
+				// a kickoff days away on a scoreboard it couldn't refresh.
+				if (liveScoringPollingEnabled) scheduleLiveScoringPoll(lastLivePollFailed ? Math.min(nextLiveScoringDelayMs(), LIVE_SCORING_IDLE_POLL_MS) : undefined);
 			}
 		}
 
@@ -17200,7 +17975,7 @@
 				// switch). See liveScoringDataIsFresh's own comment.
 				renderLiveStatusFreshness();
 				if (!liveStatusTickTimer) liveStatusTickTimer = setInterval(tickLiveStatus, LIVE_STATUS_TICK_MS);
-				scheduleLiveScoringPoll(Math.max(nextLiveScoringDelayMs() - msSinceLastLivePoll(), 0));
+				scheduleLiveScoringPoll(resumeLiveScoringDelayMs());
 			} else {
 				refreshLiveScoring();
 			}
@@ -17265,6 +18040,7 @@
 			}
 			if (currentView === 'nfl') {
 				startNflPolling();
+				loadDepthCharts();
 			} else {
 				stopNflPolling();
 			}
@@ -19042,14 +19818,15 @@
 		// changed), as unix seconds; this only subtracts and words it. Counted
 		// down to the minute from when the card was built, which is when the
 		// data was last read — Refresh is what re-reads it. An end already
-		// past reads "Ending" rather than a negative: bidding has closed (the
+		// past reads "Ended" rather than a negative: bidding has closed (the
 		// clock is real) but MFL does not resolve an email auction until
-		// someone visits its page, so the WON row can lag by hours. "Ending"
-		// is accurate for that whole stretch, not an error to show.
+		// someone visits its page, so the WON row can lag by hours. "Ended"
+		// is accurate for that whole stretch (bidding is over even though the
+		// result hasn't posted), not an error to show.
 		function formatAuctionTimeLeft(endsAtSec, nowMs = Date.now()) {
 			if (endsAtSec == null || !Number.isFinite(endsAtSec)) return '—';
 			const mins = Math.floor((endsAtSec * 1000 - nowMs) / 60000);
-			if (mins <= 0) return 'Ending';
+			if (mins <= 0) return 'Ended';
 			const h = Math.floor(mins / 60);
 			const m = mins % 60;
 			if (h === 0) return `${m}m`;
@@ -19336,12 +20113,16 @@
 				return;
 			}
 
+			// Before any card that reads it: the Scoring tab's Now Playing bye
+			// footnote as well as the NFL tab's cards further down.
+			nflSchedulesData = data.nflSchedules || null;
 			// First, and outside the per-league loop below — see
 			// .now-playing-card's own comment for why DOM order is what
 			// actually puts it first among data-view="scoring" cards.
 			const watchlist = renderGameTimeWatchlistCard(data.leagues, data.year);
 			if (watchlist) gridEl.appendChild(watchlist);
 			renderedNightCardVariant = nightCardVariant();
+			renderedScoringDay = new Date().toDateString();
 			const mondayNight = renderMondayNightManiaCard(data.leagues);
 			if (mondayNight) gridEl.appendChild(mondayNight);
 			const nowPlaying = renderNowPlayingCard(data.leagues);
@@ -19379,7 +20160,6 @@
 			// Playing/Matchups cards ahead of the Depth Charts wrapper card on
 			// the NFL tab — the same auto-fill-grid-follows-DOM-order idiom
 			// .now-playing-card's own comment already relies on.
-			nflSchedulesData = data.nflSchedules || null;
 			renderNflCards(gridEl);
 			const nflStandingsCard = renderNflStandingsCard(data.nflStandings);
 			if (nflStandingsCard) gridEl.appendChild(nflStandingsCard);
@@ -19513,6 +20293,7 @@
 			}
 			if (currentView === 'nfl') {
 				startNflPolling();
+				loadDepthCharts();
 			}
 			if (currentView === 'waivers') loadWaivers();
 		}
@@ -19527,6 +20308,7 @@
 				if (!res.ok) throw new Error(`HTTP ${res.status}`);
 				const data = await res.json();
 				pageData = data;
+				depthChartsLoad = null;
 
 				updatedEl.textContent = data.generatedAt
 					? `Synced ${timeAgo(data.generatedAt)}`
