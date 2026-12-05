@@ -61,8 +61,8 @@ const token = raw.replace(/^Bearer\s+/i, '');
 const STATUS = { 1: 'Want to Read', 2: 'Currently Reading', 3: 'Read', 4: 'Paused', 5: 'Did Not Finish' };
 
 const WANT = {
-  user_books: ['id', 'status_id', 'rating', 'review', 'review_raw', 'has_review', 'date_added', 'first_started_reading_date', 'last_read_date', 'read_count', 'created_at', 'updated_at', 'owned', 'privacy_setting_id'],
-  user_book_reads: ['started_at', 'finished_at', 'progress', 'progress_pages', 'progress_seconds', 'edition_id'],
+  user_books: ['id', 'status_id', 'rating', 'review', 'review_raw', 'has_review', 'date_added', 'first_started_reading_date', 'first_read_date', 'last_read_date', 'read_count', 'created_at', 'updated_at', 'owned', 'privacy_setting_id'],
+  user_book_reads: ['started_at', 'finished_at', 'finished_at_precision', 'paused_at', 'progress', 'progress_pages', 'progress_seconds', 'edition_id'],
   books: ['id', 'title', 'subtitle', 'slug', 'pages', 'release_year', 'release_date', 'cached_contributors', 'cached_image', 'image', 'contributions', 'rating', 'ratings_count', 'cached_tags'],
 };
 
@@ -224,6 +224,37 @@ async function main() {
   console.log(`offset 25: ${p2.data.user_books.length} rows, ${overlap} also on page 1`);
   const big = await gql(buildQuery(shape === 'nested' ? nestedBook : flatBook), { u: user.id, lim: 500, off: 0 });
   console.log(`limit 500: ${errs(big) || `${big.data.user_books.length} rows`}`);
+  if (errs(big)) return;
+
+  // 6. Coverage per status over the whole library: how much of what a book
+  // card would show is actually filled in. Counts only, no titles.
+  console.log('\n=== coverage per status (whole library)');
+  const all = big.data.user_books;
+  const has = v => v !== null && v !== undefined && v !== '' && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
+  const checks = {
+    rating: r => has(r.rating),
+    review: r => has(r.review_raw) || has(r.review),
+    cover: r => has(r.book?.image?.url) || has(r.book?.cached_image?.url),
+    author: r => (r.book?.contributions?.length || 0) > 0 || (r.book?.cached_contributors?.length || 0) > 0,
+    pages: r => has(r.book?.pages),
+    'a read with started_at': r => (r.user_book_reads || []).some(x => has(x.started_at)),
+    'a read with finished_at': r => (r.user_book_reads || []).some(x => has(x.finished_at)),
+    last_read_date: r => has(r.last_read_date),
+    date_added: r => has(r.date_added),
+    'private (privacy_setting_id != 1)': r => r.privacy_setting_id !== 1,
+  };
+  for (const id of Object.keys(STATUS)) {
+    const group = all.filter(r => String(r.status_id) === id);
+    if (!group.length) continue;
+    const parts = Object.entries(checks).map(([label, fn]) => `${label} ${group.filter(fn).length}`);
+    console.log(`status ${id} (${STATUS[id]}), ${group.length} books: ${parts.join(', ')}`);
+  }
+  const privacy = [...new Set(all.map(r => r.privacy_setting_id))];
+  console.log(`privacy_setting_id values seen: ${privacy.join(', ')}`);
+  const finished = all.flatMap(r => (r.user_book_reads || []).map(x => x.finished_at)).filter(has).sort();
+  if (finished.length) console.log(`finished_at span: ${finished[0]} -> ${finished.at(-1)} (${finished.length} reads)`);
+  const precisions = [...new Set(all.flatMap(r => (r.user_book_reads || []).map(x => x.finished_at_precision)).filter(has))];
+  if (precisions.length) console.log(`finished_at_precision values: ${precisions.join(', ')}`);
 }
 
 await main();
