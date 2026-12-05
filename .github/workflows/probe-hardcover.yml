@@ -1,0 +1,44 @@
+name: Probe Hardcover API (manual, read-only)
+
+# Deliberately workflow_dispatch ONLY — never add a schedule trigger here, the
+# same rule the other manual workflows follow.
+#
+# Shows what a future myBooks page could read from Hardcover's GraphQL API
+# (the manager's own library), which is unreachable from the sandbox this
+# repo is edited from. See scripts/probe-hardcover.mjs's header.
+#
+# Input: HARDCOVER_TOKEN (repository secret): the personal token from
+# hardcover.app/account/api, with or without the leading "Bearer ". It is
+# never printed; the probe reads only its expiry date.
+#
+# Read-only: about a dozen GraphQL queries, no mutations.
+on:
+  workflow_dispatch: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      # Blobless + sparse checkout: skips mfl/PSD and images/, which no
+      # workflow here reads. Same five directories everywhere on purpose;
+      # see sync-fantasy-rosters.yml for the reasoning and the numbers.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Probe Hardcover
+        env:
+          HARDCOVER_TOKEN: ${{ secrets.HARDCOVER_TOKEN }}
+        run: node scripts/probe-hardcover.mjs
