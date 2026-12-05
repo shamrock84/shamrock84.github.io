@@ -29,6 +29,13 @@
 //
 // With no store configured, or the store unreachable, it falls back to the
 // old module-level check, so the button keeps working through an outage.
+//
+// `?target=books` dispatches myBooks' Hardcover sync (sync-books.yml) instead,
+// for mybooks.html's sync button — a query parameter, not a body field, so
+// the CORS preflight stays as it is. It rides this endpoint because Hobby
+// caps the deployment at 12 functions. Each target has its own cooldown key,
+// so a books click never blocks a rosters sync or the cron. A books run takes
+// ~30s and touches only Hardcover, so its cooldown is shorter.
 
 import { cronAuthorized, verifyToken } from './_lib/auth.mjs';
 import { applyCors } from './_lib/cors.mjs';
@@ -37,19 +44,30 @@ import { resolveStore } from './plans.js';
 
 const OWNER = 'shamrock84';
 const REPO = 'shamrock84.github.io';
-const WORKFLOW = 'sync-fantasy-rosters.yml';
 const REF = 'main';
 
 const COOLDOWN_MS = 5 * 60 * 1000; // 5 min
-const COOLDOWN_KEY = 'sync:cooldown';
+const BOOKS_COOLDOWN_MS = 2 * 60 * 1000;
+const TARGETS = {
+  rosters: { workflow: 'sync-fantasy-rosters.yml', cooldownKey: 'sync:cooldown', cooldownMs: COOLDOWN_MS },
+  books: { workflow: 'sync-books.yml', cooldownKey: 'sync:books:cooldown', cooldownMs: BOOKS_COOLDOWN_MS },
+};
 
-// Fallback only — see the header. Resets on cold start.
-let lastTriggeredAt = 0;
+// No target is rosters, so cron-job.org's call and myFFL's button are unchanged.
+function targetOf(req) {
+  let t = req.query?.target;
+  if (t == null && req.url) t = new URL(req.url, 'http://x').searchParams.get('target');
+  t = t || 'rosters';
+  return Object.hasOwn(TARGETS, t) ? TARGETS[t] : null;
+}
 
-function cooldownRefusal(res, remainingMs) {
+// Fallback only — see the header. Resets on cold start. Per cooldown key.
+const lastTriggeredAt = {};
+
+function cooldownRefusal(res, remainingMs, target) {
   const minutes = Math.max(1, Math.ceil(remainingMs / 60000));
   res.status(429).json({
-    error: `A sync was requested recently. Manual syncs are limited to one every ${COOLDOWN_MS / 60000} minutes — try again in ${minutes} min.`,
+    error: `A sync was requested recently. Manual syncs are limited to one every ${target.cooldownMs / 60000} minutes — try again in ${minutes} min.`,
     retryAfterSeconds: Math.ceil(remainingMs / 1000),
   });
 }
@@ -58,28 +76,33 @@ function cooldownRefusal(res, remainingMs) {
 // { ok: false, remainingMs } when it's inside the cooldown. `release` hands
 // the cooldown back if the dispatch then fails, so a GitHub hiccup doesn't
 // cost the manager ten minutes.
-async function takeCooldown() {
+async function takeCooldown({ cooldownKey, cooldownMs }) {
   const store = resolveStore(process.env);
   if (store) {
     try {
-      const claim = await storeClaim(store, COOLDOWN_KEY, COOLDOWN_MS / 1000);
+      const claim = await storeClaim(store, cooldownKey, cooldownMs / 1000);
       if (!claim.claimed) return { ok: false, remainingMs: claim.remainingMs };
-      return { ok: true, release: () => storeRelease(store, COOLDOWN_KEY).catch(() => {}) };
+      return { ok: true, release: () => storeRelease(store, cooldownKey).catch(() => {}) };
     } catch (err) {
       console.error(`trigger-sync: shared cooldown unavailable, using this instance's: ${err.message}`);
     }
   }
-  const sinceLast = Date.now() - lastTriggeredAt;
-  if (sinceLast < COOLDOWN_MS) return { ok: false, remainingMs: COOLDOWN_MS - sinceLast };
-  const previous = lastTriggeredAt;
-  lastTriggeredAt = Date.now();
-  return { ok: true, release: async () => { lastTriggeredAt = previous; } };
+  const previous = lastTriggeredAt[cooldownKey] || 0;
+  const sinceLast = Date.now() - previous;
+  if (sinceLast < cooldownMs) return { ok: false, remainingMs: cooldownMs - sinceLast };
+  lastTriggeredAt[cooldownKey] = Date.now();
+  return { ok: true, release: async () => { lastTriggeredAt[cooldownKey] = previous; } };
 }
 
 export default async function handler(req, res) {
   if (applyCors(req, res, { methods: 'POST, OPTIONS', headers: 'Authorization' })) return;
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+  const target = targetOf(req);
+  if (!target) {
+    res.status(400).json({ error: 'Unknown sync target.' });
     return;
   }
 
@@ -106,19 +129,19 @@ export default async function handler(req, res) {
     return;
   }
 
-  const cooldown = await takeCooldown();
+  const cooldown = await takeCooldown(target);
   if (!cooldown.ok && fromCron) {
     res.status(200).json({ ok: true, skipped: 'cooldown', retryAfterSeconds: Math.ceil(cooldown.remainingMs / 1000) });
     return;
   }
   if (!cooldown.ok) {
-    cooldownRefusal(res, cooldown.remainingMs);
+    cooldownRefusal(res, cooldown.remainingMs, target);
     return;
   }
 
   try {
     const ghRes = await fetch(
-      `https://api.github.com/repos/${OWNER}/${REPO}/actions/workflows/${WORKFLOW}/dispatches`,
+      `https://api.github.com/repos/${OWNER}/${REPO}/actions/workflows/${target.workflow}/dispatches`,
       {
         method: 'POST',
         headers: {
@@ -141,4 +164,4 @@ export default async function handler(req, res) {
   }
 }
 
-export { COOLDOWN_MS };
+export { COOLDOWN_MS, BOOKS_COOLDOWN_MS };

@@ -101,12 +101,23 @@
 		}
 		.site-logo { height: 64px; width: auto; display: block; }
 		@media (prefers-color-scheme: dark) { .site-logo { filter: invert(1); } }
+		/* "X books read since Y and counting" under the logo: the same look as
+		   the other sites' .subtitle (fish.html), including the wide-screen
+		   bump below. Hidden until the books have loaded. */
 		.subtitle { margin: 0; font-size: 0.8rem; color: var(--muted); }
-		.pill-link {
-			display: inline-flex; align-items: center; min-height: 44px; padding: 0 1rem;
-			border: 1px solid var(--border); border-radius: 999px; background: var(--card-bg);
-			font-size: 0.88rem; font-weight: 600; text-decoration: none;
+		@media (min-width: 48.01rem) { #books-count { font-size: 0.95rem; } }
+		/* "Synced from Hardcover · updated X ago" and, when logged in, the sync
+		   button: myFFL's #sync-btn (myffl.html), same size, icon and spin. */
+		.updated-row { display: flex; align-items: center; justify-content: center; gap: 0.3rem; font-size: 0.78rem; }
+		#sync-btn {
+			display: inline-flex; align-items: center; justify-content: center;
+			width: 1.4rem; height: 1.4rem; padding: 0; border: none; border-radius: 50%;
+			background: none; color: var(--muted); cursor: pointer;
 		}
+		#sync-btn:hover:not(:disabled) { background: var(--chip-bg); color: var(--accent); }
+		#sync-btn:disabled { cursor: default; opacity: 0.6; }
+		#sync-btn.spinning svg { animation: sync-spin 0.9s linear infinite; }
+		@keyframes sync-spin { to { transform: rotate(360deg); } }
 
 		.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.6rem; }
 		.stat { background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 0.8rem; }
@@ -357,8 +368,17 @@
 			<span class="site-logo-prefix">my</span>
 			<img src="images/mybookslogo.png" alt="Books" class="site-logo">
 		</h1>
-		<p class="subtitle" id="subtitle">Loading…</p>
-		<a class="pill-link" id="profile-link" href="https://hardcover.app" target="_blank" rel="noopener">Open in Hardcover</a>
+		<div class="subtitle hidden" id="books-count"></div>
+		<div class="subtitle updated-row">
+			<span id="subtitle">Loading…</span>
+			<button type="button" id="sync-btn" class="hidden" aria-label="Sync now" title="Sync now">
+				<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+					<polyline points="23 4 23 10 17 10"></polyline>
+					<polyline points="1 20 1 14 7 14"></polyline>
+					<path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+				</svg>
+			</button>
+		</div>
 		<div class="login" id="login"></div>
 	</header>
 	<nav class="tabs hidden" id="tabs" role="tablist" aria-label="Sections"></nav>
@@ -481,6 +501,22 @@ var MyBooks = (function () {
 		return { years: out, undated: undated };
 	}
 
+	// The Y in "X books read since Y and counting": the earliest year any Read
+	// book was finished or added. Most books have no finish date (Hardcover
+	// imports), so the added date counts too; it is never later than the
+	// truth, only possibly the import day, which min() passes over. Null when
+	// nothing is dated.
+	function readSince(readBooks) {
+		var years = [];
+		readBooks.forEach(function (b) {
+			[b.finished, b.dateAdded].forEach(function (d) {
+				var y = /^(\d{4})-/.exec(String(d || ''));
+				if (y) years.push(Number(y[1]));
+			});
+		});
+		return years.length ? Math.min.apply(null, years) : null;
+	}
+
 	// One row per rating value present (Hardcover allows halves), high to low.
 	function ratingBuckets(books) {
 		var counts = {};
@@ -538,7 +574,7 @@ var MyBooks = (function () {
 
 	return {
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated,
-		perYear: perYear, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
+		perYear: perYear, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
 		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine,
 	};
 })();
@@ -631,7 +667,10 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		var now = Date.now();
 
 		$('subtitle').textContent = 'Synced from Hardcover' + (data.updatedAt ? ' · updated ' + M.timeAgo(data.updatedAt, now) : '');
-		if (data.user) $('profile-link').href = 'https://hardcover.app/@' + encodeURIComponent(data.user);
+		var since = M.readSince(g.read);
+		$('books-count').textContent = g.read.length + (g.read.length === 1 ? ' book' : ' books') + ' read' + (since ? ' since ' + since : '') + ' and counting';
+		$('books-count').classList.toggle('hidden', !g.read.length);
+		window.myBooksUpdatedAt = data.updatedAt || null;
 
 		var rated = books.filter(function (b) { return b.rating != null; }).length;
 		fill('stats', [
@@ -785,6 +824,9 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			m.textContent = "Couldn't load your books (" + err.message + '). Try again in a minute.';
 			$('subtitle').textContent = '';
 		});
+	// The sync button (the script below) re-renders with fresh data once a
+	// sync has published.
+	window.myBooksRender = render;
 })();
 </script>
 
@@ -802,6 +844,10 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 
 	const API_URL = 'https://shamrock84-github-io.vercel.app/api/fam';
 	const LOGIN_URL = 'https://shamrock84-github-io.vercel.app/api/login';
+	const TRIGGER_SYNC_URL = 'https://shamrock84-github-io.vercel.app/api/trigger-sync?target=books';
+	// Public, unauthenticated reads (60 an hour per viewer's IP; a sync spends
+	// about a dozen): the run's outcome, and whether it committed a new file.
+	const GH_API = 'https://api.github.com/repos/shamrock84/shamrock84.github.io';
 	const AUTH_TOKEN_KEY = 'mflAuthToken';
 	const TAB_KEY = 'booksTab';
 
@@ -1510,6 +1556,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	function renderAll() {
 		if (!isLoggedIn() && tab === 'admin') tab = 'books';
 		renderLogin();
+		document.getElementById('sync-btn').classList.toggle('hidden', !isLoggedIn());
 		renderTabs();
 		renderQuickLinks();
 		const admin = document.getElementById('admin-view');
@@ -1520,6 +1567,99 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		admin.classList.toggle('hidden', tab !== 'admin');
 		if (tab === 'admin') adminView().forEach((c) => admin.appendChild(c));
 	}
+
+	// ---- Sync button -----------------------------------------------------------
+	// Dispatches sync-books.yml through api/trigger-sync.js (?target=books, its
+	// own 2-minute cooldown; login-gated, so the button is hidden when logged
+	// out). Unlike myFFL's button it can't just wait for the data file to
+	// change: the sync writes nothing when the library hasn't changed, so that
+	// wait would always time out. It watches the run instead, and once it has
+	// succeeded asks whether data/books.json got a commit since the click. Only
+	// then does it wait for Pages to publish the file (a few minutes).
+	const syncBtn = document.getElementById('sync-btn');
+	const updatedEl = document.getElementById('subtitle');
+	let syncing = false;
+
+	async function ghJson(path) {
+		const r = await fetch(`${GH_API}${path}`, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } });
+		if (!r.ok) throw new Error(`GitHub ${r.status}`);
+		return r.json();
+	}
+	const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+	async function triggerBooksSync() {
+		if (syncing) return;
+		syncing = true;
+		const restore = updatedEl.textContent;
+		const startedAt = Date.now();
+		const before = window.myBooksUpdatedAt;
+		syncBtn.disabled = true;
+		syncBtn.classList.add('spinning');
+		updatedEl.title = '';
+		updatedEl.textContent = 'Starting sync…';
+		const finish = (text, title) => {
+			syncing = false;
+			syncBtn.disabled = false;
+			syncBtn.classList.remove('spinning');
+			updatedEl.textContent = text;
+			updatedEl.title = title || '';
+		};
+		try {
+			const res = await fetch(TRIGGER_SYNC_URL, { method: 'POST', headers: { Authorization: `Bearer ${authToken}` } });
+			const body = await res.json().catch(() => ({}));
+			if (res.status === 401) { finish(restore); expireSession(); return; }
+			if (!res.ok) {
+				const short = res.status === 429 && body.retryAfterSeconds
+					? `Try again in ${Math.max(1, Math.ceil(body.retryAfterSeconds / 60))} min` : 'Sync failed';
+				finish(short, body.error || `HTTP ${res.status}`);
+				setTimeout(() => { if (!syncing) { updatedEl.textContent = restore; updatedEl.title = ''; } }, 5000);
+				return;
+			}
+			updatedEl.textContent = 'Syncing…';
+			// 1. The run: the newest dispatch created since the click (30s of
+			//    clock slack), until it completes. A run takes about 30-60s.
+			const since = new Date(startedAt - 30000).toISOString();
+			let run = null;
+			for (let i = 0; i < 24 && !(run && run.status === 'completed'); i++) {
+				await sleep(10000);
+				try {
+					const list = await ghJson(`/actions/workflows/sync-books.yml/runs?event=workflow_dispatch&per_page=5`);
+					run = (list.workflow_runs || []).find((r) => Date.parse(r.created_at) >= startedAt - 30000) || null;
+				} catch (e) { /* a hiccup: try again next tick */ }
+			}
+			if (!run || run.status !== 'completed') { finish('Slow — reload in a bit'); return; }
+			if (run.conclusion !== 'success') { finish('Sync failed', `The Hardcover sync run ended "${run.conclusion}". Its log is in GitHub Actions.`); return; }
+			// 2. Did it commit? No commit means nothing in the library changed.
+			let commits = [];
+			try { commits = await ghJson(`/commits?path=data/books.json&since=${encodeURIComponent(since)}&per_page=1`); } catch (e) { /* treat as unknown below */ }
+			if (Array.isArray(commits) && !commits.length) {
+				finish('Up to date — no changes');
+				setTimeout(() => { if (!syncing) updatedEl.textContent = restore; }, 6000);
+				return;
+			}
+			// 3. Wait for Pages to publish the new file, then re-render.
+			updatedEl.textContent = 'Publishing…';
+			for (let i = 0; i < 36; i++) {
+				await sleep(10000);
+				try {
+					const r = await fetch(`data/books.json?t=${Date.now()}`, { cache: 'no-store' });
+					if (r.ok) {
+						const fresh = await r.json();
+						if (fresh.updatedAt && fresh.updatedAt !== before) {
+							window.myBooksRender(fresh);
+							finish(updatedEl.textContent);
+							return;
+						}
+					}
+				} catch (e) { /* keep polling */ }
+			}
+			finish('Slow — reload in a bit');
+		} catch (err) {
+			finish('Sync failed', err.message);
+			setTimeout(() => { if (!syncing) { updatedEl.textContent = restore; updatedEl.title = ''; } }, 5000);
+		}
+	}
+	syncBtn.addEventListener('click', triggerBooksSync);
 
 	renderAll();
 	// Not awaited: the bar fills in when it arrives, and a failure just leaves it hidden.
