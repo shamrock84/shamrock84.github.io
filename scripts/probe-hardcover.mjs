@@ -31,7 +31,47 @@
 // log: it prints the username, counts per status, field names and three
 // sample books with their status, rating and dates.
 //
-// RUN 1: not yet run.
+// RUN 1 (2026-12-05): partial; crashed at the library query.
+//   - Token works (stored bare). It is NOT a JWT, so no expiry is readable
+//     from it; whether it expires is still unknown.
+//   - `me` returns an ARRAY: [{ id: 214771, username: "shamrock84" }].
+//   - Rate limits, from headers: `ratelimit-policy: "Free";q=60;w=60;
+//     burst=10, "daily";q=5000;w=86400` (x-ratelimit-limit=10). The
+//     library query was request 11 and came back with neither `data` nor
+//     `errors`, which crashed the probe. Requests are now paced 1.1s apart.
+//   - Every wanted field exists. user_books: status_id Int, rating numeric,
+//     review/review_raw, has_review, date_added date,
+//     first_started_reading_date, last_read_date, read_count, owned,
+//     privacy_setting_id (so private books can be filtered out), plus
+//     first_read_date, reviewed_at. user_book_reads: started_at/finished_at
+//     date, finished_at_precision, paused_at, progress, progress_pages,
+//     progress_seconds, edition_id. books: title, subtitle, slug, pages,
+//     release_year/date, cached_contributors json, cached_image jsonb,
+//     image (object), contributions, rating, ratings_count, cached_tags.
+//   - Library: 164 user_books: 17 Want to Read, 3 Currently Reading,
+//     132 Read, 4 Paused, 8 Did Not Finish (sums to 164, so the status
+//     labels are right).
+//
+// RUN 2 (2026-12-05, paced, plus the coverage summary): complete.
+//   - The NESTED query works: user_books → user_book_reads, book →
+//     image { url }, contributions { author { name } }. The reported
+//     depth limit of 3 didn't bite at this depth.
+//   - limit 500 returns all 164 rows in ONE request; offset paging also
+//     works (no overlap). One query per sync is enough for this library.
+//   - The Goodreads import keeps date_added (back to 2023) but stamps
+//     created_at with the import day; never use created_at as "added".
+//   - Coverage, Read (132): rating 116, review 1, cover 129, author 132,
+//     pages 130, finished_at 74 (2021-02-20 → 2026-12-04; precision 0 or
+//     1), started_at 0. last_read_date matches finished_at (74). So about
+//     half the Read shelf has no finish date: sort by finished_at, then
+//     date_added.
+//   - Currently Reading (3) and Paused (4): progress lives on
+//     user_book_reads (progress %, progress_pages); started_at mostly null.
+//   - Want to Read 17, DNF 8: cover/author/pages nearly complete, no dates.
+//   - Covers: missing on 6 of 164 (image null, cached_image {}); the page
+//     needs a placeholder. book.image.url and cached_image.url agree.
+//   - privacy_setting_id is 1 on every row: nothing is marked private
+//     today, but a sync should still keep only 1 (public).
 
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const raw = (process.env.HARDCOVER_TOKEN || '').trim();
@@ -42,13 +82,22 @@ const token = raw.replace(/^Bearer\s+/i, '');
 const STATUS = { 1: 'Want to Read', 2: 'Currently Reading', 3: 'Read', 4: 'Paused', 5: 'Did Not Finish' };
 
 const WANT = {
-  user_books: ['id', 'status_id', 'rating', 'review', 'review_raw', 'has_review', 'date_added', 'first_started_reading_date', 'last_read_date', 'read_count', 'created_at', 'updated_at', 'owned', 'privacy_setting_id'],
-  user_book_reads: ['started_at', 'finished_at', 'progress', 'progress_pages', 'progress_seconds', 'edition_id'],
+  user_books: ['id', 'status_id', 'rating', 'review', 'review_raw', 'has_review', 'date_added', 'first_started_reading_date', 'first_read_date', 'last_read_date', 'read_count', 'created_at', 'updated_at', 'owned', 'privacy_setting_id'],
+  user_book_reads: ['started_at', 'finished_at', 'finished_at_precision', 'paused_at', 'progress', 'progress_pages', 'progress_seconds', 'edition_id'],
   books: ['id', 'title', 'subtitle', 'slug', 'pages', 'release_year', 'release_date', 'cached_contributors', 'cached_image', 'image', 'contributions', 'rating', 'ratings_count', 'cached_tags'],
 };
 
 let lastHeaders = null;
+// RUN 1's headers: `ratelimit-policy: "Free";q=60;w=60;burst=10, "daily";
+// q=5000;w=86400`. The 11th back-to-back request came back with neither
+// `data` nor `errors`, so requests start at least 1.1s apart (under 60/min,
+// never a burst). The sync will need the same pacing.
+const MIN_GAP_MS = 1100;
+let lastStart = 0;
 async function gql(query, variables = {}) {
+  const wait = lastStart + MIN_GAP_MS - Date.now();
+  if (wait > 0) await new Promise(r => setTimeout(r, wait));
+  lastStart = Date.now();
   let res;
   try {
     res = await fetch(ENDPOINT, {
@@ -76,7 +125,15 @@ const truncate = (s, n = 120) => {
   const str = typeof s === 'string' ? s : JSON.stringify(s);
   return str && str.length > n ? `${str.slice(0, n)}…` : str;
 };
-const errs = r => (r.transport ? `transport: ${r.transport}` : r.nonJson ? `HTTP ${r.status}, not JSON: ${r.nonJson}` : r.errors ? `HTTP ${r.status}: ${r.errors.map(e => e.message).join(' | ')}` : null);
+// Anything without `data` is an error, whatever its shape: RUN 1 crashed
+// on a response that had neither `data` nor `errors`.
+const errs = r => {
+  if (r.transport) return `transport: ${r.transport}`;
+  if (r.nonJson) return `HTTP ${r.status}, not JSON: ${r.nonJson}`;
+  if (r.errors) return `HTTP ${r.status}: ${r.errors.map(e => e.message).join(' | ')}`;
+  if (!r.data) return `HTTP ${r.status}, no data: ${truncate(r, 300)}`;
+  return null;
+};
 
 // 1. Token expiry, read locally from the JWT payload.
 function tokenExpiry() {
@@ -188,6 +245,37 @@ async function main() {
   console.log(`offset 25: ${p2.data.user_books.length} rows, ${overlap} also on page 1`);
   const big = await gql(buildQuery(shape === 'nested' ? nestedBook : flatBook), { u: user.id, lim: 500, off: 0 });
   console.log(`limit 500: ${errs(big) || `${big.data.user_books.length} rows`}`);
+  if (errs(big)) return;
+
+  // 6. Coverage per status over the whole library: how much of what a book
+  // card would show is actually filled in. Counts only, no titles.
+  console.log('\n=== coverage per status (whole library)');
+  const all = big.data.user_books;
+  const has = v => v !== null && v !== undefined && v !== '' && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
+  const checks = {
+    rating: r => has(r.rating),
+    review: r => has(r.review_raw) || has(r.review),
+    cover: r => has(r.book?.image?.url) || has(r.book?.cached_image?.url),
+    author: r => (r.book?.contributions?.length || 0) > 0 || (r.book?.cached_contributors?.length || 0) > 0,
+    pages: r => has(r.book?.pages),
+    'a read with started_at': r => (r.user_book_reads || []).some(x => has(x.started_at)),
+    'a read with finished_at': r => (r.user_book_reads || []).some(x => has(x.finished_at)),
+    last_read_date: r => has(r.last_read_date),
+    date_added: r => has(r.date_added),
+    'private (privacy_setting_id != 1)': r => r.privacy_setting_id !== 1,
+  };
+  for (const id of Object.keys(STATUS)) {
+    const group = all.filter(r => String(r.status_id) === id);
+    if (!group.length) continue;
+    const parts = Object.entries(checks).map(([label, fn]) => `${label} ${group.filter(fn).length}`);
+    console.log(`status ${id} (${STATUS[id]}), ${group.length} books: ${parts.join(', ')}`);
+  }
+  const privacy = [...new Set(all.map(r => r.privacy_setting_id))];
+  console.log(`privacy_setting_id values seen: ${privacy.join(', ')}`);
+  const finished = all.flatMap(r => (r.user_book_reads || []).map(x => x.finished_at)).filter(has).sort();
+  if (finished.length) console.log(`finished_at span: ${finished[0]} -> ${finished.at(-1)} (${finished.length} reads)`);
+  const precisions = [...new Set(all.flatMap(r => (r.user_book_reads || []).map(x => x.finished_at_precision)).filter(has))];
+  if (precisions.length) console.log(`finished_at_precision values: ${precisions.join(', ')}`);
 }
 
 await main();
