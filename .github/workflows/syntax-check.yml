@@ -12,6 +12,9 @@ name: Syntax Check
 # support YAML anchors, so they have to be kept in sync by hand. Path filtering
 # keeps the every-4-hours "Update MFL rosters data" commit, which only touches
 # data/rosters.json, from triggering a pointless run.
+#
+# mybooks.html is listed because test-mybooks.mjs reads it; without it a PR
+# touching only that page got no run at all.
 
 on:
   pull_request:
@@ -21,6 +24,7 @@ on:
       - 'config/leagues.json'
       - 'package.json'
       - 'myffl.html'
+      - 'mybooks.html'
       - 'CLAUDE.md'
       - '.claude/rules/**'
       - '.github/workflows/syntax-check.yml'
@@ -32,6 +36,7 @@ on:
       - 'config/leagues.json'
       - 'package.json'
       - 'myffl.html'
+      - 'mybooks.html'
       - 'CLAUDE.md'
       - '.claude/rules/**'
       - '.github/workflows/syntax-check.yml'
