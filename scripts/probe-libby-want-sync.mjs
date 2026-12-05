@@ -62,6 +62,12 @@
 // RUN 2 (2026-12-05): `_ilike` is refused by Hardcover (HTTP 403 "ilike and
 //   related operations are not permitted on this server"). The title step
 //   now uses `_eq`, then falls back to query_root.search.
+// RUN 3 (2026-12-05): the ISBN-less "Sand" edition found 2 Hardcover books
+//   with the exact title "Sand" and author Howey, so it was skipped as
+//   ambiguous (correct: never guess); the ISBN edition already adds the book
+//   once. Search fallback not exercised (exact title answered first). A sync
+//   could treat an ambiguous set that contains a book already added this run
+//   as a duplicate. Result: would add 1 (Sand), nothing wrong added.
 
 const HC = 'https://api.hardcover.app/v1/graphql';
 const libbyUrl = (process.env.LIBBY_WANT_TAG_URL || '').trim();
