@@ -4,11 +4,12 @@ name: Deploy Pages
 #
 # Why this exists: myffl.html is roughly half comments by design (the comment
 # at the code is the authority — see CLAUDE.md), and the old branch-based
-# Pages build shipped every byte of them to every visitor: ~250KB gzipped,
-# ~75KB without. scripts/strip-page-comments.mjs cuts the comments out of the
-# checked-out copy here, then the site is built by the SAME Jekyll action the
-# branch-based build used (actions/jekyll-build-pages), so everything else
-# about what gets published is unchanged. The repository's file is never
+# Pages build shipped every byte of them to every visitor: ~300KB gzipped,
+# ~100KB without (2026-12). scripts/strip-page-comments.mjs cuts the comments
+# out of the checked-out copy here, then the site is built by the SAME Jekyll action the
+# branch-based build used (actions/jekyll-build-pages). What it publishes is
+# decided by _config.yml's `exclude` (PSDs and repository internals stay out;
+# scripts/test-pages-config.mjs pins it). The repository's file is never
 # modified.
 #
 # Requires: Settings → Pages → Build and deployment → Source = "GitHub
@@ -114,8 +115,8 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
-      # The same build the branch-based Pages source ran, so `_lib` paths,
-      # dotfiles and the rest are excluded exactly as before.
+      # The same build the branch-based Pages source ran: `_lib` paths and
+      # dotfiles are skipped by Jekyll itself, everything else per _config.yml.
       - name: Build with Jekyll
         uses: actions/jekyll-build-pages@v1
         with:
