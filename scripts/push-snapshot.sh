@@ -14,17 +14,19 @@
 # by the rosters-data-write concurrency group, so the safe move on a rejected
 # push is to take the new tip as it is and put this run's files back on top.
 #
-# The files are the page's snapshot and the sync's own league-meta cache
+# The files are the page's snapshot, the NFL tab's depth charts (split out of
+# the snapshot so only that tab downloads them; see DEPTH_CHARTS_PATH in
+# fetch-rosters.mjs) and the sync's own league-meta cache
 # (scripts/lib/league-meta.mjs). A listed file that does not exist is skipped,
-# which is the normal case for the cache on the very first run and for the
-# workflows that only write the snapshot.
+# which is the normal case on the very first run and for the workflows that
+# only write the snapshot.
 #
 # Expects git user.name/user.email to be configured by the caller. Pinned by
 # scripts/test-push-snapshot.mjs, which builds real shallow clones and races them.
 
 set -euo pipefail
 
-FILES="${SNAPSHOT_FILES:-data/rosters.json data/mfl-league-meta.json}"
+FILES="${SNAPSHOT_FILES:-data/rosters.json data/depth-charts.json data/mfl-league-meta.json}"
 BRANCH="${SNAPSHOT_BRANCH:-main}"
 ATTEMPTS="${SNAPSHOT_PUSH_ATTEMPTS:-3}"
 SCRATCH="$(mktemp -d)"

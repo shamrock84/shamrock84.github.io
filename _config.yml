@@ -1,0 +1,40 @@
+# Jekyll config for the GitHub Pages build (deploy-pages.yml runs
+# actions/jekyll-build-pages, i.e. the github-pages gem, Jekyll 3.10).
+#
+# Its only job is `exclude`: without it Pages published the whole repository,
+# and the github-pages artifact was ~133MB on every deploy — which runs after
+# every 4-hourly sync. Almost all of it was mfl/PSD (Photoshop sources nothing
+# links to), plus repository internals nobody fetches from melbostads.com.
+#
+# Rule: exclude only what no page, and nothing outside the site, loads by URL.
+#   - Keep config/ (myffl.html fetches config/leagues.json as
+#     LEAGUES_CONFIG_URL), data/, images/, the *icons/ folders, and the rest of
+#     mfl/ (its logos/banners may be hot-linked from MFL league pages).
+#   - api/ and scripts/ are Vercel and Actions code; the page reaches api/ on
+#     Vercel by absolute URL, never through Pages.
+#
+# Setting `exclude` REPLACES Jekyll's default list rather than adding to it,
+# so the defaults are repeated first (CNAME is one the github-pages gem adds;
+# the custom domain is set in Settings → Pages, not by this file).
+exclude:
+  # Jekyll / github-pages defaults
+  - Gemfile
+  - Gemfile.lock
+  - node_modules
+  - vendor/bundle/
+  - vendor/cache/
+  - vendor/gems/
+  - vendor/ruby/
+  - CNAME
+  # Repository internals
+  - CLAUDE.md
+  - package.json
+  - vercel.json
+  - api
+  - scripts
+  # Photoshop sources and MFL's own developer docs (kept in the repo, see
+  # mfl/README.md, but not ours to republish)
+  - mfl/PSD
+  - mfl/README.md
+  - "mfl/MFL Developers Program - General Info.pdf"
+  - "mfl/MFL Developers Program - Request Details.pdf"

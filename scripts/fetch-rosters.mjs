@@ -107,6 +107,11 @@ import {
 const USERNAME = process.env.MFL_USERNAME;
 const PASSWORD = process.env.MFL_PASSWORD;
 const OUTPUT_PATH = fileURLToPath(new URL('../data/rosters.json', import.meta.url));
+// The Depth Charts card's data, kept out of rosters.json because only the NFL
+// tab reads it: ~180KB raw / ~33KB gzipped, a quarter of what every visitor
+// downloaded on every load. myffl.html fetches it when the NFL tab opens
+// (loadDepthCharts). See serializeDepthCharts.
+const DEPTH_CHARTS_PATH = fileURLToPath(new URL('../data/depth-charts.json', import.meta.url));
 // Not part of the snapshot the page downloads — see lib/league-meta.mjs.
 const LEAGUE_META_PATH = fileURLToPath(new URL('../data/mfl-league-meta.json', import.meta.url));
 const CONFIG_PATH = fileURLToPath(new URL('../config/leagues.json', import.meta.url));
@@ -145,6 +150,24 @@ export function serializeSnapshot(output) {
   for (const [key, value] of Object.entries(output)) {
     if (key === 'leagues' && Array.isArray(value)) {
       parts.push(`${JSON.stringify(key)}: [\n${value.map((l) => JSON.stringify(l)).join(',\n')}\n]`);
+    } else {
+      parts.push(`${JSON.stringify(key)}: ${JSON.stringify(value)}`);
+    }
+  }
+  return `{\n${parts.join(',\n')}\n}\n`;
+}
+
+// Serializes data/depth-charts.json: the depthCharts object itself (what
+// fetchAllDepthCharts returns: generatedAt, teams, teamCount, failureCount),
+// with `teams` ONE LINE PER TEAM for the same readable-diff reason as
+// serializeSnapshot. The page assigns the parsed file to pageData.depthCharts
+// as is, so the shape must stay exactly what the snapshot used to carry.
+export function serializeDepthCharts(depthCharts) {
+  const parts = [];
+  for (const [key, value] of Object.entries(depthCharts)) {
+    if (key === 'teams' && value && typeof value === 'object') {
+      const teams = Object.entries(value).map(([abbr, team]) => `${JSON.stringify(abbr)}: ${JSON.stringify(team)}`);
+      parts.push(`${JSON.stringify(key)}: {\n${teams.join(',\n')}\n}`);
     } else {
       parts.push(`${JSON.stringify(key)}: ${JSON.stringify(value)}`);
     }
@@ -2259,8 +2282,11 @@ async function main() {
   // own (that team just carries no entry); this is only for the whole pass
   // throwing (e.g. the team-list fetch itself failing), which would
   // otherwise write depthCharts: null and blank the tab for one bad sync.
-  if (!depthCharts && previous?.depthCharts) {
-    depthCharts = previous.depthCharts;
+  // The previous copy lives in data/depth-charts.json; a snapshot from before
+  // the split still carries it inline, which is the fallback.
+  if (!depthCharts) {
+    const previousDepthCharts = await readFile(DEPTH_CHARTS_PATH, 'utf8').then(JSON.parse).catch(() => null);
+    depthCharts = previousDepthCharts?.teams ? previousDepthCharts : (previous?.depthCharts ?? null);
   }
   if (!nflStandings && previous?.nflStandings) {
     nflStandings = previous.nflStandings;
@@ -2301,10 +2327,11 @@ async function main() {
     // since a dozen leagues typically draw on the same two or three lists —
     // see rankingPoolKey, which is how a league finds its own.
     rankingPools,
-    // NFL-wide, not per-league — the Depth Charts tab's data. ecrRankingType
-    // is null exactly when depthCharts.teams has no ECR column to offer
-    // (no FANTASYPROS_API_KEY this run and no carried-forward type either).
-    depthCharts,
+    // The Depth Charts card's ECR list type. The depth charts themselves are
+    // in data/depth-charts.json (DEPTH_CHARTS_PATH); this stays here because
+    // it names a list in rankingPools. Null exactly when there is no ECR
+    // column to offer (no FANTASYPROS_API_KEY this run and no carried-forward
+    // type either).
     depthChartEcrType,
     // NFL-wide too — the NFL tab's Standings card. ~3KB.
     nflStandings,
@@ -2327,6 +2354,9 @@ async function main() {
   };
 
   await writeFile(OUTPUT_PATH, serializeSnapshot(output));
+  // Never written as null: with no fresh read and nothing to carry forward,
+  // the file on disk (if any) is left as it is.
+  if (depthCharts) await writeFile(DEPTH_CHARTS_PATH, serializeDepthCharts(depthCharts));
   await writeFile(LEAGUE_META_PATH, serializeLeagueMeta(leagueMeta, LEAGUES.map((l) => l.id)));
   console.log(`Wrote ${OUTPUT_PATH}`);
 }
