@@ -1997,7 +1997,15 @@
 			// just leaves it hidden.
 			fetch(`${BANGERS_URL}?resource=quicklinks`, { cache: 'no-store' })
 				.then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-				.then((body) => { quickLinks = Array.isArray(body.links) ? body.links : []; renderQuickLinks(); })
+				// If the page opened on the Admin tab, its Quick Links card was drafted from the
+				// empty list before this arrived: redraft it (unless already edited), or a Save
+				// from that card would replace the saved links with nothing. Same in every site.
+				.then((body) => {
+					const untouched = qlDraft && !qlDirty();
+					quickLinks = Array.isArray(body.links) ? body.links : [];
+					renderQuickLinks();
+					if (qlCardEl && untouched) { qlDraft = qlCopy(quickLinks); refreshQuickLinksCard(); }
+				})
 				.catch(() => { /* no toolbar */ });
 			const votingLoaded = loadVoting();
 			try {
