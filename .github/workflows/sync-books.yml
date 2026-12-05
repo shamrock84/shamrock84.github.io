@@ -1,0 +1,68 @@
+name: Sync Hardcover Books
+
+# Writes data/books.json (myBooks) from the manager's Hardcover library via
+# scripts/fetch-books.mjs; the reasoning is in scripts/lib/hardcover.mjs.
+#
+# Schedule: GitHub's own scheduler, unlike the rosters sync (which moved to
+# cron-job.org because GitHub delayed it 20-70 minutes). A reading log can
+# wait an hour, so the simpler trigger is fine here. Four runs a day; each
+# makes two Hardcover requests (limit 5000/day). An unchanged library
+# writes nothing, so most runs end without a commit or a Pages deploy.
+#
+# Fails loudly (a red run, emailed) when Hardcover can't be read, most
+# likely an expired token, and leaves the previous file in place.
+#
+# Commits to main, so deploy-pages.yml lists this workflow's name under
+# workflow_run. Rename one, rename both.
+on:
+  schedule:
+    - cron: '41 1,7,13,19 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  # Its own group: it writes only data/books.json, which nothing else
+  # touches, so it never needs to queue behind the rosters sync.
+  group: books-data-write
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Blobless + sparse checkout: skips mfl/PSD and images/, which no
+      # workflow here reads. Same five directories everywhere on purpose;
+      # see sync-fantasy-rosters.yml for the reasoning and the numbers.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Read Hardcover
+        env:
+          HARDCOVER_TOKEN: ${{ secrets.HARDCOVER_TOKEN }}
+        run: node scripts/fetch-books.mjs
+
+      - name: Commit and push if changed
+        env:
+          SNAPSHOT_FILES: data/books.json
+          SNAPSHOT_MESSAGE: Update Hardcover books data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          # Survives main moving mid-run; see the script's header.
+          bash scripts/push-snapshot.sh

@@ -29,6 +29,9 @@ set -euo pipefail
 FILES="${SNAPSHOT_FILES:-data/rosters.json data/depth-charts.json data/mfl-league-meta.json}"
 BRANCH="${SNAPSHOT_BRANCH:-main}"
 ATTEMPTS="${SNAPSHOT_PUSH_ATTEMPTS:-3}"
+# The books sync (sync-books.yml) reuses this script for data/books.json and
+# names its own commits; the rosters sync keeps the default.
+MESSAGE="${SNAPSHOT_MESSAGE:-Update MFL rosters data}"
 SCRATCH="$(mktemp -d)"
 trap 'rm -rf "$SCRATCH"' EXIT
 
@@ -43,7 +46,7 @@ if git diff --cached --quiet; then
   echo "No changes to commit."
   exit 0
 fi
-git commit -q -m "Update MFL rosters data"
+git commit -q -m "$MESSAGE"
 
 for attempt in $(seq 1 "$ATTEMPTS"); do
   if [ "$attempt" -gt 1 ]; then
@@ -67,7 +70,7 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
       echo "The new tip already carries this snapshot; nothing to push."
       exit 0
     fi
-    git commit -q -m "Update MFL rosters data"
+    git commit -q -m "$MESSAGE"
   fi
   if git push origin "HEAD:$BRANCH"; then
     exit 0

@@ -39,6 +39,7 @@ on:
       - Backfill League History
       - Backfill Weekly/Season High Scores
       - Backfill Vikings Schedules
+      - Sync Hardcover Books
     types: [completed]
     branches: [main]
   workflow_dispatch:
