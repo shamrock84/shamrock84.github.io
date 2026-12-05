@@ -59,6 +59,9 @@
 //     query_type, sort, typos, weights → SearchOutput): a possible fallback
 //     when exact title + author finds nothing.
 //   - Freshness not settled: tagging timestamps are 2026-11-30.
+// RUN 2 (2026-12-05): `_ilike` is refused by Hardcover (HTTP 403 "ilike and
+//   related operations are not permitted on this server"). The title step
+//   now uses `_eq`, then falls back to query_root.search.
 
 const HC = 'https://api.hardcover.app/v1/graphql';
 const libbyUrl = (process.env.LIBBY_WANT_TAG_URL || '').trim();
@@ -202,7 +205,8 @@ async function main() {
 
   // 2. Match each tagged book.
   console.log(`\n=== matching (first ${Math.min(arr.length, MAX_ENTRIES)} of ${arr.length})`);
-  const tally = { isbn: 0, title: 0, ambiguous: 0, none: 0, wouldAdd: 0, duplicate: 0, onShelf: {} };
+  const tally = { isbn: 0, title: 0, search: 0, ambiguous: 0, none: 0, wouldAdd: 0, duplicate: 0, onShelf: {} };
+  let searchShapeShown = false;
   const addedThisRun = new Set();
   const canIsbn = edFields.has('isbn_13') || edFields.has('isbn_10');
   for (const e of arr.slice(0, MAX_ENTRIES)) {
@@ -218,19 +222,35 @@ async function main() {
         else if (ids.length > 1) { how = 'ambiguous'; detail = `isbn → ${ids.length} books`; }
       }
     }
+    const surname = norm(author).split(' ').filter(Boolean).at(-1) || '';
+    const note = s => { detail = detail ? `${detail}; ${s}` : s; };
     if (!bookId && how !== 'ambiguous' && title) {
-      // Exact (case-insensitive) title, then keep only candidates whose
-      // contributors include the Libby author's surname.
-      // A template literal: RUN 1 sent this as a plain string, so the
-      // literal text "${titleOrder}" reached Hardcover and got a 400.
-      const r = await gql(`query($t: String!) { books(where: {title: {_ilike: $t}}, limit: 10${titleOrder}) { id title contributions { author { name } } } }`, { t: title.replace(/[%_]/g, '') });
-      if (errs(r)) detail = `${detail ? `${detail}; ` : ''}title lookup: ${errs(r)}`;
+      // Exact title (`_eq`, case-sensitive), then keep only candidates
+      // whose contributors include the Libby author's surname. Run 2 found
+      // `_ilike` refused: "ilike and related operations are not permitted
+      // on this server" (HTTP 403).
+      const r = await gql(`query($t: String!) { books(where: {title: {_eq: $t}}, limit: 10${titleOrder}) { id title contributions { author { name } } } }`, { t: title });
+      if (errs(r)) note(`title _eq: ${errs(r)}`);
       else {
-        const surname = norm(author).split(' ').filter(Boolean).at(-1) || '';
         const hits = r.data.books.filter(b => !surname || b.contributions.some(c => norm(c.author?.name || '').includes(surname)));
         if (hits.length === 1) { bookId = hits[0].id; how = 'title'; }
-        else if (hits.length > 1) { how = 'ambiguous'; detail = `${hits.length} title+author candidates (of ${r.data.books.length} by title)`; }
-        else detail = `${detail ? `${detail}; ` : ''}${r.data.books.length} by title, 0 with author "${author}"`;
+        else if (hits.length > 1) { how = 'ambiguous'; note(`${hits.length} exact-title+author candidates (of ${r.data.books.length})`); }
+        else note(`${r.data.books.length} exact title, 0 with author "${author}"`);
+      }
+    }
+    if (!bookId && how !== 'ambiguous' && title && search) {
+      // Hardcover's own search (Typesense behind query_root.search).
+      // `results` is JSON; its shape is printed once so a sync can rely on it.
+      const r = await gql('query($q: String!) { search(query: $q, query_type: "Book", per_page: 5, page: 1) { results } }', { q: `${title} ${author}`.trim() });
+      if (errs(r)) note(`search: ${errs(r)}`);
+      else {
+        const res = r.data.search?.results;
+        if (!searchShapeShown) { console.log(`  (search results shape: keys ${Object.keys(res || {}).join(', ')}; first hit document keys: ${Object.keys(res?.hits?.[0]?.document || {}).join(', ') || '-'})`); searchShapeShown = true; }
+        const docs = (res?.hits || []).map(h => h.document || {});
+        const fits = docs.filter(d => norm(String(d.title || '')) === norm(title) && (!surname || norm(JSON.stringify(d.author_names || d.contributions || '')).includes(surname)));
+        if (fits.length === 1) { bookId = Number(fits[0].id); how = 'search'; }
+        else if (fits.length > 1) { how = 'ambiguous'; note(`search: ${fits.length} same-title+author hits`); }
+        else note(`search: ${docs.length} hits, none with this exact title and author (top: ${truncate(docs.slice(0, 3).map(d => `${d.title} / ${d.author_names}`).join(' | '), 160)})`);
       }
     }
     tally[how]++;
@@ -248,7 +268,7 @@ async function main() {
     } else if (how === 'ambiguous') action = 'skip (ambiguous)';
     if (how !== 'isbn') console.log(`- [${how}] "${truncate(title, 70)}" / ${truncate(author, 40)} / isbn ${isbn || '-'} → ${action}${detail ? ` (${detail})` : ''}`);
   }
-  console.log(`\nsummary: matched by isbn ${tally.isbn}, by title+author ${tally.title}, ambiguous ${tally.ambiguous}, no match ${tally.none}`);
+  console.log(`\nsummary: matched by isbn ${tally.isbn}, by exact title+author ${tally.title}, by search ${tally.search}, ambiguous ${tally.ambiguous}, no match ${tally.none}`);
   console.log(`already on a shelf: ${Object.entries(tally.onShelf).map(([k, v]) => `${k} ${v}`).join(', ') || '0'}; duplicate editions: ${tally.duplicate}; would add: ${tally.wouldAdd}`);
 }
 
