@@ -68,6 +68,11 @@
 //   once. Search fallback not exercised (exact title answered first). A sync
 //   could treat an ambiguous set that contains a book already added this run
 //   as a duplicate. Result: would add 1 (Sand), nothing wrong added.
+// RUN 4 (2026-12-05), the freshness test: the manager added a book to the
+//   tag in Libby WITHOUT re-exporting. The link returned the same 2 entries
+//   and the identical ETag (W/"d4b4b7f9…"). The export link is a SNAPSHOT
+//   taken at export time, not a live feed, despite `max-age=0`. A sync fed
+//   by it needs a re-export to see new tags, so it is not automatic.
 
 const HC = 'https://api.hardcover.app/v1/graphql';
 const libbyUrl = (process.env.LIBBY_WANT_TAG_URL || '').trim();
