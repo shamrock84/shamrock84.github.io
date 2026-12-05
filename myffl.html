@@ -5734,6 +5734,9 @@
 		// plain file in the repo, served by Pages like everything else) and
 		// writes it back through Vercel, which validates before committing.
 		const LEAGUES_CONFIG_URL = 'config/leagues.json';
+		// The Depth Charts card's data, split out of data/rosters.json so only
+		// the NFL tab downloads it — see loadDepthCharts.
+		const DEPTH_CHARTS_URL = 'data/depth-charts.json';
 		const SAVE_LEAGUES_URL = 'https://shamrock84-github-io.vercel.app/api/save-leagues';
 		// Planned contract lengths and salaries, stored server-side so they
 		// follow the manager between devices — see api/plans.js.
@@ -14755,6 +14758,53 @@
 			return bar;
 		}
 
+		// The depth charts are their own file (data/depth-charts.json, written
+		// by the sync beside rosters.json): ~33KB gzipped that only the NFL tab
+		// reads, so it is fetched the first time that tab is shown rather than
+		// riding every page load. Called from switchToView and renderGrid when
+		// the NFL tab is current; a no-op once pageData.depthCharts is set,
+		// which is also the case for a snapshot from before the split that
+		// still carries them inline. init() resets depthChartsLoad with each
+		// new snapshot. A failed read leaves the card absent (the same as a
+		// snapshot without depth charts) and is retried on the next visit.
+		//
+		// On arrival the wrapper is inserted after the last top-level NFL card
+		// rather than through a renderGrid(), which would rebuild every tab
+		// under the reader. Every later renderGrid() draws it inline, since
+		// pageData now has it.
+		let depthChartsLoad = null;
+		function loadDepthCharts() {
+			if (!pageData || pageData.depthCharts || depthChartsLoad || typeof fetch !== 'function') return;
+			const forData = pageData;
+			const load = fetch(`${DEPTH_CHARTS_URL}?t=${Date.now()}`, { cache: 'no-store' })
+				.then((res) => (res.ok ? res.json() : null))
+				.then((depthCharts) => {
+					if (pageData !== forData || !depthCharts?.teams) {
+						if (depthChartsLoad === load) depthChartsLoad = null;
+						return;
+					}
+					pageData.depthCharts = depthCharts;
+					insertDepthChartCards();
+				})
+				.catch(() => {
+					if (depthChartsLoad === load) depthChartsLoad = null;
+				});
+			depthChartsLoad = load;
+		}
+
+		function insertDepthChartCards() {
+			const gridEl = document.getElementById('grid');
+			if (!gridEl || gridEl.querySelector('[data-depth-charts-wrap]')) return;
+			const holder = document.createDocumentFragment();
+			renderDepthChartCards(holder, pageData);
+			if (!holder.firstChild) return;
+			const nflCards = gridEl.querySelectorAll(':scope > .card[data-view="nfl"]');
+			const after = nflCards[nflCards.length - 1];
+			gridEl.insertBefore(holder, after ? after.nextSibling : null);
+			relocateSearchControls();
+			updateVisibility();
+		}
+
 		// Every team card, nested inside one collapsible "Depth Charts" wrapper
 		// card rather than appended to the grid directly as 32 top-level cards
 		// — see this section's own intro comment above. Called unconditionally
@@ -17990,6 +18040,7 @@
 			}
 			if (currentView === 'nfl') {
 				startNflPolling();
+				loadDepthCharts();
 			} else {
 				stopNflPolling();
 			}
@@ -20242,6 +20293,7 @@
 			}
 			if (currentView === 'nfl') {
 				startNflPolling();
+				loadDepthCharts();
 			}
 			if (currentView === 'waivers') loadWaivers();
 		}
@@ -20256,6 +20308,7 @@
 				if (!res.ok) throw new Error(`HTTP ${res.status}`);
 				const data = await res.json();
 				pageData = data;
+				depthChartsLoad = null;
 
 				updatedEl.textContent = data.generatedAt
 					? `Synced ${timeAgo(data.generatedAt)}`

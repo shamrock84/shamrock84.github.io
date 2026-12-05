@@ -29,7 +29,7 @@ There is **no build step, no test framework, no linter and no dependencies**. `p
 
 ## Two data paths, deliberately separate
 
-**Slow path — committed snapshot.** `sync-fantasy-rosters.yml` runs `scripts/fetch-rosters.mjs` every 4 hours and commits `data/rosters.json`: rosters, standings, scoring, lineups, FantasyPros pools, free agents. The page downloads the whole file on every load (~850KB, ~130KB gzipped), which is the budget any new field spends. **All three writers go through `serializeSnapshot`** (one line per league, for readable diffs) — never `JSON.stringify(…, null, 2)`.
+**Slow path — committed snapshot.** `sync-fantasy-rosters.yml` runs `scripts/fetch-rosters.mjs` every 4 hours and commits `data/rosters.json`: rosters, standings, scoring, lineups, FantasyPros pools, free agents. The page downloads the whole file on every load (~670KB, ~100KB gzipped), which is the budget any new field spends; data only one tab reads can ride its own file, fetched when that tab opens (`data/depth-charts.json`, `loadDepthCharts`). **All three writers go through `serializeSnapshot`** (one line per league, for readable diffs) — never `JSON.stringify(…, null, 2)`.
 
 **Fast path — live, never written down.** `api/live-scoring.js`, polled while the Scoring tab is open; it writes nothing and keeps a module-level cache that resets on cold start.
 
