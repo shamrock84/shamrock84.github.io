@@ -742,7 +742,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		$('reading-note').textContent = plural(g.reading.length, 'book');
 		pagedFill('reading', g.reading, function (b) { return progressRow(b, false); }, 'Nothing on the go right now.');
 
-		$('paused-note').textContent = plural(g.paused.length, 'book') + ' · on hold, not abandoned';
+		$('paused-note').textContent = plural(g.paused.length, 'book');
 		$('paused-card').classList.toggle('hidden', !g.paused.length);
 		pagedFill('paused', g.paused, function (b) { return progressRow(b, true); }, '');
 
