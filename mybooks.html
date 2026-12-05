@@ -469,15 +469,16 @@
 			<div class="reviews" id="reviews"></div>
 		</section>
 
-		<div class="row">
+		<div class="row row-even">
 			<section class="card half" aria-labelledby="h-want">
 				<div class="card-head"><h2 class="card-heading" id="h-want">Want to read</h2><span class="card-note" id="want-note"></span></div>
 				<div id="want"></div>
-				<button type="button" class="more" id="want-more">Show all</button>
+				<div class="pager hidden" id="want-pager"></div>
 			</section>
 			<section class="card half dnf" aria-labelledby="h-dnf">
 				<div class="card-head"><h2 class="card-heading" id="h-dnf">Did not finish</h2><span class="card-note" id="dnf-note"></span></div>
 				<div id="dnf"></div>
+				<div class="pager hidden" id="dnf-pager"></div>
 			</section>
 		</div>
 	</div>
@@ -623,7 +624,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	'use strict';
 	var M = MyBooks;
 	var FINISHED_PAGE = 12;
-	var WANT_PREVIEW = 6;
+	var LIST_PAGE = 5; // Want to read and Did not finish
 	var EXCERPT_CHARS = 280;
 	var $ = function (id) { return document.getElementById(id); };
 
@@ -696,23 +697,26 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		nodes.forEach(function (n) { box.appendChild(n); });
 	}
 
-	// Three books a page, with ‹ › under them (#<id>-pager) only when there is
-	// more than one page. A re-render (after a sync) starts again at page one.
+	// `size` books a page, with ‹ › under them (#<id>-pager) only when there
+	// is more than one page. A re-render (after a sync) starts again at page one.
+	// Now reading and Paused page at three; Want to read and Did not finish at
+	// LIST_PAGE.
 	var PROGRESS_PAGE = 3;
-	function pagedFill(id, items, row, emptyText) {
+	function pagedFill(id, items, row, emptyText, size) {
+		size = size || PROGRESS_PAGE;
 		var pager = $(id + '-pager'), start = 0;
 		function draw() {
-			fill(id, items.slice(start, start + PROGRESS_PAGE).map(row), emptyText);
+			fill(id, items.slice(start, start + size).map(row), emptyText);
 			pager.replaceChildren();
-			pager.classList.toggle('hidden', items.length <= PROGRESS_PAGE);
-			if (items.length <= PROGRESS_PAGE) return;
+			pager.classList.toggle('hidden', items.length <= size);
+			if (items.length <= size) return;
 			var prev = el('button', { type: 'button', class: 'pager-btn', 'aria-label': 'Previous books', text: '‹' });
 			var next = el('button', { type: 'button', class: 'pager-btn', 'aria-label': 'Next books', text: '›' });
 			prev.disabled = start === 0;
-			next.disabled = start + PROGRESS_PAGE >= items.length;
-			prev.addEventListener('click', function () { start = Math.max(0, start - PROGRESS_PAGE); draw(); });
-			next.addEventListener('click', function () { start += PROGRESS_PAGE; draw(); });
-			var end = Math.min(start + PROGRESS_PAGE, items.length);
+			next.disabled = start + size >= items.length;
+			prev.addEventListener('click', function () { start = Math.max(0, start - size); draw(); });
+			next.addEventListener('click', function () { start += size; draw(); });
+			var end = Math.min(start + size, items.length);
 			pager.append(prev, el('span', { text: (end === start + 1 ? String(end) : (start + 1) + '–' + end) + ' of ' + items.length }), next);
 		}
 		draw();
@@ -750,16 +754,16 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		renderRatings(books);
 		renderFinished(g.read, 'newest', FINISHED_PAGE);
 		renderReviews(books);
-		renderWant(g.want, false);
+		renderWant(g.want);
 
 		$('dnf-note').textContent = plural(g.dnf.length, 'book');
-		fill('dnf', M.sortNewest(g.dnf).map(function (b) {
+		pagedFill('dnf', M.sortNewest(g.dnf), function (b) {
 			return el('div', { class: 'list-row' }, [
 				cover(b, 'cover-xs'),
 				el('div', { class: 'book-main' }, [titleNode(b), el('span', { class: 'book-meta', text: authors(b) })]),
 				el('span', { class: 'when', text: b.progressPct != null ? 'stopped at ' + b.progressPct + '%' : (b.rating != null ? M.stars(b.rating) : '') }),
 			]);
-		}), 'None.');
+		}, 'None.', LIST_PAGE);
 
 		$('message').classList.add('hidden');
 		$('content').classList.remove('hidden');
@@ -846,22 +850,16 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	}
 	function cmp(a, b) { a = a || ''; b = b || ''; return a < b ? -1 : a > b ? 1 : 0; }
 
-	var wantBooks = [];
-	function renderWant(want, all) {
-		wantBooks = want;
+	function renderWant(want) {
 		var sorted = want.slice().sort(function (a, b) { return cmp(b.dateAdded, a.dateAdded) || cmp(a.title, b.title); });
 		$('want-note').textContent = plural(want.length, 'book') + ' · newest added first';
-		fill('want', (all ? sorted : sorted.slice(0, WANT_PREVIEW)).map(function (b) {
+		pagedFill('want', sorted, function (b) {
 			return el('div', { class: 'list-row' }, [
 				cover(b, 'cover-xs'),
 				el('div', { class: 'book-main' }, [titleNode(b), el('span', { class: 'book-meta', text: [authors(b), b.pages ? b.pages + ' pages' : ''].filter(Boolean).join(' · ') })]),
 				el('span', { class: 'when', text: b.dateAdded ? 'added ' + M.shortDate(b.dateAdded) : '' }),
 			]);
-		}), 'Nothing on the list.');
-		var more = $('want-more');
-		more.classList.toggle('hidden', want.length <= WANT_PREVIEW);
-		more.textContent = all ? 'Show fewer' : 'Show all ' + want.length;
-		more.setAttribute('aria-expanded', String(!!all));
+		}, 'Nothing on the list.', LIST_PAGE);
 	}
 
 	document.querySelectorAll('[data-sort]').forEach(function (btn) {
@@ -869,9 +867,6 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	});
 	$('finished-more').addEventListener('click', function () {
 		renderFinished(finishedState.read, finishedState.mode, finishedState.shown + FINISHED_PAGE * 2);
-	});
-	$('want-more').addEventListener('click', function () {
-		renderWant(wantBooks, $('want-more').getAttribute('aria-expanded') !== 'true');
 	});
 
 	fetch('data/books.json', { cache: 'no-cache' })
