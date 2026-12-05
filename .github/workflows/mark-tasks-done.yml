@@ -24,8 +24,12 @@ on:
         description: "Use the Bangers page's Admin tasks instead of myFFL's (wins over the Vikings box)"
         type: boolean
         default: false
+      books:
+        description: "Use the myBooks page's Admin tasks instead of myFFL's (wins over every other box)"
+        type: boolean
+        default: false
       fish:
-        description: "Use the myFish page's Admin tasks instead of myFFL's (wins over every other box)"
+        description: "Use the myFish page's Admin tasks instead of myFFL's (wins over every box but myBooks)"
         type: boolean
         default: false
       fam:
@@ -61,4 +65,5 @@ jobs:
           BANGERS_TASKS: ${{ github.event.inputs.bangers == 'true' && '1' || '' }}
           FAM_TASKS: ${{ github.event.inputs.fam == 'true' && '1' || '' }}
           FISH_TASKS: ${{ github.event.inputs.fish == 'true' && '1' || '' }}
+          BOOKS_TASKS: ${{ github.event.inputs.books == 'true' && '1' || '' }}
         run: node scripts/mark-tasks-done.mjs

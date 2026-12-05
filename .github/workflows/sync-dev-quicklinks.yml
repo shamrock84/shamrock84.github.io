@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       apply:
-        description: 'Sites to update, comma-separated (vikings, bangers, fam, fish). Empty = report only.'
+        description: 'Sites to update, comma-separated (vikings, bangers, fam, fish, books). Empty = report only.'
         required: false
         default: ''
 

@@ -2,12 +2,12 @@
 //
 // The source of truth is myFFL's: the entries with `group: 'Dev'` in
 // config/leagues.json's `quickLinks` (edited in myFFL's Admin tab). The other
-// four sites keep their Quick Links in Upstash behind api/vikings.js,
-// api/bangers.js and api/fam.js (myFAM and myFish), which this script reaches
+// five sites keep their Quick Links in Upstash behind api/vikings.js,
+// api/bangers.js and api/fam.js (myFAM, myFish and myBooks), which this script reaches
 // over HTTP, so it has to run where Vercel is reachable (sync-dev-quicklinks.yml).
 //
 // By default it only REPORTS, per site, whether the Dev group matches. With
-// APPLY_SITES (comma-separated, from vikings, bangers, fam, fish) it also
+// APPLY_SITES (comma-separated, from vikings, bangers, fam, fish, books) it also
 // rewrites the Dev group on those sites, and nothing else: their other links
 // are kept as they are, and the Dev group is placed where the old one was (or
 // at the end if there was none). Writing needs SITE_PASSWORD, the same login
@@ -25,12 +25,13 @@ const API_BASE = process.env.MYFFL_API_BASE || 'https://shamrock84-github-io.ver
 const DEV_GROUP = 'dev';
 
 // Where each site's list lives. `resource` is the quick-links resource name on
-// its endpoint (myFish rides api/fam.js under its own name).
+// its endpoint (myFish and myBooks ride api/fam.js under their own names).
 export const SITES = {
   vikings: { api: 'vikings', resource: 'quicklinks' },
   bangers: { api: 'bangers', resource: 'quicklinks' },
   fam: { api: 'fam', resource: 'quicklinks' },
   fish: { api: 'fam', resource: 'fishquicklinks' },
+  books: { api: 'fam', resource: 'booksquicklinks' },
 };
 
 const isDev = (l) => !!l && typeof l.group === 'string' && l.group.trim().toLowerCase() === DEV_GROUP;

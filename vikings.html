@@ -1904,7 +1904,15 @@
 			// just leaves it hidden.
 			fetch(`${TICKETS_URL}?resource=quicklinks`, { cache: 'no-store' })
 				.then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-				.then((b) => { quickLinks = Array.isArray(b.links) ? b.links : []; renderQuickLinks(); })
+				// If the page opened on the Admin tab, its Quick Links card was drafted from the
+				// empty list before this arrived: redraft it (unless already edited), or a Save
+				// from that card would replace the saved links with nothing. Same in every site.
+				.then((b) => {
+					const untouched = qlDraft && !qlDirty();
+					quickLinks = Array.isArray(b.links) ? b.links : [];
+					renderQuickLinks();
+					if (qlCardEl && untouched) { qlDraft = qlCopy(quickLinks); refreshQuickLinksCard(); }
+				})
 				.catch(() => { /* no toolbar */ });
 			const [snap, seats, hist] = await Promise.allSettled([
 				json(SNAPSHOT_URL),
