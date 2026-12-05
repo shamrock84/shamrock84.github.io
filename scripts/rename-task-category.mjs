@@ -18,13 +18,15 @@
 //   FAM_TASKS=1 ...       # index.html's (myFAM) Admin tab's own list instead
 
 // FISH_TASKS=1 is fish.html's (api/fam.js `?resource=fishtasks`).
-const FISH = process.env.FISH_TASKS === '1';
-const FAM = !FISH && process.env.FAM_TASKS === '1';
-const BANGERS = !FISH && !FAM && process.env.BANGERS_TASKS === '1';
-const VIKINGS = FISH || FAM || BANGERS || process.env.VIKINGS_TASKS === '1';
+// BOOKS_TASKS=1 is mybooks.html's (api/fam.js `?resource=bookstasks`) and wins over every other.
+const BOOKS = process.env.BOOKS_TASKS === '1';
+const FISH = !BOOKS && process.env.FISH_TASKS === '1';
+const FAM = !BOOKS && !FISH && process.env.FAM_TASKS === '1';
+const BANGERS = !BOOKS && !FISH && !FAM && process.env.BANGERS_TASKS === '1';
+const VIKINGS = BOOKS || FISH || FAM || BANGERS || process.env.VIKINGS_TASKS === '1';
 // The small pages keep their own task lists behind their own endpoints.
-const OWN_API = FISH || FAM ? 'fam' : BANGERS ? 'bangers' : 'vikings';
-const TASKS_RESOURCE = FISH ? 'fishtasks' : 'tasks';
+const OWN_API = BOOKS || FISH || FAM ? 'fam' : BANGERS ? 'bangers' : 'vikings';
+const TASKS_RESOURCE = BOOKS ? 'bookstasks' : FISH ? 'fishtasks' : 'tasks';
 const API_BASE = process.env.MYFFL_API_BASE || 'https://shamrock84-github-io.vercel.app';
 
 // Pure, so the rename rule can be tested without a network: returns the

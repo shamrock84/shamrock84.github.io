@@ -14,6 +14,11 @@
 // Access: the quick-links GET is public (logged-out visitors see the toolbar),
 // the tasks GET needs the Bearer token, and every POST does.
 //
+// mybooks.html (myBooks) rides here too, for the same reason: its Admin tab's
+// Tasks and Quick Links are `?resource=bookstasks` / `?resource=booksquicklinks`,
+// keys `books:*`, with the same gating (quick-links GET public, the rest
+// login-gated). Its reading data is not here: that is data/books.json.
+//
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
 // code and cache rules, but the token is the FISH_PHOTOS_ALBUM Vercel variable
 // and the cache entry is separate from myFAM's.
@@ -71,8 +76,16 @@ const FISH_TRIPS_KEY = 'fish:trips';
 const FISH_LURES_KEY = 'fish:lures';
 // One key per lure picture (a JPEG data URL), so the lures list stays small.
 const lurePhotoKey = (id) => `fish:lurephoto:${id}`;
+// mybooks.html (myBooks): its own Tasks and Quick Links, never shared.
+const BOOKS_TASKS_KEY = 'books:tasks';
+const BOOKS_QUICKLINKS_KEY = 'books:quicklinks';
 
-export { TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY, FISH_TRIPS_KEY, FISH_LURES_KEY };
+export { TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY, FISH_TRIPS_KEY, FISH_LURES_KEY, BOOKS_TASKS_KEY, BOOKS_QUICKLINKS_KEY };
+
+// Which Tasks / Quick Links pair a resource name addresses: one entry per site
+// on this endpoint. Quick-links reads are public; task reads need the login.
+const TASK_RESOURCES = { tasks: TASKS_KEY, fishtasks: FISH_TASKS_KEY, bookstasks: BOOKS_TASKS_KEY };
+const QUICKLINK_RESOURCES = { quicklinks: QUICKLINKS_KEY, fishquicklinks: FISH_QUICKLINKS_KEY, booksquicklinks: BOOKS_QUICKLINKS_KEY };
 
 // Public, store-less feeds share one cached path (Calendar), and Photos has its
 // own below. Module-level: resets on a cold start, which is fine.
@@ -247,10 +260,9 @@ async function handleStoreResource(req, res, resource) {
       res.status(200).json({ lures });
       return;
     }
-    const fish = resource === 'fishtasks' || resource === 'fishquicklinks';
-    const quickKey = fish ? FISH_QUICKLINKS_KEY : QUICKLINKS_KEY;
-    const tasksKey = fish ? FISH_TASKS_KEY : TASKS_KEY;
-    if (resource === 'quicklinks' || resource === 'fishquicklinks') {
+    const quickKey = QUICKLINK_RESOURCES[resource];
+    const tasksKey = TASK_RESOURCES[resource];
+    if (quickKey) {
       if (req.method === 'GET') {
         res.status(200).json({ links: (await storeGet(store, quickKey)) || [] });
         return;
@@ -315,13 +327,14 @@ export default async function handler(req, res, fetchFn = fetch) {
     return;
   }
   // Only the store resources exist here; anything else is a mistake.
-  if (!['tasks', 'quicklinks', 'fishtasks', 'fishquicklinks', 'fishtrips', 'fishlures', 'fishlurephoto'].includes(resource)) {
-    res.status(req.method === 'GET' ? 405 : 400).json({ error: 'Unknown resource: use "tasks", "quicklinks", "fishtasks", "fishquicklinks", "fishtrips", "fishlures", "fishlurephoto" or (GET) "photos" / "fishphotos" / "calendar".' });
+  const STORE_RESOURCES = [...Object.keys(TASK_RESOURCES), ...Object.keys(QUICKLINK_RESOURCES), 'fishtrips', 'fishlures', 'fishlurephoto'];
+  if (!STORE_RESOURCES.includes(resource)) {
+    res.status(req.method === 'GET' ? 405 : 400).json({ error: `Unknown resource: use ${STORE_RESOURCES.map((r) => `"${r}"`).join(', ')} or (GET) "photos" / "fishphotos" / "calendar".` });
     return;
   }
 
   // Everything but the public quick-links, trip-log, lures and lure-picture reads needs a login.
-  if (req.method === 'POST' || resource === 'tasks' || resource === 'fishtasks') {
+  if (req.method === 'POST' || Object.hasOwn(TASK_RESOURCES, resource)) {
     const sessionSecret = process.env.SESSION_SECRET;
     if (!sessionSecret) {
       res.status(500).json({ error: 'SESSION_SECRET is not configured on this deployment.' });

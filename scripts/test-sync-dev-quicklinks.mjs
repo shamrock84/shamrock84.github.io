@@ -33,8 +33,9 @@ assert.deepEqual(withDevGroup([], dev), dev, 'an empty list just gets the group'
 assert.deepEqual(withDevGroup([mine[0]], dev), [mine[0], ...dev], 'no old group: appended at the end');
 assert.deepEqual(withDevGroup(next, dev), next, 'applying twice changes nothing');
 
-assert.deepEqual(Object.keys(SITES).sort(), ['bangers', 'fam', 'fish', 'vikings']);
+assert.deepEqual(Object.keys(SITES).sort(), ['bangers', 'books', 'fam', 'fish', 'vikings']);
 assert.equal(SITES.fish.resource, 'fishquicklinks');
+assert.equal(SITES.books.resource, 'booksquicklinks');
 assert.equal(SITES.fam.resource, 'quicklinks');
 
 console.log('sync-dev-quicklinks ok');
