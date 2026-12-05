@@ -1,5 +1,5 @@
 // Pins the header site switcher (site-switcher.js), shared by myFFL, myVST,
-// myBangers and myFAM. What can drift silently:
+// myBangers, myFAM, myFish and myBooks. What can drift silently:
 //  - the cycle: four sites wrap, so the first's "prev" is the last;
 //  - a page's data-site not matching a SITES key (the strip then never builds
 //    and nobody notices, because the page's own h1 stays);
@@ -24,13 +24,14 @@ const { SITES, neighbours } = context.SiteSwitcher;
 
 // The cycle.
 const keys = [...SITES].map((s) => s.key);
-assert.deepEqual(keys, ['fam', 'vst', 'ffl', 'fish', 'bangers']);
+assert.deepEqual(keys, ['fam', 'vst', 'ffl', 'fish', 'bangers', 'books']);
 const at = (k) => { const n = neighbours(SITES, k); return [n.prev.key, n.current.key, n.next.key]; };
-assert.deepEqual(at('fam'), ['bangers', 'fam', 'vst']);
+assert.deepEqual(at('fam'), ['books', 'fam', 'vst']);
 assert.deepEqual(at('vst'), ['fam', 'vst', 'ffl']);
 assert.deepEqual(at('ffl'), ['vst', 'ffl', 'fish']);
 assert.deepEqual(at('fish'), ['ffl', 'fish', 'bangers']);
-assert.deepEqual(at('bangers'), ['fish', 'bangers', 'fam']);
+assert.deepEqual(at('bangers'), ['fish', 'bangers', 'books']);
+assert.deepEqual(at('books'), ['bangers', 'books', 'fam']);
 assert.equal(neighbours(SITES, 'nope'), null);
 // Two sites still work (prev and next are the same page).
 const two = SITES.slice(0, 2);
@@ -39,7 +40,7 @@ assert.equal(neighbours(two, 'fam').next.key, 'vst');
 
 // Every page loads the script and declares itself, and its own logo is the one
 // the switcher draws for it elsewhere.
-const pages = { ffl: 'myffl.html', vst: 'vikings.html', bangers: 'bangers.html', fam: 'index.html', fish: 'fish.html' };
+const pages = { ffl: 'myffl.html', vst: 'vikings.html', bangers: 'bangers.html', fam: 'index.html', fish: 'fish.html', books: 'mybooks.html' };
 for (const site of SITES) {
 	const html = fs.readFileSync(path.join(root, pages[site.key]), 'utf8');
 	assert.ok(
