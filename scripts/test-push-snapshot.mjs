@@ -169,6 +169,21 @@ try {
     assert.equal(originFile(bare, 'data/rosters.json'), '{"generatedAt":"v1"}', 'main is untouched');
   }
 
+  // ---- the books sync: its own file list and commit message, and only it ---
+  {
+    const { bare } = makeOrigin('books');
+    const clone = workflowClone(bare, 'books-clone');
+    writeFileSync(join(clone, 'data/books.json'), '{"books":[]}\n');
+    writeFileSync(join(clone, 'data/rosters.json'), '{"generatedAt":"not mine"}\n');
+    const run = runScript(clone, { SNAPSHOT_FILES: 'data/books.json', SNAPSHOT_MESSAGE: 'Update Hardcover books data' });
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(originLog(bare), ['Update Hardcover books data', 'seed']);
+    assert.equal(originFile(bare, 'data/books.json'), '{"books":[]}');
+    assert.equal(originFile(bare, 'data/rosters.json'), '{"generatedAt":"v1"}', 'a file outside SNAPSHOT_FILES is never committed');
+    const workflow = readFileSync(fileURLToPath(new URL('../.github/workflows/sync-books.yml', import.meta.url)), 'utf8');
+    assert.ok(workflow.includes('bash scripts/push-snapshot.sh') && workflow.includes('SNAPSHOT_FILES: data/books.json'), 'sync-books.yml commits through the script, books only');
+  }
+
   // ---- the workflow actually uses it ---------------------------------------
   {
     const workflow = readFileSync(fileURLToPath(new URL('../.github/workflows/sync-fantasy-rosters.yml', import.meta.url)), 'utf8');
