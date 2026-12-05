@@ -214,7 +214,41 @@
 			font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer;
 		}
 
-		.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: 1rem; }
+		/* Recently finished and Reviews: one row that scrolls sideways, with
+		   ‹ › at the sides to move a page at a time (setupStrips). Swiping and
+		   trackpads scroll it too; each item snaps to the left edge. The
+		   arrows sit in their own columns on a wide screen and float over the
+		   row's edges on a phone, where the width is too dear. */
+		.strip-wrap { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; }
+		.strip {
+			display: flex; gap: 1rem; overflow-x: auto; scroll-snap-type: x mandatory; scroll-behavior: smooth;
+			overscroll-behavior-x: contain; scrollbar-width: none; padding-bottom: 2px;
+		}
+		.strip::-webkit-scrollbar { display: none; }
+		.strip > * { scroll-snap-align: start; flex: 0 0 auto; }
+		.strip > .empty { flex: 1 1 auto; }
+		.strip-tiles > .tile { width: 8rem; }
+		.strip-reviews > .review { width: 26rem; max-width: 85%; }
+		.strip-btn {
+			width: 2.5rem; height: 2.5rem; border-radius: 50%; border: 1px solid var(--border);
+			background: var(--card-bg); color: var(--text); font: inherit; font-size: 1.3rem; line-height: 1; cursor: pointer;
+			display: inline-flex; align-items: center; justify-content: center; padding: 0 0 0.15rem;
+		}
+		.strip-btn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+		.strip-btn:disabled { opacity: 0.3; cursor: default; }
+		.strip-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		/* Everything fits: no arrows, and no empty columns indenting the row. */
+		.strip-wrap.no-scroll { grid-template-columns: minmax(0, 1fr); }
+		.strip-wrap.no-scroll .strip-btn { display: none; }
+		@media (max-width: 40rem) {
+			.strip-wrap { grid-template-columns: minmax(0, 1fr); position: relative; }
+			.strip-wrap .strip { grid-column: 1; grid-row: 1; }
+			.strip-btn { position: absolute; top: 50%; transform: translateY(-50%); z-index: 1; width: 2.25rem; height: 2.25rem; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); }
+			.strip-btn[data-dir="-1"] { left: -0.4rem; }
+			.strip-btn[data-dir="1"] { right: -0.4rem; }
+			.strip-btn:disabled { display: none; }
+			.strip-reviews > .review { max-width: 88%; }
+		}
 		.tile { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; text-decoration: none; color: var(--text); }
 		.tile .cover { width: 100%; height: auto; aspect-ratio: 2 / 3; border-radius: 6px; }
 		.tile .cover-empty { font-size: 0.75rem; padding: 0.5rem; }
@@ -222,7 +256,6 @@
 		.tile:hover .tile-title { color: var(--accent); text-decoration: underline; }
 		.stars { color: var(--gold-chip-text); font-weight: 600; letter-spacing: 0.02em; }
 
-		.reviews { display: grid; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: 1rem; }
 		.review { display: flex; gap: 0.9rem; padding: 1rem; border: 1px solid var(--row-line); border-radius: 10px; }
 		.review p { margin: 0; font-size: 0.9rem; line-height: 1.5; white-space: pre-line; }
 		.review-foot { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.75rem; color: var(--muted); }
@@ -460,13 +493,20 @@
 					<button type="button" class="pill" data-sort="top" aria-pressed="false">Top rated</button>
 				</div>
 			</div>
-			<div class="grid" id="finished"></div>
-			<button type="button" class="more" id="finished-more">Show more</button>
+			<div class="strip-wrap">
+				<button type="button" class="strip-btn" data-strip="finished" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
+				<div class="strip strip-tiles" id="finished"></div>
+				<button type="button" class="strip-btn" data-strip="finished" data-dir="1" aria-label="Later in the list" disabled>›</button>
+			</div>
 		</section>
 
 		<section class="card" aria-labelledby="h-reviews" id="reviews-card">
 			<div class="card-head"><h2 class="card-heading" id="h-reviews">Reviews</h2><span class="card-note" id="reviews-note"></span></div>
-			<div class="reviews" id="reviews"></div>
+			<div class="strip-wrap">
+				<button type="button" class="strip-btn" data-strip="reviews" data-dir="-1" aria-label="Newer reviews" disabled>‹</button>
+				<div class="strip strip-reviews" id="reviews"></div>
+				<button type="button" class="strip-btn" data-strip="reviews" data-dir="1" aria-label="Older reviews" disabled>›</button>
+			</div>
 		</section>
 
 		<div class="row row-even">
@@ -623,7 +663,6 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 (function () {
 	'use strict';
 	var M = MyBooks;
-	var FINISHED_PAGE = 12;
 	var LIST_PAGE = 5; // Want to read and Did not finish
 	var EXCERPT_CHARS = 280;
 	var $ = function (id) { return document.getElementById(id); };
@@ -752,7 +791,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 
 		renderYears(g.read);
 		renderRatings(books);
-		renderFinished(g.read, 'newest', FINISHED_PAGE);
+		renderFinished(g.read, 'newest');
 		renderReviews(books);
 		renderWant(g.want);
 
@@ -767,6 +806,9 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 
 		$('message').classList.add('hidden');
 		$('content').classList.remove('hidden');
+		// The rows were measured while hidden (zero wide); measure them now.
+		updateStrip('finished');
+		updateStrip('reviews');
 	}
 
 	function renderYears(read) {
@@ -803,11 +845,11 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		}), 'No ratings yet.');
 	}
 
-	var finishedState = { mode: 'newest', shown: FINISHED_PAGE, read: [] };
-	function renderFinished(read, mode, shown) {
-		finishedState = { mode: mode, shown: shown, read: read };
+	var finishedState = { mode: 'newest', read: [] };
+	function renderFinished(read, mode) {
+		finishedState = { mode: mode, read: read };
 		var sorted = mode === 'top' ? M.sortTopRated(read) : M.sortNewest(read);
-		fill('finished', sorted.slice(0, shown).map(function (b) {
+		fill('finished', sorted.map(function (b) {
 			var url = M.bookUrl(b);
 			var when = b.finished ? M.shortDate(b.finished) : '';
 			return el(url ? 'a' : 'div', { class: 'tile', href: url, target: url ? '_blank' : null, rel: url ? 'noopener' : null }, [
@@ -819,10 +861,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				]),
 			]);
 		}), 'No finished books yet.');
-		var more = $('finished-more');
-		var left = sorted.length - shown;
-		more.classList.toggle('hidden', left <= 0);
-		more.textContent = left > 0 ? 'Show more (' + left + ' left)' : '';
+		resetStrip('finished');
 		document.querySelectorAll('[data-sort]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-sort') === mode)); });
 	}
 
@@ -847,7 +886,38 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				]),
 			]);
 		}), 'No reviews yet. Reviews you write in Hardcover show up here.');
+		resetStrip('reviews');
 	}
+
+	// The sideways rows. An arrow moves one row-width (snapping lands it on an
+	// item's edge); each arrow greys out at its end, and both hide when
+	// everything fits. Covers are lazy images, so only the ones scrolled into
+	// view load.
+	function updateStrip(id) {
+		var track = $(id), wrap = track.parentNode;
+		var max = track.scrollWidth - track.clientWidth;
+		wrap.classList.toggle('no-scroll', max <= 1);
+		wrap.querySelectorAll('.strip-btn').forEach(function (btn) {
+			btn.disabled = btn.getAttribute('data-dir') === '-1' ? track.scrollLeft <= 1 : track.scrollLeft >= max - 1;
+		});
+	}
+	function resetStrip(id) {
+		var track = $(id);
+		track.style.scrollBehavior = 'auto';
+		track.scrollLeft = 0;
+		track.style.scrollBehavior = '';
+		updateStrip(id);
+	}
+	['finished', 'reviews'].forEach(function (id) {
+		var track = $(id);
+		track.addEventListener('scroll', function () { updateStrip(id); }, { passive: true });
+		document.querySelectorAll('.strip-btn[data-strip="' + id + '"]').forEach(function (btn) {
+			btn.addEventListener('click', function () {
+				track.scrollBy({ left: Number(btn.getAttribute('data-dir')) * track.clientWidth, behavior: 'smooth' });
+			});
+		});
+	});
+	window.addEventListener('resize', function () { updateStrip('finished'); updateStrip('reviews'); });
 	function cmp(a, b) { a = a || ''; b = b || ''; return a < b ? -1 : a > b ? 1 : 0; }
 
 	function renderWant(want) {
@@ -863,10 +933,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	}
 
 	document.querySelectorAll('[data-sort]').forEach(function (btn) {
-		btn.addEventListener('click', function () { renderFinished(finishedState.read, btn.getAttribute('data-sort'), FINISHED_PAGE); });
-	});
-	$('finished-more').addEventListener('click', function () {
-		renderFinished(finishedState.read, finishedState.mode, finishedState.shown + FINISHED_PAGE * 2);
+		btn.addEventListener('click', function () { renderFinished(finishedState.read, btn.getAttribute('data-sort')); });
 	});
 
 	fetch('data/books.json', { cache: 'no-cache' })

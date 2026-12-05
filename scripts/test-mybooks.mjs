@@ -74,6 +74,11 @@ const M = ctx.MyBooks;
     assert.ok(html.includes(`id="${id}-pager"`) && html.includes(`pagedFill('${id}'`), `${id} is paged`);
   }
   assert.ok(!html.includes('want-more'), "Want to read's Show all button is gone (the pager replaced it)");
+  for (const id of ['finished', 'reviews']) {
+    assert.ok(new RegExp(`class="strip [^"]*" id="${id}"`).test(html), `${id} is a one-row strip`);
+    assert.equal((html.match(new RegExp(`class="strip-btn" data-strip="${id}"`, 'g')) || []).length, 2, `${id} has a ‹ and a › arrow`);
+  }
+  assert.ok(!html.includes('finished-more'), "Recently finished's Show more button is gone (the strip replaced it)");
 }
 
 // ---- ratings, stars, excerpt, dates ----------------------------------------
