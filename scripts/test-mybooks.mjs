@@ -68,6 +68,10 @@ const M = ctx.MyBooks;
   assert.ok(html.includes('id="books-count"') && html.includes("' and counting'"), 'the "X books read since Y and counting" line');
   assert.ok(/api\/trigger-sync\?target=books'/.test(html), 'the sync button dispatches the books target, never the rosters sync');
   assert.ok(/id="sync-btn" class="hidden"/.test(html), 'the sync button starts hidden (login-gated)');
+  assert.ok(/var PROGRESS_PAGE = 3;/.test(html), 'Now reading and Paused page at three books');
+  for (const id of ['reading', 'paused']) {
+    assert.ok(html.includes(`id="${id}-pager"`) && html.includes(`pagedFill('${id}'`), `${id} is paged`);
+  }
 }
 
 // ---- ratings, stars, excerpt, dates ----------------------------------------

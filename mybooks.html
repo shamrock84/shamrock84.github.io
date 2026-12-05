@@ -127,6 +127,9 @@
 		.row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
 		/* Two equal halves; under ~54rem of room they wrap to one column. */
 		.half { flex: 1 1 26rem; min-width: 0; }
+		/* Now reading / Paused: equal heights side by side, so each pager sits
+		   at its card's foot (margin-top: auto). */
+		.row-even { align-items: stretch; }
 		/* Books per year: the chart takes the width, the ratings a fixed column
 		   on the right behind a divider. Below 40rem they stack, divider on top. */
 		.years-split { display: flex; gap: 1.5rem; align-items: stretch; }
@@ -196,6 +199,15 @@
 		}
 		.pill[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 		.pill:focus-visible, .more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		/* Now reading / Paused pages of three: ‹ 1–3 of 4 ›, the look of
+		   fish.html's photo pager, at the card's foot. */
+		.pager { display: flex; align-items: center; justify-content: center; gap: 0.6rem; margin-top: auto; font-size: 0.8rem; color: var(--muted); }
+		.pager-btn {
+			min-width: 44px; min-height: 36px; padding: 0 0.65rem; border: 1px solid var(--border); border-radius: 6px;
+			background: var(--card-bg); color: var(--text); font: inherit; font-size: 1rem; cursor: pointer;
+		}
+		.pager-btn:disabled { opacity: 0.4; cursor: default; }
+		.pager-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 		.more {
 			align-self: flex-start; min-height: 44px; padding: 0 1rem; border-radius: 999px;
 			border: 1px solid var(--border); background: var(--card-bg); color: var(--accent);
@@ -421,10 +433,11 @@
 
 		<!-- Side by side at half width each, one column on a phone. With nothing
 		     paused that card hides and Now reading takes the row. -->
-		<div class="row">
+		<div class="row row-even">
 				<section class="card half" aria-labelledby="h-reading">
 					<div class="card-head"><h2 class="card-heading" id="h-reading">Now reading</h2><span class="card-note" id="reading-note"></span></div>
 					<div id="reading" style="display: flex; flex-direction: column; gap: 1rem;"></div>
+					<div class="pager hidden" id="reading-pager"></div>
 				</section>
 				<section class="card half" aria-labelledby="h-paused" id="paused-card">
 					<div class="card-head">
@@ -435,6 +448,7 @@
 						<span class="card-note" id="paused-note"></span>
 					</div>
 					<div id="paused" style="display: flex; flex-direction: column; gap: 1rem;"></div>
+					<div class="pager hidden" id="paused-pager"></div>
 				</section>
 		</div>
 
@@ -682,6 +696,28 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		nodes.forEach(function (n) { box.appendChild(n); });
 	}
 
+	// Three books a page, with ‹ › under them (#<id>-pager) only when there is
+	// more than one page. A re-render (after a sync) starts again at page one.
+	var PROGRESS_PAGE = 3;
+	function pagedFill(id, items, row, emptyText) {
+		var pager = $(id + '-pager'), start = 0;
+		function draw() {
+			fill(id, items.slice(start, start + PROGRESS_PAGE).map(row), emptyText);
+			pager.replaceChildren();
+			pager.classList.toggle('hidden', items.length <= PROGRESS_PAGE);
+			if (items.length <= PROGRESS_PAGE) return;
+			var prev = el('button', { type: 'button', class: 'pager-btn', 'aria-label': 'Previous books', text: '‹' });
+			var next = el('button', { type: 'button', class: 'pager-btn', 'aria-label': 'Next books', text: '›' });
+			prev.disabled = start === 0;
+			next.disabled = start + PROGRESS_PAGE >= items.length;
+			prev.addEventListener('click', function () { start = Math.max(0, start - PROGRESS_PAGE); draw(); });
+			next.addEventListener('click', function () { start += PROGRESS_PAGE; draw(); });
+			var end = Math.min(start + PROGRESS_PAGE, items.length);
+			pager.append(prev, el('span', { text: (end === start + 1 ? String(end) : (start + 1) + '–' + end) + ' of ' + items.length }), next);
+		}
+		draw();
+	}
+
 	function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
 
 	function render(data) {
@@ -704,11 +740,11 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		}), '');
 
 		$('reading-note').textContent = plural(g.reading.length, 'book');
-		fill('reading', g.reading.map(function (b) { return progressRow(b, false); }), 'Nothing on the go right now.');
+		pagedFill('reading', g.reading, function (b) { return progressRow(b, false); }, 'Nothing on the go right now.');
 
 		$('paused-note').textContent = plural(g.paused.length, 'book') + ' · on hold, not abandoned';
 		$('paused-card').classList.toggle('hidden', !g.paused.length);
-		fill('paused', g.paused.map(function (b) { return progressRow(b, true); }), '');
+		pagedFill('paused', g.paused, function (b) { return progressRow(b, true); }, '');
 
 		renderYears(g.read);
 		renderRatings(books);
