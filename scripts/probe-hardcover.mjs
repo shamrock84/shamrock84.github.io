@@ -31,7 +31,26 @@
 // log: it prints the username, counts per status, field names and three
 // sample books with their status, rating and dates.
 //
-// RUN 1: not yet run.
+// RUN 1 (2026-12-05): partial; crashed at the library query.
+//   - Token works (stored bare). It is NOT a JWT, so no expiry is readable
+//     from it; whether it expires is still unknown.
+//   - `me` returns an ARRAY: [{ id: 214771, username: "shamrock84" }].
+//   - Rate limits, from headers: `ratelimit-policy: "Free";q=60;w=60;
+//     burst=10, "daily";q=5000;w=86400` (x-ratelimit-limit=10). The
+//     library query was request 11 and came back with neither `data` nor
+//     `errors`, which crashed the probe. Requests are now paced 1.1s apart.
+//   - Every wanted field exists. user_books: status_id Int, rating numeric,
+//     review/review_raw, has_review, date_added date,
+//     first_started_reading_date, last_read_date, read_count, owned,
+//     privacy_setting_id (so private books can be filtered out), plus
+//     first_read_date, reviewed_at. user_book_reads: started_at/finished_at
+//     date, finished_at_precision, paused_at, progress, progress_pages,
+//     progress_seconds, edition_id. books: title, subtitle, slug, pages,
+//     release_year/date, cached_contributors json, cached_image jsonb,
+//     image (object), contributions, rating, ratings_count, cached_tags.
+//   - Library: 164 user_books: 17 Want to Read, 3 Currently Reading,
+//     132 Read, 4 Paused, 8 Did Not Finish (sums to 164, so the status
+//     labels are right).
 
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const raw = (process.env.HARDCOVER_TOKEN || '').trim();
@@ -48,7 +67,16 @@ const WANT = {
 };
 
 let lastHeaders = null;
+// RUN 1's headers: `ratelimit-policy: "Free";q=60;w=60;burst=10, "daily";
+// q=5000;w=86400`. The 11th back-to-back request came back with neither
+// `data` nor `errors`, so requests start at least 1.1s apart (under 60/min,
+// never a burst). The sync will need the same pacing.
+const MIN_GAP_MS = 1100;
+let lastStart = 0;
 async function gql(query, variables = {}) {
+  const wait = lastStart + MIN_GAP_MS - Date.now();
+  if (wait > 0) await new Promise(r => setTimeout(r, wait));
+  lastStart = Date.now();
   let res;
   try {
     res = await fetch(ENDPOINT, {
@@ -76,7 +104,15 @@ const truncate = (s, n = 120) => {
   const str = typeof s === 'string' ? s : JSON.stringify(s);
   return str && str.length > n ? `${str.slice(0, n)}…` : str;
 };
-const errs = r => (r.transport ? `transport: ${r.transport}` : r.nonJson ? `HTTP ${r.status}, not JSON: ${r.nonJson}` : r.errors ? `HTTP ${r.status}: ${r.errors.map(e => e.message).join(' | ')}` : null);
+// Anything without `data` is an error, whatever its shape: RUN 1 crashed
+// on a response that had neither `data` nor `errors`.
+const errs = r => {
+  if (r.transport) return `transport: ${r.transport}`;
+  if (r.nonJson) return `HTTP ${r.status}, not JSON: ${r.nonJson}`;
+  if (r.errors) return `HTTP ${r.status}: ${r.errors.map(e => e.message).join(' | ')}`;
+  if (!r.data) return `HTTP ${r.status}, no data: ${truncate(r, 300)}`;
+  return null;
+};
 
 // 1. Token expiry, read locally from the JWT payload.
 function tokenExpiry() {
