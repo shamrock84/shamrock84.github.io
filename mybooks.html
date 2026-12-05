@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>myBooks</title>
+	<meta property="og:title" content="myBooks"/>
+	<meta name="theme-color" media="(prefers-color-scheme: light)" content="#4F2683">
+	<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#140f1e">
+	<!--
+		myBooks: the manager's reading, from Hardcover.
+
+		Data: data/books.json, written by .github/workflows/sync-books.yml
+		(scripts/fetch-books.mjs, scripts/lib/hardcover.mjs), public books only.
+		The page only reads it; there is no login and no endpoint. Book records
+		leave out empty fields (no cover, no rating, no finish date...), so every
+		field below is optional except id, title and status.
+
+		Not in the site switcher yet: site-switcher.js needs a black-on-transparent
+		logo per site (test-site-switcher.mjs pins it), and myBooks has none.
+		Until then the masthead is text.
+
+		The page's logic lives in the "mybooks-logic" script as pure functions,
+		so scripts/test-mybooks.mjs can run it in a vm without a browser.
+	-->
+	<style>
+		/* Same palette and shell as myffl.html, vikings.html and bangers.html
+		   (purple = primary accent, gold = notable). Only the tokens this page
+		   uses are copied; keep them in step if myffl.html's palette changes. */
+		:root {
+			--bg: #f5f3f9;
+			--card-bg: #ffffff;
+			--text: #1b1425;
+			--muted: #6b6478;
+			--border: #e3daf0;
+			--accent: #4F2683;
+			--chip-bg: #ede3f8;
+			--ir-text: #991b1b;
+			--gold: #FFC62F;
+			--gold-chip-bg: #fff3d1;
+			--gold-chip-text: #7a5c00;
+			--paused-bar: #c99a1a;
+			--cover-empty: #d8cbe9;
+			--row-line: #f0eaf7;
+		}
+		@media (prefers-color-scheme: dark) {
+			:root {
+				--bg: #140f1e;
+				--card-bg: #1e1730;
+				--text: #ede9f5;
+				--muted: #a79bc2;
+				--border: #362a4a;
+				--accent: #b48ee0;
+				--chip-bg: #2c2145;
+				--ir-text: #fca5a5;
+				--gold-chip-bg: #3d2e05;
+				--gold-chip-text: #f0c33e;
+				--paused-bar: #f0c33e;
+				--cover-empty: #3a2d55;
+				--row-line: #2a2140;
+			}
+		}
+		body::before {
+			content: '';
+			display: block;
+			height: 4px;
+			background: linear-gradient(90deg, var(--accent), var(--gold));
+		}
+		* { box-sizing: border-box; }
+		body {
+			margin: 0;
+			font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+			background: var(--bg);
+			color: var(--text);
+		}
+		a { color: var(--accent); }
+		main { max-width: 70rem; margin: 0 auto; padding: 1.2rem 1rem 3rem; display: flex; flex-direction: column; gap: 1rem; }
+		.hidden { display: none !important; }
+
+		header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0.8rem; }
+		h1 { margin: 0; font-size: 2rem; letter-spacing: -0.02em; }
+		h1 .prefix { font-family: Georgia, 'Times New Roman', serif; font-weight: 400; }
+		h1 .name { color: var(--accent); }
+		.subtitle { margin: 0.2rem 0 0; font-size: 0.85rem; color: var(--muted); }
+		.pill-link {
+			display: inline-flex; align-items: center; min-height: 44px; padding: 0 1rem;
+			border: 1px solid var(--border); border-radius: 999px; background: var(--card-bg);
+			font-size: 0.88rem; font-weight: 600; text-decoration: none;
+		}
+
+		.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.6rem; }
+		.stat { background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 0.8rem; }
+		.stat-n { display: block; font-size: 1.8rem; font-weight: 700; color: var(--accent); }
+		.stat-label { font-size: 0.8rem; color: var(--muted); }
+
+		.row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
+		.col-main { flex: 999 1 34rem; min-width: 0; display: flex; flex-direction: column; gap: 1rem; }
+		.col-side { flex: 1 1 18rem; min-width: 0; }
+		.half { flex: 1 1 26rem; min-width: 0; }
+
+		.card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 1rem; display: flex; flex-direction: column; gap: 0.8rem; }
+		.card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+		.card-heading { margin: 0; font-size: 1.05rem; color: var(--accent); display: flex; align-items: center; gap: 0.4rem; }
+		.card-note { font-size: 0.8rem; color: var(--muted); }
+		.empty { font-size: 0.88rem; color: var(--muted); margin: 0; }
+
+		/* Covers. A book without one (6 of 164 at the first sync) gets a tinted
+		   block with its title, same size, so grids and lists stay even. */
+		.cover { display: block; border-radius: 4px; background: var(--cover-empty); object-fit: cover; flex: none; overflow: hidden; }
+		.cover-empty { display: flex; align-items: flex-end; padding: 4px; font-size: 0.6rem; font-weight: 600; line-height: 1.15; color: var(--muted); overflow: hidden; }
+		.cover-sm { width: 3.25rem; height: 4.9rem; }
+		.cover-xs { width: 2rem; height: 3rem; }
+		.cover-wrap { position: relative; flex: none; }
+		.pause-badge {
+			position: absolute; inset: 0; border-radius: 4px; background: rgba(27, 20, 37, 0.45);
+			display: flex; align-items: center; justify-content: center;
+		}
+		.pause-badge span { width: 1.9rem; height: 1.9rem; border-radius: 999px; background: var(--gold); display: flex; align-items: center; justify-content: center; }
+
+		.book-row { display: flex; gap: 0.9rem; align-items: center; }
+		.book-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.3rem; }
+		.book-title { font-weight: 600; font-size: 0.95rem; text-decoration: none; color: var(--text); }
+		a.book-title:hover { color: var(--accent); text-decoration: underline; }
+		.book-meta { font-size: 0.8rem; color: var(--muted); }
+		.bar { height: 8px; border-radius: 999px; background: var(--chip-bg); overflow: hidden; }
+		.bar > div { height: 100%; background: var(--accent); }
+		.bar.paused { background: var(--gold-chip-bg); }
+		.bar.paused > div { background: var(--paused-bar); }
+
+		.list-row { display: flex; gap: 0.75rem; align-items: center; padding: 0.5rem 0; border-top: 1px solid var(--row-line); }
+		.list-row .when { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
+		.dnf .book-title { color: var(--muted); }
+
+		.chart { display: flex; align-items: flex-end; gap: 0.5rem; height: 10rem; border-bottom: 1px solid var(--border); }
+		.chart-col { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 0.2rem; min-width: 0; }
+		.chart-n { font-size: 0.75rem; font-weight: 600; color: var(--accent); }
+		.chart-bar { width: 100%; background: var(--accent); border-radius: 4px 4px 0 0; min-height: 2px; }
+		.chart-labels { display: flex; gap: 0.5rem; }
+		.chart-labels span { flex: 1; text-align: center; font-size: 0.75rem; color: var(--muted); min-width: 0; }
+		.rating-row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem; }
+		.rating-row .label { width: 2.6rem; color: var(--muted); white-space: nowrap; }
+		.rating-row .bar { flex: 1; height: 10px; }
+		.rating-row .bar > div { background: var(--gold); }
+		.rating-row .n { width: 2rem; text-align: right; color: var(--muted); }
+		h3 { margin: 0.4rem 0 0; font-size: 0.95rem; }
+
+		.pills { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+		.pill {
+			min-height: 44px; padding: 0 0.9rem; border-radius: 999px; border: 1px solid var(--border);
+			background: var(--card-bg); color: var(--text); font: inherit; font-size: 0.85rem; cursor: pointer;
+		}
+		.pill[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+		.pill:focus-visible, .more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		.more {
+			align-self: flex-start; min-height: 44px; padding: 0 1rem; border-radius: 999px;
+			border: 1px solid var(--border); background: var(--card-bg); color: var(--accent);
+			font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer;
+		}
+
+		.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: 1rem; }
+		.tile { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; text-decoration: none; color: var(--text); }
+		.tile .cover { width: 100%; height: auto; aspect-ratio: 2 / 3; border-radius: 6px; }
+		.tile .cover-empty { font-size: 0.75rem; padding: 0.5rem; }
+		.tile-title { font-size: 0.85rem; font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+		.tile:hover .tile-title { color: var(--accent); text-decoration: underline; }
+		.stars { color: var(--gold-chip-text); font-weight: 600; letter-spacing: 0.02em; }
+
+		.reviews { display: grid; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: 1rem; }
+		.review { display: flex; gap: 0.9rem; padding: 1rem; border: 1px solid var(--row-line); border-radius: 10px; }
+		.review p { margin: 0; font-size: 0.9rem; line-height: 1.5; white-space: pre-line; }
+		.review-foot { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.75rem; color: var(--muted); }
+		.review-foot a { font-weight: 600; text-decoration: none; }
+
+		.message { padding: 2rem 0.5rem; text-align: center; color: var(--muted); }
+		.message.error { color: var(--ir-text); }
+	</style>
+</head>
+<body>
+<main>
+	<header>
+		<div>
+			<h1><span class="prefix">my</span><span class="name">Books</span></h1>
+			<p class="subtitle" id="subtitle">Loading…</p>
+		</div>
+		<a class="pill-link" id="profile-link" href="https://hardcover.app" target="_blank" rel="noopener">Open in Hardcover</a>
+	</header>
+
+	<div id="message" class="message">Loading your books…</div>
+
+	<div id="content" class="hidden" style="display: flex; flex-direction: column; gap: 1rem;">
+		<section class="stats" id="stats" aria-label="Totals"></section>
+
+		<div class="row">
+			<div class="col-main">
+				<section class="card" aria-labelledby="h-reading">
+					<div class="card-head"><h2 class="card-heading" id="h-reading">Now reading</h2><span class="card-note" id="reading-note"></span></div>
+					<div id="reading" style="display: flex; flex-direction: column; gap: 1rem;"></div>
+				</section>
+				<section class="card" aria-labelledby="h-paused" id="paused-card">
+					<div class="card-head">
+						<h2 class="card-heading" id="h-paused">
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/></svg>
+							Paused
+						</h2>
+						<span class="card-note" id="paused-note"></span>
+					</div>
+					<div id="paused" style="display: flex; flex-direction: column; gap: 1rem;"></div>
+				</section>
+			</div>
+			<section class="card col-side" aria-labelledby="h-years">
+				<h2 class="card-heading" id="h-years">Books per year</h2>
+				<div id="years"></div>
+				<p class="card-note" id="years-note"></p>
+				<h3>Your ratings</h3>
+				<div id="ratings" style="display: flex; flex-direction: column; gap: 0.35rem;"></div>
+			</section>
+		</div>
+
+		<section class="card" aria-labelledby="h-finished">
+			<div class="card-head">
+				<h2 class="card-heading" id="h-finished">Recently finished</h2>
+				<div class="pills" role="group" aria-label="Sort finished books">
+					<button type="button" class="pill" data-sort="newest" aria-pressed="true">Newest</button>
+					<button type="button" class="pill" data-sort="top" aria-pressed="false">Top rated</button>
+				</div>
+			</div>
+			<div class="grid" id="finished"></div>
+			<button type="button" class="more" id="finished-more">Show more</button>
+		</section>
+
+		<section class="card" aria-labelledby="h-reviews" id="reviews-card">
+			<div class="card-head"><h2 class="card-heading" id="h-reviews">Reviews</h2><span class="card-note" id="reviews-note"></span></div>
+			<div class="reviews" id="reviews"></div>
+		</section>
+
+		<div class="row">
+			<section class="card half" aria-labelledby="h-want">
+				<div class="card-head"><h2 class="card-heading" id="h-want">Want to read</h2><span class="card-note" id="want-note"></span></div>
+				<div id="want"></div>
+				<button type="button" class="more" id="want-more">Show all</button>
+			</section>
+			<section class="card half dnf" aria-labelledby="h-dnf">
+				<div class="card-head"><h2 class="card-heading" id="h-dnf">Did not finish</h2><span class="card-note" id="dnf-note"></span></div>
+				<div id="dnf"></div>
+			</section>
+		</div>
+	</div>
+</main>
+
+<script id="mybooks-logic">
+// Pure functions only: no DOM. scripts/test-mybooks.mjs runs this block in
+// a vm and checks each one.
+var MyBooks = (function () {
+	'use strict';
+
+	var STATUS_ORDER = ['read', 'reading', 'paused', 'want', 'dnf'];
+
+	function byStatus(books) {
+		var out = { read: [], reading: [], paused: [], want: [], dnf: [] };
+		books.forEach(function (b) { if (out[b.status]) out[b.status].push(b); });
+		return out;
+	}
+
+	function cmpDesc(a, b) { return a < b ? 1 : a > b ? -1 : 0; }
+
+	// Read books, newest first. About half have no finish date (Goodreads
+	// history), so those follow the dated ones, newest added first; the
+	// title breaks ties so the order never shuffles between loads.
+	function sortNewest(books) {
+		return books.slice().sort(function (a, b) {
+			if (!!a.finished !== !!b.finished) return a.finished ? -1 : 1;
+			return cmpDesc(a.finished || '', b.finished || '') || cmpDesc(a.dateAdded || '', b.dateAdded || '') || (a.title < b.title ? -1 : 1);
+		});
+	}
+
+	// Highest rating first; unrated last; then newest.
+	function sortTopRated(books) {
+		var newest = sortNewest(books);
+		var rank = new Map(newest.map(function (b, i) { return [b, i]; }));
+		return newest.slice().sort(function (a, b) {
+			var ra = a.rating == null ? -1 : a.rating, rb = b.rating == null ? -1 : b.rating;
+			return rb - ra || rank.get(a) - rank.get(b);
+		});
+	}
+
+	// Finished-per-year counts for Read books, plus how many have no date.
+	// Years with no books between the first and last are filled with 0, so
+	// the chart's spacing is honest.
+	function perYear(readBooks) {
+		var counts = {}, undated = 0;
+		readBooks.forEach(function (b) {
+			if (!b.finished) { undated++; return; }
+			var y = Number(String(b.finished).slice(0, 4));
+			counts[y] = (counts[y] || 0) + 1;
+		});
+		var years = Object.keys(counts).map(Number).sort(function (a, b) { return a - b; });
+		var out = [];
+		if (years.length) for (var y = years[0]; y <= years[years.length - 1]; y++) out.push({ year: y, n: counts[y] || 0 });
+		return { years: out, undated: undated };
+	}
+
+	// One row per rating value present (Hardcover allows halves), high to low.
+	function ratingBuckets(books) {
+		var counts = {};
+		books.forEach(function (b) { if (b.rating != null) counts[b.rating] = (counts[b.rating] || 0) + 1; });
+		return Object.keys(counts).map(Number).sort(function (a, b) { return b - a; }).map(function (r) { return { rating: r, n: counts[r] }; });
+	}
+
+	function stars(rating) {
+		if (rating == null) return '';
+		var full = Math.floor(rating), half = rating - full >= 0.5;
+		return '★'.repeat(full) + (half ? '½' : '');
+	}
+
+	// Cut at a word boundary near n characters.
+	function excerpt(text, n) {
+		var t = String(text || '').trim();
+		if (t.length <= n) return { text: t, cut: false };
+		var cut = t.slice(0, n);
+		var sp = cut.lastIndexOf(' ');
+		if (sp > n * 0.6) cut = cut.slice(0, sp);
+		return { text: cut.replace(/[\s.,;:!?-]+$/, '') + '…', cut: true };
+	}
+
+	var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+	// "2026-12-04" or a timestamp → "Dec 4, 2026". Read as a calendar date,
+	// never through the viewer's time zone, which would shift it a day.
+	function shortDate(value) {
+		var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
+		if (!m) return '';
+		return MONTHS[Number(m[2]) - 1] + ' ' + Number(m[3]) + ', ' + m[1];
+	}
+
+	function timeAgo(iso, now) {
+		var ms = now - Date.parse(iso);
+		if (!(ms >= 0)) return '';
+		var min = Math.round(ms / 60000);
+		if (min < 1) return 'just now';
+		if (min < 60) return min + ' min ago';
+		var h = Math.round(min / 60);
+		if (h < 48) return h + (h === 1 ? ' hour ago' : ' hours ago');
+		return Math.round(h / 24) + ' days ago';
+	}
+
+	function bookUrl(book) {
+		return book && book.slug ? 'https://hardcover.app/books/' + encodeURIComponent(book.slug) : null;
+	}
+
+	function progressLine(b) {
+		var parts = [];
+		if (b.progressPct != null) parts.push(b.progressPct + '%');
+		if (b.progressPages != null) parts.push('page ' + b.progressPages.toLocaleString('en-US') + (b.pages ? ' of ' + b.pages.toLocaleString('en-US') : ''));
+		if (b.started) parts.push('started ' + shortDate(b.started));
+		return parts.join(' · ');
+	}
+
+	return {
+		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated,
+		perYear: perYear, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
+		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine,
+	};
+})();
+if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
+</script>
+
+<script>
+(function () {
+	'use strict';
+	var M = MyBooks;
+	var FINISHED_PAGE = 12;
+	var WANT_PREVIEW = 6;
+	var EXCERPT_CHARS = 280;
+	var $ = function (id) { return document.getElementById(id); };
+
+	// Small element builder; text always goes in as text, never HTML, since
+	// titles and reviews are free text from Hardcover.
+	function el(tag, attrs, children) {
+		var node = document.createElement(tag);
+		Object.keys(attrs || {}).forEach(function (k) {
+			if (k === 'class') node.className = attrs[k];
+			else if (k === 'text') node.textContent = attrs[k];
+			else if (k === 'style') node.style.cssText = attrs[k];
+			else if (attrs[k] != null) node.setAttribute(k, attrs[k]);
+		});
+		(children || []).forEach(function (c) { if (c) node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+		return node;
+	}
+
+	// A cover that fails to load (a moved Hardcover asset, a blocked host)
+	// becomes the same placeholder as a book with none, never a broken image.
+	function cover(b, size) {
+		var empty = function () { return el('div', { class: 'cover cover-empty ' + size, 'aria-hidden': 'true', text: size === 'cover-xs' ? '' : b.title }); };
+		if (!b.cover) return empty();
+		var img = el('img', { class: 'cover ' + size, src: b.cover, alt: '', loading: 'lazy', decoding: 'async' });
+		img.addEventListener('error', function () { if (img.parentNode) img.replaceWith(empty()); }, { once: true });
+		return img;
+	}
+
+	function titleNode(b, cls) {
+		var url = M.bookUrl(b);
+		return url
+			? el('a', { class: cls || 'book-title', href: url, target: '_blank', rel: 'noopener', text: b.title })
+			: el('span', { class: cls || 'book-title', text: b.title });
+	}
+
+	function authors(b) { return (b.authors || []).join(', '); }
+
+	function progressRow(b, paused) {
+		var art = paused
+			? el('div', { class: 'cover-wrap' }, [cover(b, 'cover-sm'), el('div', { class: 'pause-badge', 'aria-hidden': 'true' }, [el('span', {}, [pauseIcon()])])])
+			: cover(b, 'cover-sm');
+		var pct = b.progressPct != null ? Math.max(0, Math.min(100, b.progressPct)) : null;
+		return el('div', { class: 'book-row' }, [
+			art,
+			el('div', { class: 'book-main' }, [
+				titleNode(b),
+				el('span', { class: 'book-meta', text: authors(b) }),
+				pct != null ? el('div', { class: 'bar' + (paused ? ' paused' : ''), role: 'img', 'aria-label': (paused ? 'Paused at ' : 'Progress ') + pct + '%' }, [el('div', { style: 'width: ' + pct + '%' })]) : null,
+				el('span', { class: 'book-meta', text: M.progressLine(b) || (paused ? 'Paused' : 'No progress logged') }),
+			]),
+		]);
+	}
+
+	function pauseIcon() {
+		var ns = 'http://www.w3.org/2000/svg';
+		var svg = document.createElementNS(ns, 'svg');
+		svg.setAttribute('width', '14'); svg.setAttribute('height', '14'); svg.setAttribute('viewBox', '0 0 24 24');
+		svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', '#1b1425'); svg.setAttribute('stroke-width', '3.5'); svg.setAttribute('stroke-linecap', 'round');
+		[8, 16].forEach(function (x) {
+			var l = document.createElementNS(ns, 'line');
+			l.setAttribute('x1', x); l.setAttribute('x2', x); l.setAttribute('y1', '5'); l.setAttribute('y2', '19');
+			svg.appendChild(l);
+		});
+		return svg;
+	}
+
+	function fill(id, nodes, emptyText) {
+		var box = $(id);
+		box.replaceChildren();
+		if (!nodes.length) { box.appendChild(el('p', { class: 'empty', text: emptyText })); return; }
+		nodes.forEach(function (n) { box.appendChild(n); });
+	}
+
+	function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+
+	function render(data) {
+		var books = data.books || [];
+		var g = M.byStatus(books);
+		var now = Date.now();
+
+		$('subtitle').textContent = 'Synced from Hardcover' + (data.updatedAt ? ' · updated ' + M.timeAgo(data.updatedAt, now) : '');
+		if (data.user) $('profile-link').href = 'https://hardcover.app/@' + encodeURIComponent(data.user);
+
+		var rated = books.filter(function (b) { return b.rating != null; }).length;
+		fill('stats', [
+			[g.read.length, 'Read'], [g.reading.length, 'Reading now'], [g.paused.length, 'Paused'],
+			[g.want.length, 'Want to read'], [rated, 'Rated'],
+		].map(function (s) {
+			return el('div', { class: 'stat' }, [el('span', { class: 'stat-n', text: String(s[0]) }), el('span', { class: 'stat-label', text: s[1] })]);
+		}), '');
+
+		$('reading-note').textContent = plural(g.reading.length, 'book');
+		fill('reading', g.reading.map(function (b) { return progressRow(b, false); }), 'Nothing on the go right now.');
+
+		$('paused-note').textContent = plural(g.paused.length, 'book') + ' · on hold, not abandoned';
+		$('paused-card').classList.toggle('hidden', !g.paused.length);
+		fill('paused', g.paused.map(function (b) { return progressRow(b, true); }), '');
+
+		renderYears(g.read);
+		renderRatings(books);
+		renderFinished(g.read, 'newest', FINISHED_PAGE);
+		renderReviews(books);
+		renderWant(g.want, false);
+
+		$('dnf-note').textContent = plural(g.dnf.length, 'book');
+		fill('dnf', M.sortNewest(g.dnf).map(function (b) {
+			return el('div', { class: 'list-row' }, [
+				cover(b, 'cover-xs'),
+				el('div', { class: 'book-main' }, [titleNode(b), el('span', { class: 'book-meta', text: authors(b) })]),
+				el('span', { class: 'when', text: b.progressPct != null ? 'stopped at ' + b.progressPct + '%' : (b.rating != null ? M.stars(b.rating) : '') }),
+			]);
+		}), 'None.');
+
+		$('message').classList.add('hidden');
+		$('content').classList.remove('hidden');
+	}
+
+	function renderYears(read) {
+		var py = M.perYear(read);
+		var box = $('years');
+		box.replaceChildren();
+		if (!py.years.length) {
+			box.appendChild(el('p', { class: 'empty', text: 'No finish dates yet.' }));
+		} else {
+			var max = Math.max.apply(null, py.years.map(function (y) { return y.n; }));
+			var label = py.years.map(function (y) { return y.year + ': ' + y.n; }).join(', ');
+			box.appendChild(el('div', { class: 'chart', role: 'img', 'aria-label': 'Books finished per year. ' + label }, py.years.map(function (y) {
+				return el('div', { class: 'chart-col', 'aria-hidden': 'true' }, [
+					el('span', { class: 'chart-n', text: String(y.n) }),
+					el('div', { class: 'chart-bar', style: 'height: ' + (max ? Math.round((y.n / max) * 85) : 0) + '%' }),
+				]);
+			})));
+			box.appendChild(el('div', { class: 'chart-labels', 'aria-hidden': 'true' }, py.years.map(function (y) {
+				return el('span', { text: "'" + String(y.year).slice(2) });
+			})));
+		}
+		$('years-note').textContent = (read.length - py.undated) + ' of ' + read.length + ' Read books have a finish date.';
+	}
+
+	function renderRatings(books) {
+		var buckets = M.ratingBuckets(books);
+		var max = Math.max.apply(null, buckets.map(function (b) { return b.n; }).concat([1]));
+		fill('ratings', buckets.map(function (b) {
+			return el('div', { class: 'rating-row' }, [
+				el('span', { class: 'label', text: b.rating + '★' }),
+				el('div', { class: 'bar', role: 'img', 'aria-label': b.n + ' rated ' + b.rating }, [el('div', { style: 'width: ' + Math.round((b.n / max) * 100) + '%' })]),
+				el('span', { class: 'n', text: String(b.n) }),
+			]);
+		}), 'No ratings yet.');
+	}
+
+	var finishedState = { mode: 'newest', shown: FINISHED_PAGE, read: [] };
+	function renderFinished(read, mode, shown) {
+		finishedState = { mode: mode, shown: shown, read: read };
+		var sorted = mode === 'top' ? M.sortTopRated(read) : M.sortNewest(read);
+		fill('finished', sorted.slice(0, shown).map(function (b) {
+			var url = M.bookUrl(b);
+			var when = b.finished ? M.shortDate(b.finished) : '';
+			return el(url ? 'a' : 'div', { class: 'tile', href: url, target: url ? '_blank' : null, rel: url ? 'noopener' : null }, [
+				cover(b, ''),
+				el('span', { class: 'tile-title', text: b.title }),
+				el('span', { class: 'book-meta' }, [
+					b.rating != null ? el('span', { class: 'stars', 'aria-label': b.rating + ' stars', text: M.stars(b.rating) }) : 'unrated',
+					when ? ' · ' + when : '',
+				]),
+			]);
+		}), 'No finished books yet.');
+		var more = $('finished-more');
+		var left = sorted.length - shown;
+		more.classList.toggle('hidden', left <= 0);
+		more.textContent = left > 0 ? 'Show more (' + left + ' left)' : '';
+		document.querySelectorAll('[data-sort]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-sort') === mode)); });
+	}
+
+	function renderReviews(books) {
+		var reviewed = books.filter(function (b) { return b.review && b.review.text; }).sort(function (a, b) {
+			return cmp(b.review.date, a.review.date) || cmp(b.finished, a.finished);
+		});
+		$('reviews-note').textContent = plural(reviewed.length, 'review') + ' · newest first';
+		fill('reviews', reviewed.map(function (b) {
+			var ex = M.excerpt(b.review.text, EXCERPT_CHARS);
+			var url = M.bookUrl(b);
+			return el('article', { class: 'review' }, [
+				cover(b, 'cover-sm'),
+				el('div', { class: 'book-main' }, [
+					titleNode(b),
+					el('span', { class: 'book-meta' }, [authors(b), b.rating != null ? ' · ' : '', b.rating != null ? el('span', { class: 'stars', text: M.stars(b.rating) }) : null]),
+					el('p', { text: ex.text }),
+					el('div', { class: 'review-foot' }, [
+						el('span', { text: b.review.date ? 'Reviewed ' + M.shortDate(b.review.date) : '' }),
+						url ? el('a', { href: url, target: '_blank', rel: 'noopener', text: ex.cut ? 'Read full review' : 'On Hardcover' }) : null,
+					]),
+				]),
+			]);
+		}), 'No reviews yet. Reviews you write in Hardcover show up here.');
+	}
+	function cmp(a, b) { a = a || ''; b = b || ''; return a < b ? -1 : a > b ? 1 : 0; }
+
+	var wantBooks = [];
+	function renderWant(want, all) {
+		wantBooks = want;
+		var sorted = want.slice().sort(function (a, b) { return cmp(b.dateAdded, a.dateAdded) || cmp(a.title, b.title); });
+		$('want-note').textContent = plural(want.length, 'book') + ' · newest added first';
+		fill('want', (all ? sorted : sorted.slice(0, WANT_PREVIEW)).map(function (b) {
+			return el('div', { class: 'list-row' }, [
+				cover(b, 'cover-xs'),
+				el('div', { class: 'book-main' }, [titleNode(b), el('span', { class: 'book-meta', text: [authors(b), b.pages ? b.pages + ' pages' : ''].filter(Boolean).join(' · ') })]),
+				el('span', { class: 'when', text: b.dateAdded ? 'added ' + M.shortDate(b.dateAdded) : '' }),
+			]);
+		}), 'Nothing on the list.');
+		var more = $('want-more');
+		more.classList.toggle('hidden', want.length <= WANT_PREVIEW);
+		more.textContent = all ? 'Show fewer' : 'Show all ' + want.length;
+		more.setAttribute('aria-expanded', String(!!all));
+	}
+
+	document.querySelectorAll('[data-sort]').forEach(function (btn) {
+		btn.addEventListener('click', function () { renderFinished(finishedState.read, btn.getAttribute('data-sort'), FINISHED_PAGE); });
+	});
+	$('finished-more').addEventListener('click', function () {
+		renderFinished(finishedState.read, finishedState.mode, finishedState.shown + FINISHED_PAGE * 2);
+	});
+	$('want-more').addEventListener('click', function () {
+		renderWant(wantBooks, $('want-more').getAttribute('aria-expanded') !== 'true');
+	});
+
+	fetch('data/books.json', { cache: 'no-cache' })
+		.then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+		.then(render)
+		.catch(function (err) {
+			var m = $('message');
+			m.classList.add('error');
+			m.textContent = "Couldn't load your books (" + err.message + '). Try again in a minute.';
+			$('subtitle').textContent = '';
+		});
+})();
+</script>
+</body>
+</html>
