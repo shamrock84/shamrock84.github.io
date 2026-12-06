@@ -77,7 +77,7 @@ const M = ctx.MyBooks;
   assert.deepEqual(M.yearPage([], null).shown.length, 0);
 }
 
-// ---- sortWant: most popular first, then newest added, then title ---------
+// ---- sortPopular: most popular first, then newest added, then title ---------
 {
   const books = [
     { title: 'Quiet', dateAdded: '2026-12-01' },
@@ -87,9 +87,10 @@ const M = ctx.MyBooks;
     { title: 'Mid newer', popularity: 990, dateAdded: '2026-01-01' },
     { title: 'Older quiet', dateAdded: '2021-01-01' },
   ];
-  assert.deepEqual(M.sortWant(books).map(b => b.title), ['Huge', 'Mid newer', 'Mid A', 'Mid B', 'Quiet', 'Older quiet']);
+  assert.deepEqual(M.sortPopular(books).map(b => b.title), ['Huge', 'Mid newer', 'Mid A', 'Mid B', 'Quiet', 'Older quiet']);
   const old = [{ title: 'b', dateAdded: '2024-01-01' }, { title: 'a', dateAdded: '2026-01-01' }];
-  assert.deepEqual(M.sortWant(old).map(b => b.title), ['a', 'b'], 'a file without popularity keeps newest-added order');
+  assert.deepEqual(M.sortPopular(old).map(b => b.title), ['a', 'b'], 'a file without popularity keeps newest-added order');
+  for (const id of ['reading', 'paused', 'dnf']) assert.ok(html.includes(`pagedFill('${id}', M.sortPopular(`), `${id} sorts by popularity`);
   assert.ok(html.includes("$('want-note').textContent = plural(want.length, 'book');"), 'the Want to read note is just the count');
 }
 

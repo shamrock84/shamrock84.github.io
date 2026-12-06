@@ -598,11 +598,12 @@ var MyBooks = (function () {
 		return years.length ? Math.min.apply(null, years) : null;
 	}
 
-	// Want to read, most popular first: `popularity` is how many Hardcover
-	// readers rated the book (rounded by the sync, lib/hardcover.mjs). Books
+	// Most popular first, for Now reading, Paused, Want to read and Did not
+	// finish: `popularity` is how many Hardcover readers rated the book
+	// (rounded by the sync; lib/hardcover.mjs POPULARITY_SHELVES). Books
 	// without one go after those with one; ties, and a file synced before
 	// the field existed, fall back to newest added, then title.
-	function sortWant(books) {
+	function sortPopular(books) {
 		var s = function (v) { return v || ''; };
 		return books.slice().sort(function (a, b) {
 			var pa = a.popularity == null ? -1 : a.popularity, pb = b.popularity == null ? -1 : b.popularity;
@@ -685,7 +686,7 @@ var MyBooks = (function () {
 
 	return {
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated,
-		perYear: perYear, sortWant: sortWant, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
+		perYear: perYear, sortPopular: sortPopular, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
 		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine,
 	};
 })();
@@ -816,11 +817,11 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		}), '');
 
 		$('reading-note').textContent = plural(g.reading.length, 'book');
-		pagedFill('reading', g.reading, function (b) { return progressRow(b, false); }, 'Nothing on the go right now.');
+		pagedFill('reading', M.sortPopular(g.reading), function (b) { return progressRow(b, false); }, 'Nothing on the go right now.');
 
 		$('paused-note').textContent = plural(g.paused.length, 'book');
 		$('paused-card').classList.toggle('hidden', !g.paused.length);
-		pagedFill('paused', g.paused, function (b) { return progressRow(b, true); }, '');
+		pagedFill('paused', M.sortPopular(g.paused), function (b) { return progressRow(b, true); }, '');
 
 		renderYears(g.read);
 		renderRatings(books);
@@ -829,7 +830,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		renderWant(g.want);
 
 		$('dnf-note').textContent = plural(g.dnf.length, 'book');
-		pagedFill('dnf', M.sortNewest(g.dnf), function (b) {
+		pagedFill('dnf', M.sortPopular(g.dnf), function (b) {
 			return el('div', { class: 'list-row' }, [
 				cover(b, 'cover-xs'),
 				el('div', { class: 'book-main' }, [titleNode(b), el('span', { class: 'book-meta', text: authors(b) })]),
@@ -973,7 +974,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	function cmp(a, b) { a = a || ''; b = b || ''; return a < b ? -1 : a > b ? 1 : 0; }
 
 	function renderWant(want) {
-		var sorted = M.sortWant(want);
+		var sorted = M.sortPopular(want);
 		$('want-note').textContent = plural(want.length, 'book');
 		pagedFill('want', sorted, function (b) {
 			return el('div', { class: 'list-row' }, [
