@@ -965,6 +965,9 @@
 		// keyed `${year}|${section}`. Same lifetime as openPrefs; everything
 		// starts unfolded.
 		const sectionFolded = {};
+		// Which seasons are folded on the Travel tab's trip list, keyed by year.
+		// Kept with the rest of the view (saveView); everything starts open.
+		const travelFolded = {};
 
 		function renderTable(games, editable) {
 			const head = el('tr');
@@ -1193,7 +1196,7 @@
 			});
 		}
 		function saveView() {
-			try { localStorage.setItem(VIEW_KEY, JSON.stringify({ tab, showAllGames, openPrefs, sectionFolded, seasonOpen, taskOpen })); } catch (e) { /* works for this visit */ }
+			try { localStorage.setItem(VIEW_KEY, JSON.stringify({ tab, showAllGames, openPrefs, sectionFolded, travelFolded, seasonOpen, taskOpen })); } catch (e) { /* works for this visit */ }
 		}
 		(function restoreView() {
 			let saved = null;
@@ -1208,6 +1211,7 @@
 			Object.assign(seasonOpen.history, plain(so.history));
 			Object.assign(seasonOpen.admin, plain(so.admin));
 			Object.assign(taskOpen, plain(saved.taskOpen));
+			Object.assign(travelFolded, plain(saved.travelFolded));
 		})();
 		// A tab can be linked to: melbostads.com/vikings#<tab> (also /myVST#<tab>,
 		// which forwards the hash) opens on that tab (the id, or its label run
@@ -1648,12 +1652,31 @@
 			const headRow = el('tr');
 			for (const [short, long] of [['Date', ''], ['Day', ''], ['Opponent', ''], ['City', '']]) headRow.appendChild(el('th', {}, [document.createTextNode(short), long ? el('span', { class: 'long', text: long }) : null]));
 			const tbody = el('tbody');
+			// One band per season, a toggle that folds that season's trips away
+			// (the Schedule tab's section bands, same look); the fold is
+			// remembered in travelFolded.
 			let lastSeason = null;
+			let members = null;
+			const perSeason = {};
+			for (const t of shown) perSeason[seasonOfDate(t.date)] = (perSeason[seasonOfDate(t.date)] || 0) + 1;
+			const foldAppliers = [];
 			for (const trip of shown) {
 				const season = seasonOfDate(trip.date);
 				if (season !== lastSeason) {
 					lastSeason = season;
-					tbody.appendChild(el('tr', { class: 'section' }, [el('td', { colspan: '4', text: String(season) })]));
+					const rows = (members = []);
+					const n = perSeason[season];
+					const btn = el('button', { type: 'button', class: 'sec-btn' }, [el('span', { class: 'sec-chev', 'aria-hidden': 'true' }), document.createTextNode(`${season} \u00b7 ${n} ${n === 1 ? 'trip' : 'trips'}`)]);
+					const band = el('tr', { class: 'section' }, [el('td', { colspan: '4' }, [btn])]);
+					const apply = () => {
+						const folded = !!travelFolded[season];
+						btn.setAttribute('aria-expanded', String(!folded));
+						band.classList.toggle('folded', folded);
+						rows.forEach((r) => r.classList.toggle('sec-folded', folded));
+					};
+					btn.addEventListener('click', () => { travelFolded[season] = !travelFolded[season]; saveView(); apply(); });
+					foldAppliers.push(apply);
+					tbody.appendChild(band);
 				}
 				const d = new Date(`${trip.date}T12:00:00Z`);
 				const full = TEAM_NAMES[trip.opp] || trip.opp;
@@ -1664,14 +1687,17 @@
 				const res = tripResult(trip);
 				if (res.text) opp.appendChild(el('span', { class: `result ${res.r || 'T'}`, text: res.text }));
 				const v = venueFor(trip);
-				tbody.appendChild(el('tr', { class: 'game open' }, [
+				const gameRow = el('tr', { class: 'game open' }, [
 					el('td', { text: d.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: '2-digit', timeZone: 'UTC' }) }),
 					el('td', { text: d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }) }),
 					opp,
 					el('td', { class: 'trip-city', text: v ? v.city : '' }),
-				]));
-				tbody.appendChild(tripSeatRow(trip));
+				]);
+				const seatRow = tripSeatRow(trip);
+				tbody.append(gameRow, seatRow);
+				members.push(gameRow, seatRow);
 			}
+			foldAppliers.forEach((apply) => apply());
 			card.appendChild(el('table', { class: 'trip-table' }, [el('thead', {}, [headRow]), tbody]));
 			return card;
 		}
