@@ -437,6 +437,7 @@
 		.map-tip-muted { color: var(--muted); }
 		.map-tip-sub { margin-top: 0.25rem; font-weight: 600; }
 		.map-tip-trip { font-variant-numeric: tabular-nums; }
+		.map-tip-team { display: flex; align-items: center; }
 		.map-visit { cursor: pointer; }
 		.map-visit circle { fill: var(--accent); fill-opacity: 0.85; stroke: var(--card-bg); stroke-width: 2; }
 		.map-visit text { fill: #fff; font-size: 13px; font-weight: 700; text-anchor: middle; pointer-events: none; }
@@ -1613,16 +1614,20 @@
 			const lines = [];
 			// The team name alone (the card is about its stadium); a retired one
 			// says when the team left.
-			if (v.home) lines.push(['', 'Minnesota Vikings']);
+			if (v.home) lines.push(['map-tip-team', 'Minnesota Vikings']);
 			else if (v.teams) {
 				// A retired stadium names the team that left it; a current one every
 				// team playing there now (SoFi, MetLife). OAK/SD/STL only spell old seasons.
 				const names = [...new Set(v.teams.filter((t) => v.to || !['OAK', 'SD', 'STL'].includes(t)).map((t) => TEAM_NAMES[t] || t))];
-				lines.push(['', v.to ? `${names[0]} (through ${v.to})` : `${names.join(' / ')}${v.from && v.from > (v.opened || 0) ? ` (since ${v.from})` : ''}`]);
+				lines.push(['map-tip-team', v.to ? `${names[0]} (through ${v.to})` : `${names.join(' / ')}${v.from && v.from > (v.opened || 0) ? ` (since ${v.from})` : ''}`]);
 			} else lines.push(['', 'Neutral site']);
 			const facts = [v.opened ? `Opened ${v.opened}` : '', ROOF_LABELS[v.roof] || ''].filter(Boolean).join(' \u00b7 ');
 			if (facts) lines.push(['', facts]);
-			if (v.home) return lines;
+			if (v.home) {
+				const n = homeVisits();
+				if (n) lines.push(['map-tip-sub', `Visited ${n === 1 ? 'once' : `${n} times`}`]);
+				return lines;
+			}
 			for (const g of upcomingRoadGames().get(v.id) || []) lines.push(['map-tip-next', `Upcoming: ${g.label}`]);
 			if (!list || !list.length) { lines.push(['map-tip-muted', 'Not visited yet']); return lines; }
 			lines.push(['map-tip-sub', `Visited ${list.length === 1 ? 'once' : `${list.length} times`}`]);
@@ -1636,13 +1641,44 @@
 			if (newest.length > 5) lines.push(['map-tip-muted', `+${newest.length - 5} more`]);
 			return lines;
 		}
+		// Home games at U.S. Bank Stadium with ME's name in a seat, read from the
+		// Schedule/History seat names (not the trip list): every season on file
+		// from the stadium's opening, preseason and playoffs included, away games
+		// left out, and only games already kicked off, so names saved ahead for
+		// later this season don't count yet. "Sold"/"COVID" rows don't match.
+		// Hand-typed playoff rows have no kickoff time and count once named.
+		const ME = 'Jeff';
+		const ME_RE = new RegExp(`\\b${ME}\\b`, 'i');
+		function homeVisits() {
+			if (ticketsFailed) return 0;
+			const now = Date.now();
+			const years = [...historyYears(), ...(snapshotSeason ? [Number(snapshotSeason)] : [])].filter((y) => y >= HOME_VENUE.opened);
+			let n = 0;
+			for (const y of years) {
+				const d = seasonData(y);
+				for (const g of (d && d.games) || []) {
+					if (g.away) continue;
+					if (!g.manual && !g.r && !(g.at && Date.parse(g.at) <= now)) continue;
+					if (Object.values((tickets.games[g.key] || {}).seats || {}).some((name) => name && ME_RE.test(name))) n += 1;
+				}
+			}
+			return n;
+		}
 		function showMapTip(wrap, v, list, anchor) {
 			let tip = wrap.querySelector('.map-tip');
 			if (!tip) { tip = el('div', { class: 'map-tip', role: 'tooltip' }); wrap.appendChild(tip); }
 			tip.textContent = '';
 			tip.appendChild(el('div', { class: 'map-tip-name', text: v.name }));
 			tip.appendChild(el('div', { class: 'map-tip-muted', text: v.city }));
-			for (const [cls, text] of venueTipLines(v, list)) tip.appendChild(el('div', cls ? { class: cls, text } : { text }));
+			for (const [cls, text] of venueTipLines(v, list)) {
+				// The team line leads with the same tiny logos as the pills (eager,
+				// since the card is on screen the moment it's built).
+				if (cls === 'map-tip-team') {
+					const logos = teamLogos(v);
+					if (logos) for (const img of logos.children) img.removeAttribute('loading');
+					tip.appendChild(el('div', { class: cls }, [logos, document.createTextNode(text)]));
+				} else tip.appendChild(el('div', cls ? { class: cls, text } : { text }));
+			}
 			tip.hidden = false;
 			// Above the marker, centred, kept inside the map; below it when there
 			// isn't room above.
