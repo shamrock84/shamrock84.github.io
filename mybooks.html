@@ -1074,6 +1074,25 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	const TABS = [['books', 'Books', false], ['admin', 'Admin', true]];
 	let tab = 'books';
 	try { const saved = localStorage.getItem(TAB_KEY); if (TABS.some(([id]) => id === saved)) tab = saved; } catch (e) { /* default tab */ }
+	// A tab can be linked to: melbostads.com/mybooks#<tab> opens on that tab (the id, or its
+	// label run together, e.g. #admin), over the one remembered on this device.
+	// The address follows the tab as it changes (syncHash, from renderAll, with
+	// replaceState so Back isn't cluttered), so it can be copied at any time;
+	// the default tab has no hash. A login-only tab while logged out falls back
+	// like a saved one does, and the hash goes with it. Same in every site.
+	const tabFromHash = () => {
+		const h = decodeURIComponent(location.hash.slice(1)).toLowerCase().replace(/[^a-z0-9]/g, '');
+		const hit = TABS.find(([id, label]) => id === h || label.toLowerCase().replace(/[^a-z0-9]/g, '') === h);
+		return hit ? hit[0] : null;
+	};
+	const hashTab = tabFromHash();
+	if (hashTab) tab = hashTab;
+	function syncHash(defaultTab) {
+		if (!defaultTab) return;
+		const want = tab === defaultTab ? '' : `#${tab}`;
+		if (location.hash !== want) history.replaceState(null, '', location.pathname + location.search + want);
+	}
+	window.addEventListener('hashchange', () => { const t = tabFromHash(); if (t && t !== tab) setTab(t); });
 
 	const statusEl = document.getElementById('status');
 	function setStatus(text, kind) {
@@ -1729,6 +1748,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 
 	function renderAll() {
 		if (!isLoggedIn() && tab === 'admin') tab = 'books';
+		syncHash('books');
 		renderLogin();
 		document.getElementById('sync-btn').classList.toggle('hidden', !isLoggedIn());
 		renderTabs();

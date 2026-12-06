@@ -632,6 +632,25 @@
 		// used, or a visitor who last looked at Winners would never see Vote open up.
 		// The exception is Admin, restored so a reload while editing keeps its place.
 		try { if (localStorage.getItem(TAB_KEY) === 'admin') tab = 'admin'; } catch (e) { /* default tab */ }
+		// A tab can be linked to: melbostads.com/bangers#<tab> opens on that tab (the id, or its
+		// label run together, e.g. #nominees), over the one remembered on this device.
+		// The address follows the tab as it changes (syncHash, from renderAll, with
+		// replaceState so Back isn't cluttered), so it can be copied at any time;
+		// the default tab has no hash. A login-only tab while logged out falls back
+		// like a saved one does, and the hash goes with it. Same in every site.
+		const tabFromHash = () => {
+			const h = decodeURIComponent(location.hash.slice(1)).toLowerCase().replace(/[^a-z0-9]/g, '');
+			const hit = [['vote', 'Vote'], ['nominate', 'Nominate'], ['winners', 'Winners'], ['nominees', 'Nominees'], ['stats', 'Stats'], ['admin', 'Admin']].find(([id, label]) => id === h || label.toLowerCase().replace(/[^a-z0-9]/g, '') === h);
+			return hit ? hit[0] : null;
+		};
+		const hashTab = tabFromHash();
+		if (hashTab) tab = hashTab;
+		function syncHash(defaultTab) {
+			if (!defaultTab) return;
+			const want = tab === defaultTab ? '' : `#${tab}`;
+			if (location.hash !== want) history.replaceState(null, '', location.pathname + location.search + want);
+		}
+		window.addEventListener('hashchange', () => { const t = tabFromHash(); if (t && t !== tab) setTab(t); });
 
 		const statusEl = document.getElementById('status');
 		function setStatus(text, kind) {
@@ -1962,6 +1981,7 @@
 			if (tab === 'admin' && !isLoggedIn()) tab = 'winners';
 			if (tab === 'vote' && loadState === 'ready' && !openVotingYears().length) tab = 'winners';
 			if (tab === 'nominate' && loadState === 'ready' && !nominatingYears().length) tab = 'winners';
+			syncHash(loadState === 'ready' ? defaultTab() : null); // the default isn't known until the file loads
 			renderBangerCount();
 			renderLogin();
 			renderTabs();
@@ -2025,7 +2045,8 @@
 				loadError = err.message;
 			}
 			await Promise.all([votingLoaded, loadTally()]); // so the Vote tab is right on first paint
-			if (tab !== 'admin' || !isLoggedIn()) tab = defaultTab();
+			if (hashTab) tab = hashTab; // a linked tab wins; renderAll still drops one that isn't open
+			else if (tab !== 'admin' || !isLoggedIn()) tab = defaultTab();
 			renderAll();
 		}
 

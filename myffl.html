@@ -4741,6 +4741,35 @@
 		// empty Redraft) shouldn't overwrite a real saved preference.
 		const VIEW_STORAGE_KEY = 'myfflView';
 		let currentView = localStorage.getItem(VIEW_STORAGE_KEY) || 'rosters';
+		// A tab can be linked to: melbostads.com/myffl#<tab> opens on that tab
+		// (the view id or its label run together: #scores and #scoring both
+		// work; #watchlist, the game-day alert's link, is Scores too), over
+		// the remembered one and without overwriting it. The address follows
+		// the tab (syncViewHash, with replaceState so Back isn't cluttered);
+		// Rosters, the default, has no hash. A tab this visit doesn't have
+		// (Admin logged out) falls back like a stored one (renderViewTabs).
+		// Same pattern as the small sites' tabFromHash. `location` and
+		// `history` are guarded: the tests run this script in a vm without them.
+		const hasLocation = typeof location !== 'undefined' && typeof history !== 'undefined';
+		function viewFromHash() {
+			if (!hasLocation) return null;
+			const h = decodeURIComponent(location.hash.slice(1)).toLowerCase().replace(/[^a-z0-9]/g, '');
+			if (h === 'watchlist') return 'scoring';
+			return VIEW_ORDER.find((v) => v === h || (VIEW_LABELS[v] || '').toLowerCase().replace(/[^a-z0-9]/g, '') === h) || null;
+		}
+		if (viewFromHash()) currentView = viewFromHash();
+		function syncViewHash() {
+			if (!hasLocation) return;
+			// Written as the label the reader sees (#scores, not the id #scoring).
+			const want = currentView === 'rosters' ? '' : `#${(VIEW_LABELS[currentView] || currentView).toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+			if (location.hash !== want) history.replaceState(null, '', location.pathname + location.search + want);
+		}
+		if (hasLocation && typeof window !== 'undefined' && window.addEventListener) {
+			window.addEventListener('hashchange', () => {
+				const v = viewFromHash();
+				if (v && v !== currentView && document.querySelector(`#tabs .tab-btn[data-view="${v}"]`)) switchToView(v);
+			});
+		}
 
 		// Sub-tabs are filters, not a single selection: Rosters/Standings/
 		// Scoring/Analytics can have any combination of Dynasty/Salary Cap,
@@ -12599,6 +12628,7 @@
 			if (currentView === 'scoring') stopLiveScoringPolling();
 			currentView = 'rosters';
 			localStorage.setItem(VIEW_STORAGE_KEY, currentView);
+			syncViewHash();
 			const group = subtabType(league);
 			// Keeps Rosters' existing selection and only adds the league's
 			// group when it isn't already checked, so a jump never disturbs
@@ -18027,6 +18057,7 @@
 		function switchToView(view) {
 			currentView = view;
 			localStorage.setItem(VIEW_STORAGE_KEY, currentView);
+			syncViewHash();
 			// GoatCounter event per tab (no-op when the script isn't loaded, e.g. blocked by an ad blocker).
 			if (window.goatcounter && window.goatcounter.count) window.goatcounter.count({ path: 'myffl/tab/' + view, title: 'myFFL tab: ' + view, event: true });
 			document.getElementById('tabs').querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
@@ -18055,6 +18086,7 @@
 			);
 			if (present.length === 0) return;
 			if (!present.includes(currentView)) currentView = present[0];
+			syncViewHash();
 
 			if (present.length > 1) {
 				tabsEl.classList.remove('hidden');
