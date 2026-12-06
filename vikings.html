@@ -393,6 +393,38 @@
 		.card.card-collapsed > *:not(.card-heading) { display: none; }
 		.card.card-collapsed > .card-heading { margin-bottom: 0; }
 		.perf-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.7rem; }
+		/* Travel tab: the stadium map and the trip list. */
+		.travel-map { display: block; width: 100%; height: auto; max-height: 70vh; }
+		.map-land { fill: var(--chip-bg); stroke: var(--seat-stroke); stroke-width: 1; }
+		.map-borders { fill: none; stroke: var(--card-bg); stroke-width: 1; stroke-linejoin: round; }
+		.map-todo { fill: var(--card-bg); stroke: var(--muted); stroke-width: 1.5; }
+		.map-home { fill: var(--gold); stroke: var(--seat-on-stroke); stroke-width: 1; }
+		.map-visit { cursor: pointer; }
+		.map-visit circle { fill: var(--accent); fill-opacity: 0.85; stroke: var(--card-bg); stroke-width: 2; }
+		.map-visit text { fill: #fff; font-size: 13px; font-weight: 700; text-anchor: middle; pointer-events: none; }
+		.map-visit.picked circle, .map-visit:hover circle { fill: var(--gold); fill-opacity: 1; stroke: var(--seat-on-stroke); }
+		.map-visit.picked text, .map-visit:hover text { fill: #1b1425; }
+		.map-visit:focus { outline: none; }
+		.map-visit:focus-visible circle { stroke: var(--gold); stroke-width: 3; }
+		.venue-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.6rem; }
+		.venue-chip { font: inherit; font-size: 0.78rem; padding: 0.15rem 0.55rem; border-radius: 999px; border: 1px solid var(--border); background: var(--chip-bg); color: var(--text); cursor: pointer; }
+		.venue-chip.picked { background: var(--accent); border-color: var(--accent); color: #fff; }
+		.venue-count { margin-left: 0.3rem; font-weight: 700; opacity: 0.75; }
+		.trip-table td.trip-city { color: var(--muted); }
+		.trip-notes { margin: 0.3rem 0 0 2rem; font-size: 0.82rem; color: var(--muted); white-space: pre-wrap; }
+		.trip-table .seats { flex-wrap: wrap; }
+		/* On a phone the stadium line under each trip says where; the City column goes. */
+		@media (max-width: 40rem) {
+			.trip-table th:nth-child(4), .trip-table td.trip-city { display: none; }
+			.trip-table .seat-line { flex-wrap: wrap; }
+		}
+		.tr-date { flex: 0 0 9.5rem; }
+		.tr-opp { flex: 1 1 10rem; }
+		.tr-venue { flex: 2 1 14rem; }
+		.tr-short { flex: 0 1 5rem; }
+		.tr-who { flex: 2 1 14rem; }
+		.tr-result { flex: 1 1 7rem; }
+		.tr-notes { flex: 3 1 16rem; }
 		.pie-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem; }
 		.pie-title { margin: 0 0 0.4rem; font-size: 0.95rem; color: var(--accent); }
 		.pie-row { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
@@ -586,9 +618,10 @@
 
 	<script>
 		// melbostads.com/vikings — who is in each season-ticket seat for every
-		// Vikings home game. Four tabs: Schedule (this season) and History
-		// (an earlier one, picked from a dropdown) and Stats (all-time cards) are read-only text for
-		// everyone; Admin exists only when logged in (the same password and
+		// Vikings home game. Five tabs: Schedule (this season), History
+		// (an earlier one, picked from a dropdown), Stats (all-time cards) and
+		// Travel (away games attended: a stadium map and a trip list) are
+		// read-only text for everyone; Admin exists only when logged in (the same password and
 		// token as myFFL, same localStorage key) and holds the Tasks card and
 		// the Seasons card, where every seat and face value, 2007 on, is an
 		// input that saves on change.
@@ -641,6 +674,8 @@
 			MIN: 'Minnesota Vikings', NE: 'New England Patriots', NO: 'New Orleans Saints', NYG: 'New York Giants',
 			NYJ: 'New York Jets', PHI: 'Philadelphia Eagles', PIT: 'Pittsburgh Steelers', SEA: 'Seattle Seahawks',
 			SF: 'San Francisco 49ers', TB: 'Tampa Bay Buccaneers', TEN: 'Tennessee Titans', WSH: 'Washington Commanders',
+			// Older seasons in data/vikings-history.json spell the moved teams this way.
+			OAK: 'Oakland Raiders', SD: 'San Diego Chargers', STL: 'St. Louis Rams',
 		};
 
 		// A game is a home game when the feed says so; a bye has no `home` at all.
@@ -1062,6 +1097,10 @@
 		// ---- Views ------------------------------------------------------------
 
 		const HISTORY_URL = '/data/vikings-history.json';
+		// The Travel tab's US outline: us-atlas's states-albers-10m, simplified
+		// to two SVG paths (land, inner state borders) on its 975x610 canvas.
+		// Fetched only when the tab opens. See `albers` before replacing it.
+		const US_MAP_URL = '/data/us-map.json';
 		const FIRST_SEASON = 2007; // the oldest season the Seasons card edits
 		const SKIPPED_SEASONS = [2010, 2011, 2012, 2013, 2014, 2015]; // no tickets; keep in step with scripts/lib/vikings-history.mjs
 
@@ -1161,7 +1200,7 @@
 			try { saved = JSON.parse(localStorage.getItem(VIEW_KEY)); } catch (e) { /* none */ }
 			if (!saved || typeof saved !== 'object') return;
 			const plain = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
-			if (['schedule', 'history', 'stats', 'admin'].includes(saved.tab)) tab = saved.tab;
+			if (['schedule', 'history', 'stats', 'travel', 'admin'].includes(saved.tab)) tab = saved.tab;
 			showAllGames = saved.showAllGames === true;
 			Object.assign(openPrefs, plain(saved.openPrefs));
 			Object.assign(sectionFolded, plain(saved.sectionFolded));
@@ -1295,6 +1334,462 @@
 		function statsView() {
 			if (historyError) return [message(`Couldn’t load earlier seasons (${historyError}).`, 'error')];
 			return [performanceCard()];
+		}
+
+		// ---- Travel -------------------------------------------------------------
+		// Away games attended, from api/vikings.js `?resource=travel` (public GET,
+		// login-gated POST, the whole list replaced on Save from the Admin tab's
+		// Travel card). A trip is { id, date: 'YYYY-MM-DD', opp, venue?, section?,
+		// row?, seats?, who?, result?, notes? }. Two things are resolved here at
+		// render time, never stored, so a fix in this file reaches every trip:
+		//  - a blank `venue` is the opponent's home stadium in that season
+		//    (venueFor, from VENUES' teams/from/to);
+		//  - a blank `result` is looked up in the schedule data (the snapshot and
+		//    data/vikings-history.json) by opponent and date (scheduledGame). The
+		//    seasons in SKIPPED_SEASONS aren't on file, so those need it typed.
+		//
+		// Venue ids are stored with trips: never rename one, only add. `from`/`to`
+		// are seasons, inclusive. A venue with no team is neutral (a game abroad)
+		// and is only ever picked by hand.
+		const VENUES = [
+			{ id: 'statefarm', name: 'State Farm Stadium', city: 'Glendale, AZ', teams: ['ARI'], lat: 33.5276, lng: -112.2626 },
+			{ id: 'mercedesbenz', name: 'Mercedes-Benz Stadium', city: 'Atlanta, GA', teams: ['ATL'], from: 2017, lat: 33.7554, lng: -84.4008 },
+			{ id: 'georgiadome', name: 'Georgia Dome', city: 'Atlanta, GA', teams: ['ATL'], to: 2016, lat: 33.7577, lng: -84.4033 },
+			{ id: 'mtbank', name: 'M&T Bank Stadium', city: 'Baltimore, MD', teams: ['BAL'], lat: 39.2780, lng: -76.6227 },
+			{ id: 'highmark', name: 'Highmark Stadium', city: 'Orchard Park, NY', teams: ['BUF'], lat: 42.7738, lng: -78.7870 },
+			{ id: 'bofa', name: 'Bank of America Stadium', city: 'Charlotte, NC', teams: ['CAR'], lat: 35.2258, lng: -80.8528 },
+			{ id: 'soldier', name: 'Soldier Field', city: 'Chicago, IL', teams: ['CHI'], lat: 41.8623, lng: -87.6167 },
+			{ id: 'paycor', name: 'Paycor Stadium', city: 'Cincinnati, OH', teams: ['CIN'], lat: 39.0954, lng: -84.5160 },
+			{ id: 'huntington', name: 'Huntington Bank Field', city: 'Cleveland, OH', teams: ['CLE'], lat: 41.5061, lng: -81.6995 },
+			{ id: 'att', name: 'AT&T Stadium', city: 'Arlington, TX', teams: ['DAL'], from: 2009, lat: 32.7473, lng: -97.0945 },
+			{ id: 'texasstadium', name: 'Texas Stadium', city: 'Irving, TX', teams: ['DAL'], to: 2008, lat: 32.8400, lng: -96.9110 },
+			{ id: 'empower', name: 'Empower Field at Mile High', city: 'Denver, CO', teams: ['DEN'], lat: 39.7439, lng: -105.0201 },
+			{ id: 'fordfield', name: 'Ford Field', city: 'Detroit, MI', teams: ['DET'], lat: 42.3400, lng: -83.0456 },
+			{ id: 'lambeau', name: 'Lambeau Field', city: 'Green Bay, WI', teams: ['GB'], lat: 44.5013, lng: -88.0622 },
+			{ id: 'nrg', name: 'NRG Stadium', city: 'Houston, TX', teams: ['HOU'], lat: 29.6847, lng: -95.4107 },
+			{ id: 'lucasoil', name: 'Lucas Oil Stadium', city: 'Indianapolis, IN', teams: ['IND'], from: 2008, lat: 39.7601, lng: -86.1639 },
+			{ id: 'rcadome', name: 'RCA Dome', city: 'Indianapolis, IN', teams: ['IND'], to: 2007, lat: 39.7639, lng: -86.1636 },
+			{ id: 'everbank', name: 'EverBank Stadium', city: 'Jacksonville, FL', teams: ['JAX'], lat: 30.3239, lng: -81.6373 },
+			{ id: 'arrowhead', name: 'Arrowhead Stadium', city: 'Kansas City, MO', teams: ['KC'], lat: 39.0489, lng: -94.4839 },
+			{ id: 'allegiant', name: 'Allegiant Stadium', city: 'Las Vegas, NV', teams: ['LV'], from: 2020, lat: 36.0909, lng: -115.1833 },
+			{ id: 'oaklandcoliseum', name: 'Oakland Coliseum', city: 'Oakland, CA', teams: ['OAK', 'LV'], to: 2019, lat: 37.7516, lng: -122.2005 },
+			{ id: 'sofi', name: 'SoFi Stadium', city: 'Inglewood, CA', teams: ['LAR', 'LAC'], from: 2020, lat: 33.9535, lng: -118.3392 },
+			{ id: 'lacoliseum', name: 'LA Memorial Coliseum', city: 'Los Angeles, CA', teams: ['LAR'], from: 2016, to: 2019, lat: 34.0141, lng: -118.2879 },
+			{ id: 'dignityhealth', name: 'Dignity Health Sports Park', city: 'Carson, CA', teams: ['LAC'], from: 2017, to: 2019, lat: 33.8644, lng: -118.2611 },
+			{ id: 'qualcomm', name: 'Qualcomm Stadium', city: 'San Diego, CA', teams: ['SD', 'LAC'], to: 2016, lat: 32.7831, lng: -117.1196 },
+			{ id: 'edwardjones', name: 'Edward Jones Dome', city: 'St. Louis, MO', teams: ['STL', 'LAR'], to: 2015, lat: 38.6328, lng: -90.1885 },
+			{ id: 'hardrock', name: 'Hard Rock Stadium', city: 'Miami Gardens, FL', teams: ['MIA'], lat: 25.9580, lng: -80.2389 },
+			{ id: 'gillette', name: 'Gillette Stadium', city: 'Foxborough, MA', teams: ['NE'], lat: 42.0909, lng: -71.2643 },
+			{ id: 'superdome', name: 'Caesars Superdome', city: 'New Orleans, LA', teams: ['NO'], lat: 29.9511, lng: -90.0812 },
+			{ id: 'metlife', name: 'MetLife Stadium', city: 'East Rutherford, NJ', teams: ['NYG', 'NYJ'], from: 2010, lat: 40.8135, lng: -74.0745 },
+			{ id: 'giantsstadium', name: 'Giants Stadium', city: 'East Rutherford, NJ', teams: ['NYG', 'NYJ'], to: 2009, lat: 40.8122, lng: -74.0769 },
+			{ id: 'lincoln', name: 'Lincoln Financial Field', city: 'Philadelphia, PA', teams: ['PHI'], lat: 39.9008, lng: -75.1675 },
+			{ id: 'acrisure', name: 'Acrisure Stadium', city: 'Pittsburgh, PA', teams: ['PIT'], lat: 40.4468, lng: -80.0158 },
+			{ id: 'lumen', name: 'Lumen Field', city: 'Seattle, WA', teams: ['SEA'], lat: 47.5952, lng: -122.3316 },
+			{ id: 'levis', name: 'Levi’s Stadium', city: 'Santa Clara, CA', teams: ['SF'], from: 2014, lat: 37.4030, lng: -121.9700 },
+			{ id: 'candlestick', name: 'Candlestick Park', city: 'San Francisco, CA', teams: ['SF'], to: 2013, lat: 37.7136, lng: -122.3863 },
+			{ id: 'raymondjames', name: 'Raymond James Stadium', city: 'Tampa, FL', teams: ['TB'], lat: 27.9759, lng: -82.5033 },
+			{ id: 'nissan', name: 'Nissan Stadium', city: 'Nashville, TN', teams: ['TEN'], lat: 36.1665, lng: -86.7713 },
+			{ id: 'northwest', name: 'Northwest Stadium', city: 'Landover, MD', teams: ['WSH'], lat: 38.9078, lng: -76.8645 },
+			// Neutral sites.
+			{ id: 'wembley', name: 'Wembley Stadium', city: 'London, England', lat: 51.5560, lng: -0.2795 },
+			{ id: 'tottenham', name: 'Tottenham Hotspur Stadium', city: 'London, England', lat: 51.6043, lng: -0.0664 },
+			{ id: 'twickenham', name: 'Twickenham Stadium', city: 'London, England', lat: 51.4560, lng: -0.3415 },
+			{ id: 'croke', name: 'Croke Park', city: 'Dublin, Ireland', lat: 53.3607, lng: -6.2512 },
+			{ id: 'allianz', name: 'Allianz Arena', city: 'Munich, Germany', lat: 48.2188, lng: 11.6247 },
+			{ id: 'frankfurt', name: 'Deutsche Bank Park', city: 'Frankfurt, Germany', lat: 50.0686, lng: 8.6455 },
+			{ id: 'berlin', name: 'Olympiastadion', city: 'Berlin, Germany', lat: 52.5147, lng: 13.2395 },
+			{ id: 'bernabeu', name: 'Santiago Bernabéu', city: 'Madrid, Spain', lat: 40.4531, lng: -3.6883 },
+			{ id: 'azteca', name: 'Estadio Azteca', city: 'Mexico City, Mexico', lat: 19.3029, lng: -99.1505 },
+			{ id: 'saopaulo', name: 'Neo Química Arena', city: 'São Paulo, Brazil', lat: -23.5453, lng: -46.4742 },
+			{ id: 'mcg', name: 'Melbourne Cricket Ground', city: 'Melbourne, Australia', lat: -37.8200, lng: 144.9834 },
+			{ id: 'rogers', name: 'Rogers Centre', city: 'Toronto, ON', lat: 43.6414, lng: -79.3894 },
+		];
+		const HOME_VENUE = { name: 'U.S. Bank Stadium', city: 'Minneapolis, MN', lat: 44.9737, lng: -93.2581 };
+		const venueById = (id) => VENUES.find((v) => v.id === id) || null;
+		// The NFL season a date belongs to: January and February games are the
+		// season before.
+		const seasonOfDate = (date) => {
+			const [y, m] = date.split('-').map(Number);
+			return m < 3 ? y - 1 : y;
+		};
+		const venueFor = (trip) => {
+			if (trip.venue) return venueById(trip.venue);
+			const yr = seasonOfDate(trip.date);
+			return VENUES.find((v) => v.teams && v.teams.includes(trip.opp) && (!v.from || yr >= v.from) && (!v.to || yr <= v.to)) || null;
+		};
+		// The stadiums standing today: the "collect them all" count.
+		const CURRENT_VENUES = VENUES.filter((v) => v.teams && !v.to);
+
+		// The schedule game a trip was, if the season is on file: same opponent,
+		// kickoff within a day of the trip's date (a London morning kickoff is the
+		// day before in some feeds' zones).
+		function scheduledGame(trip) {
+			const data = seasonData(seasonOfDate(trip.date));
+			if (!data) return null;
+			const day = Date.parse(`${trip.date}T12:00:00Z`);
+			const all = [...(data.schedule || []), ...data.games.filter((g) => g.section !== 'Regular Season' && !g.manual)];
+			return all.find((g) => g && g.opp === trip.opp && g.at && Math.abs(Date.parse(g.at) - day) < 36 * 3600e3) || null;
+		}
+		// { r: 'W'|'L'|'T'|'', text } for the result chip. A typed result wins;
+		// its first letter decides the colour.
+		function tripResult(trip) {
+			if (trip.result) {
+				const r = /^[WLT]/i.test(trip.result) ? trip.result[0].toUpperCase() : '';
+				return { r, text: trip.result.toUpperCase(), typed: true };
+			}
+			const g = scheduledGame(trip);
+			if (!g || !(g.r === 'W' || g.r === 'L' || g.r === 'T')) return { r: '', text: '' };
+			const score = Number.isFinite(g.pf) && Number.isFinite(g.pa) ? ` ${g.pf}–${g.pa}` : '';
+			return { r: g.r, text: `${g.r === 'W' ? 'WIN' : g.r === 'L' ? 'LOSS' : 'TIE'}${score}` };
+		}
+
+		let trips = [];
+		let tripsFailed = null;
+		let usMap = null;          // data/us-map.json, fetched the first time Travel opens
+		let usMapState = 'idle';   // idle | loading | ready | error
+		let travelVenueFilter = null; // a venue id picked on the map, or null for every trip
+
+		// Lower-48 Albers equal-area, the exact projection data/us-map.json was
+		// drawn with (d3's geoAlbersUsa main panel: parallels 29.5/45.5, rotate
+		// 96, centre -0.6/38.7, scale 1300, translate 487.5/305 on a 975x610
+		// canvas). Regenerating the outline with other settings breaks the dots.
+		const albers = (() => {
+			const R = Math.PI / 180;
+			const s0 = Math.sin(29.5 * R);
+			const n = (s0 + Math.sin(45.5 * R)) / 2;
+			const c = 1 + s0 * (2 * n - s0);
+			const r0 = Math.sqrt(c) / n;
+			const raw = (lng, lat) => { const r = Math.sqrt(c - 2 * n * Math.sin(lat * R)) / n; const a = lng * R * n; return [r * Math.sin(a), r0 - r * Math.cos(a)]; };
+			const [cx, cy] = raw(-0.6, 38.7);
+			return (lat, lng) => { const [x, y] = raw(lng + 96, lat); return [487.5 + 1300 * (x - cx), 305 - 1300 * (y - cy)]; };
+		})();
+		// Only North America's lower 48 (and Toronto) fit the map; the rest are listed under it.
+		const onUsMap = (v) => v.lat > 24 && v.lat < 50 && v.lng > -125 && v.lng < -66;
+
+		function loadUsMap() {
+			if (usMapState !== 'idle') return;
+			usMapState = 'loading';
+			fetch(US_MAP_URL)
+				.then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+				.then((m) => { usMap = m; usMapState = 'ready'; })
+				.catch(() => { usMapState = 'error'; })
+				.then(() => { if (tab === 'travel') renderAll(); });
+		}
+
+		// Trips grouped by the venue they resolve to, in first-visit order.
+		function tripsByVenue() {
+			const map = new Map();
+			for (const t of trips) {
+				const v = venueFor(t);
+				if (!v) continue;
+				if (!map.has(v.id)) map.set(v.id, { venue: v, trips: [] });
+				map.get(v.id).trips.push(t);
+			}
+			return map;
+		}
+
+		function travelSummary() {
+			const results = trips.map(tripResult).filter((x) => x.r);
+			const w = results.filter((x) => x.r === 'W').length;
+			const l = results.filter((x) => x.r === 'L').length;
+			const t = results.filter((x) => x.r === 'T').length;
+			return results.length ? `Road Record (${t ? `${w}-${l}-${t}` : `${w}-${l}`})` : '';
+		}
+
+		function travelMapCard() {
+			const visited = tripsByVenue();
+			const current = CURRENT_VENUES.filter((v) => visited.has(v.id)).length;
+			const head = el('h2', { class: 'card-heading perf-heading' }, [
+				el('span', { text: 'Stadiums' }),
+				el('span', { class: 'season-record', text: `${current} of ${CURRENT_VENUES.length} current road stadiums` }),
+			]);
+			const card = el('div', { class: 'card' }, [head]);
+			makeCollapsible(card, head, 'travel-map');
+			if (usMapState === 'error') card.appendChild(el('div', { class: 'message error', text: 'Couldn’t load the map.' }));
+			else if (!usMap) card.appendChild(el('div', { class: 'message', text: 'Loading the map…' }));
+			else {
+				const NS = 'http://www.w3.org/2000/svg';
+				const svgEl = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
+				const svg = svgEl('svg', { viewBox: `0 0 ${usMap.width} ${usMap.height}`, class: 'travel-map', role: 'img', 'aria-label': `Map of ${visited.size} stadiums visited` });
+				svg.appendChild(svgEl('path', { d: usMap.nation, class: 'map-land' }));
+				svg.appendChild(svgEl('path', { d: usMap.borders, class: 'map-borders' }));
+				const titled = (node, text) => { const t = svgEl('title', {}); t.textContent = text; node.appendChild(t); return node; };
+				// Stadiums still to see: small open dots, so the gaps show.
+				for (const v of CURRENT_VENUES) {
+					if (visited.has(v.id)) continue;
+					const [x, y] = albers(v.lat, v.lng);
+					svg.appendChild(titled(svgEl('circle', { cx: x, cy: y, r: 4, class: 'map-todo' }), `${v.name} (${TEAM_NAMES[v.teams[0]] || v.teams[0]}) — not yet`));
+				}
+				const [hx, hy] = albers(HOME_VENUE.lat, HOME_VENUE.lng);
+				svg.appendChild(titled(svgEl('path', { d: starPath(hx, hy, 11, 4.6), class: 'map-home' }), `${HOME_VENUE.name} — home`));
+				// Visited: filled, larger with more visits, the count inside past one.
+				// Drawn biggest first so a small one beside it stays clickable.
+				const entries = [...visited.values()].filter((e) => onUsMap(e.venue)).sort((a, b) => b.trips.length - a.trips.length);
+				for (const { venue: v, trips: list } of entries) {
+					const [x, y] = albers(v.lat, v.lng);
+					const g = svgEl('g', { class: `map-visit${travelVenueFilter === v.id ? ' picked' : ''}`, tabindex: '0', role: 'button', 'aria-label': `${v.name}, ${list.length} ${list.length === 1 ? 'trip' : 'trips'}: show them` });
+					const r = 11 + 3 * Math.sqrt(list.length - 1);
+					g.appendChild(svgEl('circle', { cx: x, cy: y, r }));
+					if (list.length > 1) { const t = svgEl('text', { x, y, dy: '0.35em' }); t.textContent = String(list.length); g.appendChild(t); }
+					titled(g, `${v.name}, ${v.city} — ${list.length} ${list.length === 1 ? 'trip' : 'trips'}`);
+					const pick = () => { travelVenueFilter = travelVenueFilter === v.id ? null : v.id; renderAll(); };
+					g.addEventListener('click', pick);
+					g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+					svg.appendChild(g);
+				}
+				card.appendChild(svg);
+			}
+			// Every visited venue as a chip, the off-map ones (abroad) included,
+			// which double as the filter for the trips list.
+			const chips = el('div', { class: 'venue-chips' });
+			for (const { venue: v, trips: list } of visited.values()) {
+				const b = el('button', { type: 'button', class: `venue-chip${travelVenueFilter === v.id ? ' picked' : ''}`, 'aria-pressed': String(travelVenueFilter === v.id), title: v.city }, [
+					document.createTextNode(v.name),
+					list.length > 1 ? el('span', { class: 'venue-count', text: `×${list.length}` }) : null,
+				]);
+				b.addEventListener('click', () => { travelVenueFilter = travelVenueFilter === v.id ? null : v.id; renderAll(); });
+				chips.appendChild(b);
+			}
+			if (visited.size) card.appendChild(chips);
+			return card;
+		}
+
+		function starPath(cx, cy, outer, inner) {
+			const pts = [];
+			for (let i = 0; i < 10; i++) {
+				const r = i % 2 ? inner : outer;
+				const a = -Math.PI / 2 + (i * Math.PI) / 5;
+				pts.push(`${(cx + r * Math.cos(a)).toFixed(1)} ${(cy + r * Math.sin(a)).toFixed(1)}`);
+			}
+			return `M${pts.join('L')}Z`;
+		}
+
+		// A trip's seats as the schedule draws them: one armchair per seat, with
+		// the names from `who` over them in order. "5-6" and "5, 6" both read as
+		// two seats; a range longer than 12 (or anything else) is shown as typed.
+		function tripSeatList(trip) {
+			const raw = (trip.seats || '').trim();
+			const range = raw.match(/^(\d{1,4})\s*[-–]\s*(\d{1,4})$/);
+			if (range && Number(range[2]) >= Number(range[1]) && Number(range[2]) - Number(range[1]) < 12) {
+				const out = [];
+				for (let s = Number(range[1]); s <= Number(range[2]); s++) out.push(String(s));
+				return out;
+			}
+			if (/^[\w ]+(,\s*[\w ]+)*$/.test(raw)) return raw.split(',').map((s) => s.trim()).filter(Boolean);
+			return raw ? [raw] : [];
+		}
+		function tripSeatRow(trip) {
+			const seatIds = tripSeatList(trip);
+			const names = (trip.who || '').split(',').map((s) => s.trim()).filter(Boolean);
+			const count = Math.max(seatIds.length, names.length);
+			const seats = el('div', { class: 'seats' });
+			for (let i = 0; i < count; i++) {
+				const art = el('div', { class: 'seat-art' });
+				art.innerHTML = SEAT_SVG; // constant markup, no user text
+				if (names[i]) art.appendChild(el('span', { class: 'seat-name', text: names[i] }));
+				seats.appendChild(el('div', { class: `seat${names[i] ? ' taken' : ''}` }, [art, el('span', { class: 'seat-label', text: seatIds[i] ? `Seat ${seatIds[i]}` : ' ' })]));
+			}
+			const where = [trip.section && `Sec ${trip.section}`, trip.row && `Row ${trip.row}`].filter(Boolean).join(' · ');
+			const v = venueFor(trip);
+			const line = el('div', { class: 'seat-line' }, [
+				el('div', { class: 'owner' }, [document.createTextNode(v ? v.name : 'Seats'), where ? el('small', { text: where }) : null]),
+				count ? seats : null,
+			]);
+			const cells = [line];
+			if (trip.notes) cells.push(el('div', { class: 'trip-notes', text: trip.notes }));
+			return el('tr', { class: 'seat-row last' }, [el('td', { colspan: '4' }, cells)]);
+		}
+
+		function travelListCard() {
+			const record = travelSummary();
+			const head = el('h2', { class: 'card-heading perf-heading' }, [
+				el('span', { text: `Trips (${trips.length})` }),
+				record ? el('span', { class: 'season-record', text: record }) : null,
+			]);
+			const card = el('div', { class: 'card' }, [head]);
+			makeCollapsible(card, head, 'travel-list');
+			if (tripsFailed) { card.appendChild(el('div', { class: 'message error', text: `Couldn’t load trips (${tripsFailed}).` })); return card; }
+			if (!trips.length) { card.appendChild(el('div', { class: 'message', text: isLoggedIn() ? 'No trips yet. Add them in the Admin tab’s Travel card.' : 'No trips yet.' })); return card; }
+			const picked = travelVenueFilter && venueById(travelVenueFilter);
+			const shown = trips.filter((t) => !picked || (venueFor(t) || {}).id === picked.id).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)); // newest first
+			if (picked) {
+				const clear = el('button', { type: 'button', class: 'all-toggle', text: 'Show every trip' });
+				clear.addEventListener('click', () => { travelVenueFilter = null; renderAll(); });
+				card.appendChild(el('div', { class: 'all-bar' }, [el('span', { class: 'show-all', text: `${picked.name} only` }), clear]));
+			}
+			const headRow = el('tr');
+			for (const [short, long] of [['Date', ''], ['Day', ''], ['Opponent', ''], ['City', '']]) headRow.appendChild(el('th', {}, [document.createTextNode(short), long ? el('span', { class: 'long', text: long }) : null]));
+			const tbody = el('tbody');
+			let lastSeason = null;
+			for (const trip of shown) {
+				const season = seasonOfDate(trip.date);
+				if (season !== lastSeason) {
+					lastSeason = season;
+					tbody.appendChild(el('tr', { class: 'section' }, [el('td', { colspan: '4', text: String(season) })]));
+				}
+				const d = new Date(`${trip.date}T12:00:00Z`);
+				const full = TEAM_NAMES[trip.opp] || trip.opp;
+				const cut = full.lastIndexOf(' ');
+				const opp = el('td', { class: 'opp' }, [document.createTextNode('at '), ...(cut > 0
+					? [el('span', { class: 'city', text: full.slice(0, cut + 1) }), document.createTextNode(full.slice(cut + 1))]
+					: [document.createTextNode(full)])]);
+				const res = tripResult(trip);
+				if (res.text) opp.appendChild(el('span', { class: `result ${res.r || 'T'}`, text: res.text }));
+				const v = venueFor(trip);
+				tbody.appendChild(el('tr', { class: 'game open' }, [
+					el('td', { text: d.toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: '2-digit', timeZone: 'UTC' }) }),
+					el('td', { text: d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }) }),
+					opp,
+					el('td', { class: 'trip-city', text: v ? v.city : '' }),
+				]));
+				tbody.appendChild(tripSeatRow(trip));
+			}
+			card.appendChild(el('table', { class: 'trip-table' }, [el('thead', {}, [headRow]), tbody]));
+			return card;
+		}
+
+		function travelView() {
+			loadUsMap();
+			if (travelVenueFilter && !trips.some((t) => (venueFor(t) || {}).id === travelVenueFilter)) travelVenueFilter = null;
+			return [travelMapCard(), travelListCard()];
+		}
+
+		// ---- Admin: Travel card ---------------------------------------------------
+		// Same edit-then-Save shape as the Quick Links card: a draft copy, the
+		// whole list sent on Save (`{ resource: 'travel', trips }`), the server's
+		// sorted copy kept. Blank Stadium and Result are resolved on the Travel tab
+		// (venueFor, tripResult); the placeholders show what they will resolve to.
+		let travelDraft = null;
+		let travelErrors = [];
+		let travelSaving = false;
+		let travelCardEl = null;
+		const travelCopy = (list) => list.map((t) => ({ id: t.id, date: t.date || '', opp: t.opp || '', venue: t.venue || '', section: t.section || '', row: t.row || '', seats: t.seats || '', who: t.who || '', result: t.result || '', notes: t.notes || '' }));
+		const travelDirty = () => JSON.stringify(travelDraft) !== JSON.stringify(travelCopy(trips));
+		const newTripId = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+
+		function refreshTravelCard() {
+			if (!travelCardEl) return;
+			const next = buildTravelCard();
+			travelCardEl.replaceWith(next);
+			travelCardEl = next;
+		}
+
+		async function saveTravel() {
+			travelErrors = [];
+			const draft = travelCopy(travelDraft).map((t) => Object.fromEntries(Object.entries(t).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v])));
+			draft.forEach((t, i) => {
+				if (!/^\d{4}-\d{2}-\d{2}$/.test(t.date)) travelErrors.push(`Trip ${i + 1}: a date is required.`);
+				if (!t.opp) travelErrors.push(`Trip ${i + 1}: an opponent is required.`);
+			});
+			if (travelErrors.length) { refreshTravelCard(); return; }
+			travelSaving = true;
+			refreshTravelCard();
+			setStatus('Saving…');
+			try {
+				const res = await fetch(TICKETS_URL, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+					body: JSON.stringify({ resource: 'travel', trips: draft }),
+				});
+				const body = await res.json().catch(() => ({}));
+				if (res.status === 401) { travelSaving = false; expireSession(); return; }
+				if (!res.ok) throw new Error((body.details && body.details.join('; ')) || body.error || `HTTP ${res.status}`);
+				trips = Array.isArray(body.trips) ? body.trips : [];
+				tripsFailed = null;
+				travelDraft = travelCopy(trips);
+				setStatus('Saved', 'ok');
+			} catch (err) {
+				travelErrors = [`Not saved: ${err.message}`];
+				setStatus('');
+			}
+			travelSaving = false;
+			refreshTravelCard();
+		}
+
+		function buildTravelCard() {
+			if (!travelDraft) travelDraft = travelCopy(trips);
+			const head = el('h2', { class: 'card-heading', text: `Travel (${travelDraft.length})` });
+			const card = el('div', { class: 'card' }, [head]);
+			makeCollapsible(card, head, 'admin-travel');
+			if (tripsFailed) {
+				card.appendChild(el('div', { class: 'message error', text: `Couldn’t load trips (${tripsFailed}), so editing is turned off. Reload to try again.` }));
+				return card;
+			}
+			const list = el('div', { class: 'ql-list' });
+			const field = (cls, label, input) => el('label', { class: `ql-field ${cls}` }, [el('span', { text: label }), input]);
+			const text = (trip, key, placeholder, max) => {
+				const input = el('input', { type: 'text', class: 'task-input', value: trip[key], placeholder, autocomplete: 'off', maxlength: String(max) });
+				input.addEventListener('input', () => { trip[key] = input.value; });
+				return input;
+			};
+			const select = (trip, key, options, onChange) => {
+				const s = el('select', { class: 'task-input' }, options.map(([v, t]) => {
+					const o = el('option', { value: v, text: t });
+					if ((trip[key] || '') === v) o.selected = true;
+					return o;
+				}));
+				s.addEventListener('change', () => { trip[key] = s.value; if (onChange) onChange(); });
+				return s;
+			};
+			const teams = Object.keys(TEAM_NAMES).filter((k) => k !== TEAM).sort((a, b) => TEAM_NAMES[a].localeCompare(TEAM_NAMES[b]));
+			travelDraft.forEach((trip, i) => {
+				// The placeholders say what a blank Stadium / Result resolves to, and
+				// change as the date and opponent are filled in.
+				const venueSel = select(trip, 'venue', []);
+				const result = text(trip, 'result', '', 40);
+				const refreshAuto = () => {
+					const ok = /^\d{4}-\d{2}-\d{2}$/.test(trip.date) && trip.opp;
+					const auto = ok ? venueFor({ ...trip, venue: '' }) : null;
+					venueSel.textContent = '';
+					for (const [v, t] of [['', `Auto${auto ? ` (${auto.name})` : ''}`], ...VENUES.map((x) => [x.id, `${x.name} — ${x.city}`])]) {
+						const o = el('option', { value: v, text: t });
+						if ((trip.venue || '') === v) o.selected = true;
+						venueSel.appendChild(o);
+					}
+					const found = ok ? tripResult({ ...trip, result: '' }) : { text: '' };
+					result.placeholder = found.text ? `auto: ${found.text}` : 'e.g. W 24-17';
+				};
+				venueSel.addEventListener('change', () => { trip.venue = venueSel.value; });
+				const date = el('input', { type: 'date', class: 'task-input', value: trip.date });
+				date.addEventListener('input', () => { trip.date = date.value; refreshAuto(); });
+				const opp = select(trip, 'opp', [['', 'Pick…'], ...teams.map((k) => [k, TEAM_NAMES[k]])], refreshAuto);
+				refreshAuto();
+				const remove = el('button', { type: 'button', class: 'task-icon-btn', title: 'Remove this trip', 'aria-label': 'Remove this trip', text: '✕' });
+				remove.addEventListener('click', () => { travelDraft.splice(i, 1); refreshTravelCard(); });
+				list.appendChild(el('div', { class: 'ql-row' }, [
+					field('tr-date', 'Date', date),
+					field('tr-opp', 'Opponent', opp),
+					field('tr-venue', 'Stadium', venueSel),
+					field('tr-short', 'Section', text(trip, 'section', '', 20)),
+					field('tr-short', 'Row', text(trip, 'row', '', 20)),
+					field('tr-short', 'Seats', text(trip, 'seats', 'e.g. 5-6', 40)),
+					field('tr-who', 'Who (comma-separated, in seat order)', text(trip, 'who', 'e.g. Jeff, Kevin', 120)),
+					field('tr-result', 'Result', result),
+					field('tr-notes', 'Notes', text(trip, 'notes', 'optional', 300)),
+					remove,
+				]));
+			});
+			if (!travelDraft.length) card.appendChild(el('div', { class: 'task-empty', text: 'No trips yet.' }));
+			card.appendChild(list);
+			const add = el('button', { type: 'button', class: 'task-add-btn', text: '+ Add a trip' });
+			add.addEventListener('click', () => {
+				travelDraft.push({ id: newTripId(), date: '', opp: '', venue: '', section: '', row: '', seats: '', who: '', result: '', notes: '' });
+				refreshTravelCard();
+				const rows = travelCardEl.querySelectorAll('.ql-row');
+				const last = rows[rows.length - 1];
+				if (last) last.querySelector('input').focus();
+			});
+			const save = el('button', { type: 'button', class: 'task-add-btn', text: travelSaving ? 'Saving…' : 'Save' });
+			save.disabled = travelSaving;
+			save.addEventListener('click', saveTravel);
+			const discard = el('button', { type: 'button', class: 'task-add-btn', text: 'Discard changes' });
+			discard.disabled = travelSaving || !travelDirty();
+			discard.addEventListener('click', () => { travelDraft = travelCopy(trips); travelErrors = []; refreshTravelCard(); });
+			card.appendChild(el('div', { class: 'ql-actions' }, [add, save, discard]));
+			if (travelErrors.length) card.appendChild(el('ul', { class: 'ql-errors' }, travelErrors.map((t) => el('li', { text: t }))));
+			card.appendChild(el('div', { class: 'ql-note', text: 'Away games attended, shown on the Travel tab. Leave Stadium on Auto for the opponent’s home stadium that season, and Result blank to read it from the schedule (seasons 2010–2015 aren’t on file, so type those). Saved on Save, sorted by date.' }));
+			return card;
 		}
 
 		function seasonsCard() {
@@ -1836,7 +2331,10 @@
 			qlDraft = null; // a fresh copy of what is saved each time the tab opens
 			qlErrors = [];
 			qlCardEl = buildQuickLinksCard();
-			return [tasksCardEl, qlCardEl, seasonsCard()];
+			travelDraft = null;
+			travelErrors = [];
+			travelCardEl = buildTravelCard();
+			return [tasksCardEl, qlCardEl, travelCardEl, seasonsCard()];
 		}
 
 		// Coming back to the page (switching apps on a phone or iPad, or restoring
@@ -1861,7 +2359,7 @@
 			const nav = document.getElementById('tabs');
 			nav.textContent = '';
 			// The Admin tab exists only while logged in; logging out removes it.
-			const tabs = [['schedule', 'Schedule'], ['history', 'History'], ['stats', 'Stats'], ...(isLoggedIn() ? [['admin', 'Admin']] : [])];
+			const tabs = [['schedule', 'Schedule'], ['history', 'History'], ['stats', 'Stats'], ['travel', 'Travel'], ...(isLoggedIn() ? [['admin', 'Admin']] : [])];
 			for (const [id, label] of tabs) {
 				const btn = el('button', { type: 'button', class: `tab-btn${tab === id ? ' active' : ''}`, role: 'tab', 'aria-selected': String(tab === id), text: label });
 				btn.addEventListener('click', () => setTab(id));
@@ -1889,7 +2387,8 @@
 			const view = document.getElementById('view');
 			view.textContent = '';
 			tasksCardEl = null;
-			const cards = tab === 'history' ? historyView() : tab === 'stats' ? statsView() : tab === 'admin' ? adminView() : scheduleView();
+			travelCardEl = null;
+			const cards = tab === 'history' ? historyView() : tab === 'stats' ? statsView() : tab === 'travel' ? travelView() : tab === 'admin' ? adminView() : scheduleView();
 			cards.forEach((c) => view.appendChild(c));
 		}
 
@@ -1914,7 +2413,7 @@
 					if (qlCardEl && untouched) { qlDraft = qlCopy(quickLinks); refreshQuickLinksCard(); }
 				})
 				.catch(() => { /* no toolbar */ });
-			const [snap, seats, hist] = await Promise.allSettled([
+			const [snap, seats, hist, travel] = await Promise.allSettled([
 				json(SNAPSHOT_URL),
 				fetch(TICKETS_URL).then(async (r) => {
 					const b = await r.json().catch(() => ({}));
@@ -1922,6 +2421,11 @@
 					return b.tickets;
 				}),
 				json(HISTORY_URL),
+				fetch(`${TICKETS_URL}?resource=travel`, { cache: 'no-store' }).then(async (r) => {
+					const b = await r.json().catch(() => ({}));
+					if (!r.ok) throw new Error(b.error || `HTTP ${r.status}`);
+					return Array.isArray(b.trips) ? b.trips : [];
+				}),
 			]);
 			if (snap.status === 'rejected') {
 				view.textContent = '';
@@ -1939,6 +2443,8 @@
 			else ticketsFailed = seats.reason.message;
 			if (hist.status === 'fulfilled') historyDoc = hist.value;
 			else historyError = hist.reason.message === 'HTTP 404' ? null : hist.reason.message; // 404 = not backfilled yet
+			if (travel.status === 'fulfilled') trips = travel.value;
+			else tripsFailed = travel.reason.message;
 			renderAll();
 		}
 
