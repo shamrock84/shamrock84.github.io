@@ -36,6 +36,10 @@
 			--seat-on-stroke: #34195a;
 			--seat-on-ink: #ffffff;
 			--ir-bg: #fef2f2;
+			/* Travel tab: a road game still to come. */
+			--upcoming: #1f9d55;
+			--upcoming-bg: #dcf3e4;
+			--upcoming-text: #14632b;
 		}
 		@media (prefers-color-scheme: dark) {
 			:root {
@@ -55,6 +59,9 @@
 				--seat-on-fill: #7a54b5;
 				--seat-on-stroke: #b48ee0;
 				--ir-bg: #341313;
+				--upcoming: #4cc77f;
+				--upcoming-bg: #173b25;
+				--upcoming-text: #8fe0a4;
 			}
 		}
 		body::before {
@@ -400,6 +407,18 @@
 		.map-todo { fill: var(--card-bg); stroke: var(--muted); stroke-width: 1.5; }
 		.map-home { fill: var(--gold); stroke: var(--seat-on-stroke); stroke-width: 1; }
 		.map-wrap { position: relative; }
+		.map-todo-wrap.upcoming .map-todo { fill: var(--upcoming); stroke: var(--card-bg); stroke-width: 1.5; }
+		.map-visit.upcoming circle { stroke: var(--upcoming); stroke-width: 3.5; }
+		.venue-chip.todo.upcoming { background: var(--upcoming-bg); border-color: var(--upcoming); color: var(--upcoming-text); font-weight: 600; }
+		.venue-chip.upcoming:not(.todo) { box-shadow: 0 0 0 2px var(--upcoming); }
+		.map-tip-next { color: var(--upcoming-text); font-weight: 600; }
+		.map-key { display: flex; flex-wrap: wrap; gap: 0.3rem 0.9rem; margin-top: 0.5rem; font-size: 0.75rem; color: var(--muted); }
+		.map-key-item { display: inline-flex; align-items: center; gap: 0.3rem; }
+		.map-key-dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; display: inline-block; }
+		.map-key-dot.visited { background: var(--accent); }
+		.map-key-dot.upcoming { background: var(--upcoming); }
+		.map-key-dot.todo { background: var(--card-bg); border: 1.5px solid var(--muted); box-sizing: border-box; }
+		.map-key-dot.home { background: var(--gold); border-radius: 0; clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); }
 		.map-hit { fill: transparent; }
 		.map-todo-wrap, .map-home-wrap { cursor: help; }
 		.map-todo-wrap:hover .map-todo, .map-todo-wrap:focus-visible .map-todo { stroke: var(--accent); stroke-width: 2.5; }
@@ -424,6 +443,7 @@
 		.map-visit:focus-visible circle { stroke: var(--gold); stroke-width: 3; }
 		.venue-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.6rem; }
 		.venue-chip { font: inherit; font-size: 0.78rem; padding: 0.15rem 0.55rem; border-radius: 999px; border: 1px solid var(--border); background: var(--chip-bg); color: var(--text); cursor: pointer; }
+		.venue-chip.todo { background: var(--card-bg); border-color: var(--muted); color: var(--muted); cursor: default; }
 		.venue-chip.picked { background: var(--accent); border-color: var(--accent); color: #fff; }
 		.venue-count { margin-left: 0.3rem; font-weight: 700; opacity: 0.75; }
 		.trip-table td.trip-city { color: var(--muted); }
@@ -1493,6 +1513,39 @@
 			return { r: g.r, text: `${g.r === 'W' ? 'WIN' : g.r === 'L' ? 'LOSS' : 'TIE'}${score}` };
 		}
 
+		// Road games still to come, which the map and pills show in green. This
+		// season's come from the schedule itself (away, no result yet; preseason
+		// too). A later season's are typed here as soon as its opponents are
+		// announced, before ESPN has dates, and only count while the snapshot is
+		// still on an earlier season (once it rolls over the schedule takes over).
+		// 2027: the formula-fixed road opponents (NFC North, at the NFC West's
+		// ARI/SF, at the AFC West's KC/LAC), per vikings.com's "Formula for
+		// Minnesota Vikings 2027 Schedule". Two more, the NFC South and AFC North
+		// teams finishing where the Vikings do in 2026, are added once the 2026
+		// standings are final (January).
+		const FUTURE_ROAD_OPPONENTS = { 2027: ['CHI', 'DET', 'GB', 'ARI', 'SF', 'KC', 'LAC'] };
+		// venue id -> [{ season, opp, label }], soonest first.
+		function upcomingRoadGames() {
+			const out = new Map();
+			const add = (v, game) => { if (!v) return; if (!out.has(v.id)) out.set(v.id, []); out.get(v.id).push(game); };
+			const now = Date.now();
+			if (currentData) {
+				for (const g of currentData.games) {
+					if (!g.away || g.manual || g.r != null) continue;
+					if (g.at && !g.tbd && Date.parse(g.at) + 4 * 3600e3 < now) continue;
+					const when = formatWhen(g);
+					const date = g.at ? new Date(g.at).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }) : `${currentData.year}-10-01`;
+					add(venueFor({ date, opp: g.opp }), { season: Number(currentData.year), opp: g.opp, sort: g.at || '9', label: `${when.tbd ? `${when.date || 'Date'} TBD` : `${when.day} ${when.date}`}${g.section === 'Preseason' ? ' (preseason)' : ''}` });
+				}
+			}
+			for (const [season, opps] of Object.entries(FUTURE_ROAD_OPPONENTS)) {
+				if (snapshotSeason && Number(season) <= Number(snapshotSeason)) continue;
+				for (const opp of opps) add(venueFor({ date: `${season}-10-01`, opp }), { season: Number(season), opp, sort: `${season}-99`, label: `${season}, date TBA` });
+			}
+			for (const list of out.values()) list.sort((a, b) => (a.sort < b.sort ? -1 : 1));
+			return out;
+		}
+
 		let trips = [];
 		let tripsFailed = null;
 		let usMap = null;          // data/us-map.json, fetched the first time Travel opens
@@ -1565,6 +1618,7 @@
 			const facts = [v.opened ? `Opened ${v.opened}` : '', ROOF_LABELS[v.roof] || ''].filter(Boolean).join(' \u00b7 ');
 			if (facts) lines.push(['', facts]);
 			if (v.home) return lines;
+			for (const g of upcomingRoadGames().get(v.id) || []) lines.push(['map-tip-next', `Upcoming: at ${TEAM_NAMES[g.opp] || g.opp} \u00b7 ${g.label}`]);
 			if (!list || !list.length) { lines.push(['map-tip-muted', 'Not visited yet']); return lines; }
 			lines.push(['map-tip-sub', `Visited ${list.length === 1 ? 'once' : `${list.length} times`}`]);
 			const newest = list.slice().sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -1603,6 +1657,7 @@
 
 		function travelMapCard() {
 			const visited = tripsByVenue();
+			const upcoming = upcomingRoadGames();
 			const current = CURRENT_VENUES.filter((v) => visited.has(v.id)).length;
 			const head = el('h2', { class: 'card-heading perf-heading' }, [
 				el('span', { text: 'Stadiums' }),
@@ -1638,9 +1693,11 @@
 				for (const v of CURRENT_VENUES) {
 					if (visited.has(v.id)) continue;
 					const [x, y] = albers(v.lat, v.lng);
-					const g = svgEl('g', { class: 'map-todo-wrap', tabindex: '0', 'aria-label': `${v.name}, not visited yet` });
+					// Green, and a little bigger, when a road game there is still to come.
+					const next = upcoming.has(v.id);
+					const g = svgEl('g', { class: `map-todo-wrap${next ? ' upcoming' : ''}`, tabindex: '0', 'aria-label': `${v.name}, not visited yet${next ? ', road game coming up' : ''}` });
 					g.appendChild(svgEl('circle', { cx: x, cy: y, r: 12, class: 'map-hit' }));
-					g.appendChild(svgEl('circle', { cx: x, cy: y, r: 4, class: 'map-todo' }));
+					g.appendChild(svgEl('circle', { cx: x, cy: y, r: next ? 6 : 4, class: 'map-todo' }));
 					svg.appendChild(withTip(g, v, []));
 				}
 				const [hx, hy] = albers(HOME_VENUE.lat, HOME_VENUE.lng);
@@ -1653,7 +1710,8 @@
 				const entries = [...visited.values()].filter((e) => onUsMap(e.venue)).sort((a, b) => b.trips.length - a.trips.length);
 				for (const { venue: v, trips: list } of entries) {
 					const [x, y] = albers(v.lat, v.lng);
-					const g = svgEl('g', { class: `map-visit${travelVenueFilter === v.id ? ' picked' : ''}`, tabindex: '0', role: 'button', 'aria-label': `${v.name}, ${list.length} ${list.length === 1 ? 'trip' : 'trips'}: show them` });
+					// A visited stadium with a game still to come keeps its purple and gets a green ring.
+					const g = svgEl('g', { class: `map-visit${travelVenueFilter === v.id ? ' picked' : ''}${upcoming.has(v.id) ? ' upcoming' : ''}`, tabindex: '0', role: 'button', 'aria-label': `${v.name}, ${list.length} ${list.length === 1 ? 'trip' : 'trips'}: show them` });
 					const r = 11 + 3 * Math.sqrt(list.length - 1);
 					g.appendChild(svgEl('circle', { cx: x, cy: y, r }));
 					if (list.length > 1) { const t = svgEl('text', { x, y, dy: '0.35em' }); t.textContent = String(list.length); g.appendChild(t); }
@@ -1675,17 +1733,32 @@
 				} else mapTipVenue = null;
 			}
 			// Every visited venue as a chip, the off-map ones (abroad) included,
-			// which double as the filter for the trips list.
+			// which double as the filter for the trips list; then every current
+			// road stadium not yet visited, plain like its open dot on the map
+			// (text only: there are no trips to filter to).
 			const chips = el('div', { class: 'venue-chips' });
 			for (const { venue: v, trips: list } of visited.values()) {
-				const b = el('button', { type: 'button', class: `venue-chip${travelVenueFilter === v.id ? ' picked' : ''}`, 'aria-pressed': String(travelVenueFilter === v.id), title: v.city }, [
+				const b = el('button', { type: 'button', class: `venue-chip${travelVenueFilter === v.id ? ' picked' : ''}${upcoming.has(v.id) ? ' upcoming' : ''}`, 'aria-pressed': String(travelVenueFilter === v.id), title: v.city }, [
 					document.createTextNode(v.name),
 					list.length > 1 ? el('span', { class: 'venue-count', text: `×${list.length}` }) : null,
 				]);
 				b.addEventListener('click', () => { travelVenueFilter = travelVenueFilter === v.id ? null : v.id; renderAll(); });
 				chips.appendChild(b);
 			}
-			if (visited.size) card.appendChild(chips);
+			// Those with a road game coming up first (green, soonest first), then the rest.
+			const soonest = (v) => (upcoming.get(v.id) || [{ sort: '~' }])[0].sort;
+			const todo = CURRENT_VENUES.filter((v) => !visited.has(v.id)).sort((a, b) => (soonest(a) < soonest(b) ? -1 : soonest(a) > soonest(b) ? 1 : a.name.localeCompare(b.name)));
+			for (const v of todo) {
+				const teams = [...new Set(v.teams.map((t) => TEAM_NAMES[t] || t))].join(' / ');
+				const next = upcoming.get(v.id);
+				chips.appendChild(el('span', { class: `venue-chip todo${next ? ' upcoming' : ''}`, title: `${teams} \u00b7 ${v.city} \u2014 ${next ? `road game coming up: ${next[0].label}` : 'not visited yet'}`, text: v.name }));
+			}
+			if (chips.childNodes.length) card.appendChild(chips);
+			// A key, once there's something green to explain.
+			if (upcoming.size) {
+				const key = (cls, text) => el('span', { class: 'map-key-item' }, [el('span', { class: `map-key-dot ${cls}` }), document.createTextNode(text)]);
+				card.appendChild(el('div', { class: 'map-key' }, [key('visited', 'Visited'), key('upcoming', 'Road game coming up'), key('todo', 'Not yet'), key('home', 'Home')]));
+			}
 			return card;
 		}
 
