@@ -399,6 +399,22 @@
 		.map-borders { fill: none; stroke: var(--card-bg); stroke-width: 1; stroke-linejoin: round; }
 		.map-todo { fill: var(--card-bg); stroke: var(--muted); stroke-width: 1.5; }
 		.map-home { fill: var(--gold); stroke: var(--seat-on-stroke); stroke-width: 1; }
+		.map-wrap { position: relative; }
+		.map-hit { fill: transparent; }
+		.map-todo-wrap, .map-home-wrap { cursor: help; }
+		.map-todo-wrap:hover .map-todo, .map-todo-wrap:focus-visible .map-todo { stroke: var(--accent); stroke-width: 2.5; }
+		.map-todo-wrap:focus, .map-home-wrap:focus { outline: none; }
+		.map-tip {
+			position: absolute; z-index: 5; max-width: 16rem; pointer-events: none;
+			padding: 0.45rem 0.6rem; border-radius: 8px; border: 1px solid var(--border);
+			background: var(--card-bg); color: var(--text); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+			font-size: 0.8rem; line-height: 1.35;
+		}
+		.map-tip[hidden] { display: none; }
+		.map-tip-name { font-weight: 700; color: var(--accent); font-size: 0.88rem; }
+		.map-tip-muted { color: var(--muted); }
+		.map-tip-sub { margin-top: 0.25rem; font-weight: 600; }
+		.map-tip-trip { font-variant-numeric: tabular-nums; }
 		.map-visit { cursor: pointer; }
 		.map-visit circle { fill: var(--accent); fill-opacity: 0.85; stroke: var(--card-bg); stroke-width: 2; }
 		.map-visit text { fill: #fff; font-size: 13px; font-weight: 700; text-anchor: middle; pointer-events: none; }
@@ -1373,63 +1389,65 @@
 		//    seasons in SKIPPED_SEASONS aren't on file, so those need it typed.
 		//
 		// Venue ids are stored with trips: never rename one, only add. `from`/`to`
-		// are seasons, inclusive. A venue with no team is neutral (a game abroad)
+		// are seasons, inclusive. `opened` (year) and `roof` (ROOF_LABELS) are only
+		// shown in the map's info card. A venue with no team is neutral (a game abroad)
 		// and is only ever picked by hand.
 		const VENUES = [
-			{ id: 'statefarm', name: 'State Farm Stadium', city: 'Glendale, AZ', teams: ['ARI'], lat: 33.5276, lng: -112.2626 },
-			{ id: 'mercedesbenz', name: 'Mercedes-Benz Stadium', city: 'Atlanta, GA', teams: ['ATL'], from: 2017, lat: 33.7554, lng: -84.4008 },
-			{ id: 'georgiadome', name: 'Georgia Dome', city: 'Atlanta, GA', teams: ['ATL'], to: 2016, lat: 33.7577, lng: -84.4033 },
-			{ id: 'mtbank', name: 'M&T Bank Stadium', city: 'Baltimore, MD', teams: ['BAL'], lat: 39.2780, lng: -76.6227 },
-			{ id: 'highmark', name: 'Highmark Stadium', city: 'Orchard Park, NY', teams: ['BUF'], lat: 42.7738, lng: -78.7870 },
-			{ id: 'bofa', name: 'Bank of America Stadium', city: 'Charlotte, NC', teams: ['CAR'], lat: 35.2258, lng: -80.8528 },
-			{ id: 'soldier', name: 'Soldier Field', city: 'Chicago, IL', teams: ['CHI'], lat: 41.8623, lng: -87.6167 },
-			{ id: 'paycor', name: 'Paycor Stadium', city: 'Cincinnati, OH', teams: ['CIN'], lat: 39.0954, lng: -84.5160 },
-			{ id: 'huntington', name: 'Huntington Bank Field', city: 'Cleveland, OH', teams: ['CLE'], lat: 41.5061, lng: -81.6995 },
-			{ id: 'att', name: 'AT&T Stadium', city: 'Arlington, TX', teams: ['DAL'], from: 2009, lat: 32.7473, lng: -97.0945 },
-			{ id: 'texasstadium', name: 'Texas Stadium', city: 'Irving, TX', teams: ['DAL'], to: 2008, lat: 32.8400, lng: -96.9110 },
-			{ id: 'empower', name: 'Empower Field at Mile High', city: 'Denver, CO', teams: ['DEN'], lat: 39.7439, lng: -105.0201 },
-			{ id: 'fordfield', name: 'Ford Field', city: 'Detroit, MI', teams: ['DET'], lat: 42.3400, lng: -83.0456 },
-			{ id: 'lambeau', name: 'Lambeau Field', city: 'Green Bay, WI', teams: ['GB'], lat: 44.5013, lng: -88.0622 },
-			{ id: 'nrg', name: 'NRG Stadium', city: 'Houston, TX', teams: ['HOU'], lat: 29.6847, lng: -95.4107 },
-			{ id: 'lucasoil', name: 'Lucas Oil Stadium', city: 'Indianapolis, IN', teams: ['IND'], from: 2008, lat: 39.7601, lng: -86.1639 },
-			{ id: 'rcadome', name: 'RCA Dome', city: 'Indianapolis, IN', teams: ['IND'], to: 2007, lat: 39.7639, lng: -86.1636 },
-			{ id: 'everbank', name: 'EverBank Stadium', city: 'Jacksonville, FL', teams: ['JAX'], lat: 30.3239, lng: -81.6373 },
-			{ id: 'arrowhead', name: 'Arrowhead Stadium', city: 'Kansas City, MO', teams: ['KC'], lat: 39.0489, lng: -94.4839 },
-			{ id: 'allegiant', name: 'Allegiant Stadium', city: 'Las Vegas, NV', teams: ['LV'], from: 2020, lat: 36.0909, lng: -115.1833 },
-			{ id: 'oaklandcoliseum', name: 'Oakland Coliseum', city: 'Oakland, CA', teams: ['OAK', 'LV'], to: 2019, lat: 37.7516, lng: -122.2005 },
-			{ id: 'sofi', name: 'SoFi Stadium', city: 'Inglewood, CA', teams: ['LAR', 'LAC'], from: 2020, lat: 33.9535, lng: -118.3392 },
-			{ id: 'lacoliseum', name: 'LA Memorial Coliseum', city: 'Los Angeles, CA', teams: ['LAR'], from: 2016, to: 2019, lat: 34.0141, lng: -118.2879 },
-			{ id: 'dignityhealth', name: 'Dignity Health Sports Park', city: 'Carson, CA', teams: ['LAC'], from: 2017, to: 2019, lat: 33.8644, lng: -118.2611 },
-			{ id: 'qualcomm', name: 'Qualcomm Stadium', city: 'San Diego, CA', teams: ['SD', 'LAC'], to: 2016, lat: 32.7831, lng: -117.1196 },
-			{ id: 'edwardjones', name: 'Edward Jones Dome', city: 'St. Louis, MO', teams: ['STL', 'LAR'], to: 2015, lat: 38.6328, lng: -90.1885 },
-			{ id: 'hardrock', name: 'Hard Rock Stadium', city: 'Miami Gardens, FL', teams: ['MIA'], lat: 25.9580, lng: -80.2389 },
-			{ id: 'gillette', name: 'Gillette Stadium', city: 'Foxborough, MA', teams: ['NE'], lat: 42.0909, lng: -71.2643 },
-			{ id: 'superdome', name: 'Caesars Superdome', city: 'New Orleans, LA', teams: ['NO'], lat: 29.9511, lng: -90.0812 },
-			{ id: 'metlife', name: 'MetLife Stadium', city: 'East Rutherford, NJ', teams: ['NYG', 'NYJ'], from: 2010, lat: 40.8135, lng: -74.0745 },
-			{ id: 'giantsstadium', name: 'Giants Stadium', city: 'East Rutherford, NJ', teams: ['NYG', 'NYJ'], to: 2009, lat: 40.8122, lng: -74.0769 },
-			{ id: 'lincoln', name: 'Lincoln Financial Field', city: 'Philadelphia, PA', teams: ['PHI'], lat: 39.9008, lng: -75.1675 },
-			{ id: 'acrisure', name: 'Acrisure Stadium', city: 'Pittsburgh, PA', teams: ['PIT'], lat: 40.4468, lng: -80.0158 },
-			{ id: 'lumen', name: 'Lumen Field', city: 'Seattle, WA', teams: ['SEA'], lat: 47.5952, lng: -122.3316 },
-			{ id: 'levis', name: 'Levi’s Stadium', city: 'Santa Clara, CA', teams: ['SF'], from: 2014, lat: 37.4030, lng: -121.9700 },
-			{ id: 'candlestick', name: 'Candlestick Park', city: 'San Francisco, CA', teams: ['SF'], to: 2013, lat: 37.7136, lng: -122.3863 },
-			{ id: 'raymondjames', name: 'Raymond James Stadium', city: 'Tampa, FL', teams: ['TB'], lat: 27.9759, lng: -82.5033 },
-			{ id: 'nissan', name: 'Nissan Stadium', city: 'Nashville, TN', teams: ['TEN'], lat: 36.1665, lng: -86.7713 },
-			{ id: 'northwest', name: 'Northwest Stadium', city: 'Landover, MD', teams: ['WSH'], lat: 38.9078, lng: -76.8645 },
+			{ id: 'statefarm', name: 'State Farm Stadium', city: 'Glendale, AZ', teams: ['ARI'], opened: 2006, roof: 'retractable', lat: 33.5276, lng: -112.2626 },
+			{ id: 'mercedesbenz', name: 'Mercedes-Benz Stadium', city: 'Atlanta, GA', teams: ['ATL'], from: 2017, opened: 2017, roof: 'retractable', lat: 33.7554, lng: -84.4008 },
+			{ id: 'georgiadome', name: 'Georgia Dome', city: 'Atlanta, GA', teams: ['ATL'], to: 2016, opened: 1992, roof: 'dome', lat: 33.7577, lng: -84.4033 },
+			{ id: 'mtbank', name: 'M&T Bank Stadium', city: 'Baltimore, MD', teams: ['BAL'], opened: 1998, roof: 'open', lat: 39.2780, lng: -76.6227 },
+			{ id: 'highmark', name: 'Highmark Stadium (1973)', city: 'Orchard Park, NY', teams: ['BUF'], to: 2025, opened: 1973, roof: 'open', lat: 42.7738, lng: -78.7870 },
+			{ id: 'newhighmark', name: 'Highmark Stadium', city: 'Orchard Park, NY', teams: ['BUF'], from: 2026, opened: 2026, roof: 'open', lat: 42.7715, lng: -78.7853 },
+			{ id: 'bofa', name: 'Bank of America Stadium', city: 'Charlotte, NC', teams: ['CAR'], opened: 1996, roof: 'open', lat: 35.2258, lng: -80.8528 },
+			{ id: 'soldier', name: 'Soldier Field', city: 'Chicago, IL', teams: ['CHI'], opened: 1924, roof: 'open', lat: 41.8623, lng: -87.6167 },
+			{ id: 'paycor', name: 'Paycor Stadium', city: 'Cincinnati, OH', teams: ['CIN'], opened: 2000, roof: 'open', lat: 39.0954, lng: -84.5160 },
+			{ id: 'huntington', name: 'Huntington Bank Field', city: 'Cleveland, OH', teams: ['CLE'], opened: 1999, roof: 'open', lat: 41.5061, lng: -81.6995 },
+			{ id: 'att', name: 'AT&T Stadium', city: 'Arlington, TX', teams: ['DAL'], from: 2009, opened: 2009, roof: 'retractable', lat: 32.7473, lng: -97.0945 },
+			{ id: 'texasstadium', name: 'Texas Stadium', city: 'Irving, TX', teams: ['DAL'], to: 2008, opened: 1971, roof: 'partial', lat: 32.8400, lng: -96.9110 },
+			{ id: 'empower', name: 'Empower Field at Mile High', city: 'Denver, CO', teams: ['DEN'], opened: 2001, roof: 'open', lat: 39.7439, lng: -105.0201 },
+			{ id: 'fordfield', name: 'Ford Field', city: 'Detroit, MI', teams: ['DET'], opened: 2002, roof: 'dome', lat: 42.3400, lng: -83.0456 },
+			{ id: 'lambeau', name: 'Lambeau Field', city: 'Green Bay, WI', teams: ['GB'], opened: 1957, roof: 'open', lat: 44.5013, lng: -88.0622 },
+			{ id: 'nrg', name: 'NRG Stadium', city: 'Houston, TX', teams: ['HOU'], opened: 2002, roof: 'retractable', lat: 29.6847, lng: -95.4107 },
+			{ id: 'lucasoil', name: 'Lucas Oil Stadium', city: 'Indianapolis, IN', teams: ['IND'], from: 2008, opened: 2008, roof: 'retractable', lat: 39.7601, lng: -86.1639 },
+			{ id: 'rcadome', name: 'RCA Dome', city: 'Indianapolis, IN', teams: ['IND'], to: 2007, opened: 1984, roof: 'dome', lat: 39.7639, lng: -86.1636 },
+			{ id: 'everbank', name: 'EverBank Stadium', city: 'Jacksonville, FL', teams: ['JAX'], opened: 1995, roof: 'open', lat: 30.3239, lng: -81.6373 },
+			{ id: 'arrowhead', name: 'Arrowhead Stadium', city: 'Kansas City, MO', teams: ['KC'], opened: 1972, roof: 'open', lat: 39.0489, lng: -94.4839 },
+			{ id: 'allegiant', name: 'Allegiant Stadium', city: 'Las Vegas, NV', teams: ['LV'], from: 2020, opened: 2020, roof: 'dome', lat: 36.0909, lng: -115.1833 },
+			{ id: 'oaklandcoliseum', name: 'Oakland Coliseum', city: 'Oakland, CA', teams: ['OAK', 'LV'], to: 2019, opened: 1966, roof: 'open', lat: 37.7516, lng: -122.2005 },
+			{ id: 'sofi', name: 'SoFi Stadium', city: 'Inglewood, CA', teams: ['LAR', 'LAC'], from: 2020, opened: 2020, roof: 'canopy', lat: 33.9535, lng: -118.3392 },
+			{ id: 'lacoliseum', name: 'LA Memorial Coliseum', city: 'Los Angeles, CA', teams: ['LAR'], from: 2016, to: 2019, opened: 1923, roof: 'open', lat: 34.0141, lng: -118.2879 },
+			{ id: 'dignityhealth', name: 'Dignity Health Sports Park', city: 'Carson, CA', teams: ['LAC'], from: 2017, to: 2019, opened: 2003, roof: 'open', lat: 33.8644, lng: -118.2611 },
+			{ id: 'qualcomm', name: 'Qualcomm Stadium', city: 'San Diego, CA', teams: ['SD', 'LAC'], to: 2016, opened: 1967, roof: 'open', lat: 32.7831, lng: -117.1196 },
+			{ id: 'edwardjones', name: 'Edward Jones Dome', city: 'St. Louis, MO', teams: ['STL', 'LAR'], to: 2015, opened: 1995, roof: 'dome', lat: 38.6328, lng: -90.1885 },
+			{ id: 'hardrock', name: 'Hard Rock Stadium', city: 'Miami Gardens, FL', teams: ['MIA'], opened: 1987, roof: 'open', lat: 25.9580, lng: -80.2389 },
+			{ id: 'gillette', name: 'Gillette Stadium', city: 'Foxborough, MA', teams: ['NE'], opened: 2002, roof: 'open', lat: 42.0909, lng: -71.2643 },
+			{ id: 'superdome', name: 'Caesars Superdome', city: 'New Orleans, LA', teams: ['NO'], opened: 1975, roof: 'dome', lat: 29.9511, lng: -90.0812 },
+			{ id: 'metlife', name: 'MetLife Stadium', city: 'East Rutherford, NJ', teams: ['NYG', 'NYJ'], from: 2010, opened: 2010, roof: 'open', lat: 40.8135, lng: -74.0745 },
+			{ id: 'giantsstadium', name: 'Giants Stadium', city: 'East Rutherford, NJ', teams: ['NYG', 'NYJ'], to: 2009, opened: 1976, roof: 'open', lat: 40.8122, lng: -74.0769 },
+			{ id: 'lincoln', name: 'Lincoln Financial Field', city: 'Philadelphia, PA', teams: ['PHI'], opened: 2003, roof: 'open', lat: 39.9008, lng: -75.1675 },
+			{ id: 'acrisure', name: 'Acrisure Stadium', city: 'Pittsburgh, PA', teams: ['PIT'], opened: 2001, roof: 'open', lat: 40.4468, lng: -80.0158 },
+			{ id: 'lumen', name: 'Lumen Field', city: 'Seattle, WA', teams: ['SEA'], opened: 2002, roof: 'open', lat: 47.5952, lng: -122.3316 },
+			{ id: 'levis', name: 'Levi’s Stadium', city: 'Santa Clara, CA', teams: ['SF'], from: 2014, opened: 2014, roof: 'open', lat: 37.4030, lng: -121.9700 },
+			{ id: 'candlestick', name: 'Candlestick Park', city: 'San Francisco, CA', teams: ['SF'], to: 2013, opened: 1960, roof: 'open', lat: 37.7136, lng: -122.3863 },
+			{ id: 'raymondjames', name: 'Raymond James Stadium', city: 'Tampa, FL', teams: ['TB'], opened: 1998, roof: 'open', lat: 27.9759, lng: -82.5033 },
+			{ id: 'nissan', name: 'Nissan Stadium', city: 'Nashville, TN', teams: ['TEN'], opened: 1999, roof: 'open', lat: 36.1665, lng: -86.7713 },
+			{ id: 'northwest', name: 'Northwest Stadium', city: 'Landover, MD', teams: ['WSH'], opened: 1997, roof: 'open', lat: 38.9078, lng: -76.8645 },
 			// Neutral sites.
-			{ id: 'wembley', name: 'Wembley Stadium', city: 'London, England', lat: 51.5560, lng: -0.2795 },
-			{ id: 'tottenham', name: 'Tottenham Hotspur Stadium', city: 'London, England', lat: 51.6043, lng: -0.0664 },
-			{ id: 'twickenham', name: 'Twickenham Stadium', city: 'London, England', lat: 51.4560, lng: -0.3415 },
-			{ id: 'croke', name: 'Croke Park', city: 'Dublin, Ireland', lat: 53.3607, lng: -6.2512 },
-			{ id: 'allianz', name: 'Allianz Arena', city: 'Munich, Germany', lat: 48.2188, lng: 11.6247 },
-			{ id: 'frankfurt', name: 'Deutsche Bank Park', city: 'Frankfurt, Germany', lat: 50.0686, lng: 8.6455 },
-			{ id: 'berlin', name: 'Olympiastadion', city: 'Berlin, Germany', lat: 52.5147, lng: 13.2395 },
-			{ id: 'bernabeu', name: 'Santiago Bernabéu', city: 'Madrid, Spain', lat: 40.4531, lng: -3.6883 },
-			{ id: 'azteca', name: 'Estadio Azteca', city: 'Mexico City, Mexico', lat: 19.3029, lng: -99.1505 },
-			{ id: 'saopaulo', name: 'Neo Química Arena', city: 'São Paulo, Brazil', lat: -23.5453, lng: -46.4742 },
-			{ id: 'mcg', name: 'Melbourne Cricket Ground', city: 'Melbourne, Australia', lat: -37.8200, lng: 144.9834 },
-			{ id: 'rogers', name: 'Rogers Centre', city: 'Toronto, ON', lat: 43.6414, lng: -79.3894 },
+			{ id: 'wembley', name: 'Wembley Stadium', city: 'London, England', opened: 2007, roof: 'open', lat: 51.5560, lng: -0.2795 },
+			{ id: 'tottenham', name: 'Tottenham Hotspur Stadium', city: 'London, England', opened: 2019, roof: 'open', lat: 51.6043, lng: -0.0664 },
+			{ id: 'twickenham', name: 'Twickenham Stadium', city: 'London, England', opened: 1909, roof: 'open', lat: 51.4560, lng: -0.3415 },
+			{ id: 'croke', name: 'Croke Park', city: 'Dublin, Ireland', opened: 1884, roof: 'open', lat: 53.3607, lng: -6.2512 },
+			{ id: 'allianz', name: 'Allianz Arena', city: 'Munich, Germany', opened: 2005, roof: 'open', lat: 48.2188, lng: 11.6247 },
+			{ id: 'frankfurt', name: 'Deutsche Bank Park', city: 'Frankfurt, Germany', opened: 1925, roof: 'open', lat: 50.0686, lng: 8.6455 },
+			{ id: 'berlin', name: 'Olympiastadion', city: 'Berlin, Germany', opened: 1936, roof: 'open', lat: 52.5147, lng: 13.2395 },
+			{ id: 'bernabeu', name: 'Santiago Bernabéu', city: 'Madrid, Spain', opened: 1947, roof: 'retractable', lat: 40.4531, lng: -3.6883 },
+			{ id: 'azteca', name: 'Estadio Azteca', city: 'Mexico City, Mexico', opened: 1966, roof: 'open', lat: 19.3029, lng: -99.1505 },
+			{ id: 'saopaulo', name: 'Neo Química Arena', city: 'São Paulo, Brazil', opened: 2014, roof: 'open', lat: -23.5453, lng: -46.4742 },
+			{ id: 'mcg', name: 'Melbourne Cricket Ground', city: 'Melbourne, Australia', opened: 1853, roof: 'open', lat: -37.8200, lng: 144.9834 },
+			{ id: 'rogers', name: 'Rogers Centre', city: 'Toronto, ON', opened: 1989, roof: 'retractable', lat: 43.6414, lng: -79.3894 },
 		];
-		const HOME_VENUE = { name: 'U.S. Bank Stadium', city: 'Minneapolis, MN', lat: 44.9737, lng: -93.2581 };
+		const HOME_VENUE = { id: 'usbank', name: 'U.S. Bank Stadium', city: 'Minneapolis, MN', teams: ['MIN'], opened: 2016, roof: 'fixed', lat: 44.9737, lng: -93.2581, home: true };
 		const venueById = (id) => VENUES.find((v) => v.id === id) || null;
 		// The NFL season a date belongs to: January and February games are the
 		// season before.
@@ -1528,6 +1546,61 @@
 			return results.length ? `Road Record (${t ? `${w}-${l}-${t}` : `${w}-${l}`})` : '';
 		}
 
+		// The map's info card: what a hover (or a tap on a touch screen, or
+		// keyboard focus) on any marker shows. Built from VENUES and the trips,
+		// all as text nodes. `mapTipVenue` survives a re-render, so tapping a
+		// visited stadium on an iPad (which also filters the list and redraws
+		// the card) keeps its info up.
+		const ROOF_LABELS = { open: 'Open-air', dome: 'Dome', retractable: 'Retractable roof', fixed: 'Fixed roof', canopy: 'Covered (open sides)', partial: 'Partial roof' };
+		let mapTipVenue = null;
+		function venueTipLines(v, list) {
+			const lines = [];
+			if (v.home) lines.push(['', 'Home of the Minnesota Vikings']);
+			else if (v.teams) {
+				// A retired stadium names the team that left it; a current one every
+				// team playing there now (SoFi, MetLife). OAK/SD/STL only spell old seasons.
+				const names = [...new Set(v.teams.filter((t) => v.to || !['OAK', 'SD', 'STL'].includes(t)).map((t) => TEAM_NAMES[t] || t))];
+				lines.push(['', v.to ? `Former home of the ${names[0]} (through ${v.to})` : `Home of the ${names.join(' and the ')}${v.from && v.from > (v.opened || 0) ? ` (since ${v.from})` : ''}`]);
+			} else lines.push(['', 'Neutral site']);
+			const facts = [v.opened ? `Opened ${v.opened}` : '', ROOF_LABELS[v.roof] || ''].filter(Boolean).join(' \u00b7 ');
+			if (facts) lines.push(['', facts]);
+			if (v.home) return lines;
+			if (!list || !list.length) { lines.push(['map-tip-muted', 'Not visited yet']); return lines; }
+			lines.push(['map-tip-sub', `Visited ${list.length === 1 ? 'once' : `${list.length} times`}`]);
+			const newest = list.slice().sort((a, b) => (a.date < b.date ? 1 : -1));
+			for (const t of newest.slice(0, 5)) {
+				const d = new Date(`${t.date}T12:00:00Z`).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: '2-digit', timeZone: 'UTC' });
+				const res = tripResult(t);
+				lines.push(['map-tip-trip', `${d} at ${shortTeam(t.opp)}${res.text ? ` \u00b7 ${res.text}` : ''}`]);
+			}
+			if (newest.length > 5) lines.push(['map-tip-muted', `+${newest.length - 5} more`]);
+			return lines;
+		}
+		function showMapTip(wrap, v, list, anchor) {
+			let tip = wrap.querySelector('.map-tip');
+			if (!tip) { tip = el('div', { class: 'map-tip', role: 'tooltip' }); wrap.appendChild(tip); }
+			tip.textContent = '';
+			tip.appendChild(el('div', { class: 'map-tip-name', text: v.name }));
+			tip.appendChild(el('div', { class: 'map-tip-muted', text: v.city }));
+			for (const [cls, text] of venueTipLines(v, list)) tip.appendChild(el('div', cls ? { class: cls, text } : { text }));
+			tip.hidden = false;
+			// Above the marker, centred, kept inside the map; below it when there
+			// isn't room above.
+			const w = wrap.getBoundingClientRect();
+			const a = anchor.getBoundingClientRect();
+			const cx = a.left + a.width / 2 - w.left;
+			const left = Math.max(4, Math.min(w.width - tip.offsetWidth - 4, cx - tip.offsetWidth / 2));
+			const above = a.top - w.top - tip.offsetHeight - 8;
+			tip.style.left = `${left}px`;
+			tip.style.top = `${above >= 0 ? above : a.bottom - w.top + 8}px`;
+			mapTipVenue = v.id;
+		}
+		function hideMapTip(wrap) {
+			const tip = wrap && wrap.querySelector('.map-tip');
+			if (tip) tip.hidden = true;
+			mapTipVenue = null;
+		}
+
 		function travelMapCard() {
 			const visited = tripsByVenue();
 			const current = CURRENT_VENUES.filter((v) => visited.has(v.id)).length;
@@ -1545,15 +1618,36 @@
 				const svg = svgEl('svg', { viewBox: `0 0 ${usMap.width} ${usMap.height}`, class: 'travel-map', role: 'img', 'aria-label': `Map of ${visited.size} stadiums visited` });
 				svg.appendChild(svgEl('path', { d: usMap.nation, class: 'map-land' }));
 				svg.appendChild(svgEl('path', { d: usMap.borders, class: 'map-borders' }));
-				const titled = (node, text) => { const t = svgEl('title', {}); t.textContent = text; node.appendChild(t); return node; };
-				// Stadiums still to see: small open dots, so the gaps show.
+				const wrap = el('div', { class: 'map-wrap' });
+				const markers = new Map(); // venue id -> marker, to re-show the info card after a redraw
+				// Hover (mouse), tap (touch) or focus (keyboard) shows the info card.
+				const withTip = (node, v, list) => {
+					node.dataset.venue = v.id;
+					markers.set(v.id, { node, v, list });
+					node.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') showMapTip(wrap, v, list, node); });
+					node.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hideMapTip(wrap); });
+					node.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') showMapTip(wrap, v, list, node); });
+					node.addEventListener('focus', () => showMapTip(wrap, v, list, node));
+					// Checked a tick later: a redraw removing the focused marker blurs it
+					// first, and that must not drop the card the redraw re-shows.
+					node.addEventListener('blur', () => setTimeout(() => { if (node.isConnected && document.activeElement !== node) hideMapTip(wrap); }));
+					return node;
+				};
+				// Stadiums still to see: small open dots, so the gaps show. Each
+				// sits on a bigger invisible circle so it's easy to hover or tap.
 				for (const v of CURRENT_VENUES) {
 					if (visited.has(v.id)) continue;
 					const [x, y] = albers(v.lat, v.lng);
-					svg.appendChild(titled(svgEl('circle', { cx: x, cy: y, r: 4, class: 'map-todo' }), `${v.name} (${TEAM_NAMES[v.teams[0]] || v.teams[0]}) — not yet`));
+					const g = svgEl('g', { class: 'map-todo-wrap', tabindex: '0', 'aria-label': `${v.name}, not visited yet` });
+					g.appendChild(svgEl('circle', { cx: x, cy: y, r: 12, class: 'map-hit' }));
+					g.appendChild(svgEl('circle', { cx: x, cy: y, r: 4, class: 'map-todo' }));
+					svg.appendChild(withTip(g, v, []));
 				}
 				const [hx, hy] = albers(HOME_VENUE.lat, HOME_VENUE.lng);
-				svg.appendChild(titled(svgEl('path', { d: starPath(hx, hy, 11, 4.6), class: 'map-home' }), `${HOME_VENUE.name} — home`));
+				const home = svgEl('g', { class: 'map-home-wrap', tabindex: '0', 'aria-label': `${HOME_VENUE.name}, home` });
+				home.appendChild(svgEl('circle', { cx: hx, cy: hy, r: 13, class: 'map-hit' }));
+				home.appendChild(svgEl('path', { d: starPath(hx, hy, 11, 4.6), class: 'map-home' }));
+				svg.appendChild(withTip(home, HOME_VENUE, null));
 				// Visited: filled, larger with more visits, the count inside past one.
 				// Drawn biggest first so a small one beside it stays clickable.
 				const entries = [...visited.values()].filter((e) => onUsMap(e.venue)).sort((a, b) => b.trips.length - a.trips.length);
@@ -1563,13 +1657,22 @@
 					const r = 11 + 3 * Math.sqrt(list.length - 1);
 					g.appendChild(svgEl('circle', { cx: x, cy: y, r }));
 					if (list.length > 1) { const t = svgEl('text', { x, y, dy: '0.35em' }); t.textContent = String(list.length); g.appendChild(t); }
-					titled(g, `${v.name}, ${v.city} — ${list.length} ${list.length === 1 ? 'trip' : 'trips'}`);
+					withTip(g, v, list);
 					const pick = () => { travelVenueFilter = travelVenueFilter === v.id ? null : v.id; renderAll(); };
 					g.addEventListener('click', pick);
 					g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
 					svg.appendChild(g);
 				}
-				card.appendChild(svg);
+				// A tap on empty map, or Escape, puts the card away.
+				svg.addEventListener('click', (e) => { if (!e.target.closest('[data-venue]')) hideMapTip(wrap); });
+				wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideMapTip(wrap); });
+				wrap.appendChild(svg);
+				card.appendChild(wrap);
+				// Re-show the card a redraw took away (a tap that also filtered).
+				if (mapTipVenue && markers.has(mapTipVenue)) {
+					const m = markers.get(mapTipVenue);
+					requestAnimationFrame(() => { if (m.node.isConnected) showMapTip(wrap, m.v, m.list, m.node); });
+				} else mapTipVenue = null;
 			}
 			// Every visited venue as a chip, the off-map ones (abroad) included,
 			// which double as the filter for the trips list.
