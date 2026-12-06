@@ -1608,17 +1608,19 @@
 		let mapTipVenue = null;
 		function venueTipLines(v, list) {
 			const lines = [];
-			if (v.home) lines.push(['', 'Home of the Minnesota Vikings']);
+			// The team name alone (the card is about its stadium); a retired one
+			// says when the team left.
+			if (v.home) lines.push(['', 'Minnesota Vikings']);
 			else if (v.teams) {
 				// A retired stadium names the team that left it; a current one every
 				// team playing there now (SoFi, MetLife). OAK/SD/STL only spell old seasons.
 				const names = [...new Set(v.teams.filter((t) => v.to || !['OAK', 'SD', 'STL'].includes(t)).map((t) => TEAM_NAMES[t] || t))];
-				lines.push(['', v.to ? `Former home of the ${names[0]} (through ${v.to})` : `Home of the ${names.join(' and the ')}${v.from && v.from > (v.opened || 0) ? ` (since ${v.from})` : ''}`]);
+				lines.push(['', v.to ? `${names[0]} (through ${v.to})` : `${names.join(' / ')}${v.from && v.from > (v.opened || 0) ? ` (since ${v.from})` : ''}`]);
 			} else lines.push(['', 'Neutral site']);
 			const facts = [v.opened ? `Opened ${v.opened}` : '', ROOF_LABELS[v.roof] || ''].filter(Boolean).join(' \u00b7 ');
 			if (facts) lines.push(['', facts]);
 			if (v.home) return lines;
-			for (const g of upcomingRoadGames().get(v.id) || []) lines.push(['map-tip-next', `Upcoming: at ${TEAM_NAMES[g.opp] || g.opp} \u00b7 ${g.label}`]);
+			for (const g of upcomingRoadGames().get(v.id) || []) lines.push(['map-tip-next', `Upcoming: ${g.label}`]);
 			if (!list || !list.length) { lines.push(['map-tip-muted', 'Not visited yet']); return lines; }
 			lines.push(['map-tip-sub', `Visited ${list.length === 1 ? 'once' : `${list.length} times`}`]);
 			const newest = list.slice().sort((a, b) => (a.date < b.date ? 1 : -1));
