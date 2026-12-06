@@ -77,6 +77,22 @@ const M = ctx.MyBooks;
   assert.deepEqual(M.yearPage([], null).shown.length, 0);
 }
 
+// ---- sortWant: most popular first, then newest added, then title ---------
+{
+  const books = [
+    { title: 'Quiet', dateAdded: '2026-12-01' },
+    { title: 'Huge', popularity: 54000, dateAdded: '2020-01-01' },
+    { title: 'Mid B', popularity: 990, dateAdded: '2025-01-01' },
+    { title: 'Mid A', popularity: 990, dateAdded: '2025-01-01' },
+    { title: 'Mid newer', popularity: 990, dateAdded: '2026-01-01' },
+    { title: 'Older quiet', dateAdded: '2021-01-01' },
+  ];
+  assert.deepEqual(M.sortWant(books).map(b => b.title), ['Huge', 'Mid newer', 'Mid A', 'Mid B', 'Quiet', 'Older quiet']);
+  const old = [{ title: 'b', dateAdded: '2024-01-01' }, { title: 'a', dateAdded: '2026-01-01' }];
+  assert.deepEqual(M.sortWant(old).map(b => b.title), ['a', 'b'], 'a file without popularity keeps newest-added order');
+  assert.ok(html.includes("$('want-note').textContent = plural(want.length, 'book');"), 'the Want to read note is just the count');
+}
+
 // ---- readSince: earliest finished or added year among Read books -----------
 {
   assert.equal(M.readSince([{ finished: '2023-04-01', dateAdded: '2026-12-05' }, { dateAdded: '2021-06-14' }, {}]), 2021);
