@@ -437,6 +437,7 @@
 		.map-tip-muted { color: var(--muted); }
 		.map-tip-sub { margin-top: 0.25rem; font-weight: 600; }
 		.map-tip-trip { font-variant-numeric: tabular-nums; }
+		.map-tip-team { display: flex; align-items: center; }
 		.map-visit { cursor: pointer; }
 		.map-visit circle { fill: var(--accent); fill-opacity: 0.85; stroke: var(--card-bg); stroke-width: 2; }
 		.map-visit text { fill: #fff; font-size: 13px; font-weight: 700; text-anchor: middle; pointer-events: none; }
@@ -1613,12 +1614,12 @@
 			const lines = [];
 			// The team name alone (the card is about its stadium); a retired one
 			// says when the team left.
-			if (v.home) lines.push(['', 'Minnesota Vikings']);
+			if (v.home) lines.push(['map-tip-team', 'Minnesota Vikings']);
 			else if (v.teams) {
 				// A retired stadium names the team that left it; a current one every
 				// team playing there now (SoFi, MetLife). OAK/SD/STL only spell old seasons.
 				const names = [...new Set(v.teams.filter((t) => v.to || !['OAK', 'SD', 'STL'].includes(t)).map((t) => TEAM_NAMES[t] || t))];
-				lines.push(['', v.to ? `${names[0]} (through ${v.to})` : `${names.join(' / ')}${v.from && v.from > (v.opened || 0) ? ` (since ${v.from})` : ''}`]);
+				lines.push(['map-tip-team', v.to ? `${names[0]} (through ${v.to})` : `${names.join(' / ')}${v.from && v.from > (v.opened || 0) ? ` (since ${v.from})` : ''}`]);
 			} else lines.push(['', 'Neutral site']);
 			const facts = [v.opened ? `Opened ${v.opened}` : '', ROOF_LABELS[v.roof] || ''].filter(Boolean).join(' \u00b7 ');
 			if (facts) lines.push(['', facts]);
@@ -1642,7 +1643,15 @@
 			tip.textContent = '';
 			tip.appendChild(el('div', { class: 'map-tip-name', text: v.name }));
 			tip.appendChild(el('div', { class: 'map-tip-muted', text: v.city }));
-			for (const [cls, text] of venueTipLines(v, list)) tip.appendChild(el('div', cls ? { class: cls, text } : { text }));
+			for (const [cls, text] of venueTipLines(v, list)) {
+				// The team line leads with the same tiny logos as the pills (eager,
+				// since the card is on screen the moment it's built).
+				if (cls === 'map-tip-team') {
+					const logos = teamLogos(v);
+					if (logos) for (const img of logos.children) img.removeAttribute('loading');
+					tip.appendChild(el('div', { class: cls }, [logos, document.createTextNode(text)]));
+				} else tip.appendChild(el('div', cls ? { class: cls, text } : { text }));
+			}
 			tip.hidden = false;
 			// Above the marker, centred, kept inside the map; below it when there
 			// isn't room above.
