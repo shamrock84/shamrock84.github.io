@@ -1627,7 +1627,8 @@
 			for (const t of newest.slice(0, 5)) {
 				const d = new Date(`${t.date}T12:00:00Z`).toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: '2-digit', timeZone: 'UTC' });
 				const res = tripResult(t);
-				lines.push(['map-tip-trip', `${d} at ${shortTeam(t.opp)}${res.text ? ` \u00b7 ${res.text}` : ''}`]);
+				// The stadium already names the opponent, except at a neutral site.
+				lines.push(['map-tip-trip', `${d}${v.teams ? '' : ` vs ${shortTeam(t.opp)}`}${res.text ? ` \u00b7 ${res.text}` : ''}`]);
 			}
 			if (newest.length > 5) lines.push(['map-tip-muted', `+${newest.length - 5} more`]);
 			return lines;
