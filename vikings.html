@@ -1641,14 +1641,15 @@
 			if (newest.length > 5) lines.push(['map-tip-muted', `+${newest.length - 5} more`]);
 			return lines;
 		}
-		// Home games at U.S. Bank Stadium with ME's name in a seat, read from the
+		// Home games at U.S. Bank Stadium with any of ME in a seat (whole-word,
+		// any case), read from the
 		// Schedule/History seat names (not the trip list): every season on file
 		// from the stadium's opening, preseason and playoffs included, away games
 		// left out, and only games already kicked off, so names saved ahead for
 		// later this season don't count yet. "Sold"/"COVID" rows don't match.
 		// Hand-typed playoff rows have no kickoff time and count once named.
-		const ME = 'Jeff';
-		const ME_RE = new RegExp(`\\b${ME}\\b`, 'i');
+		const ME = ['Jeff', 'Nate'];
+		const ME_RE = new RegExp(`\\b(?:${ME.join('|')})\\b`, 'i');
 		function homeVisits() {
 			if (ticketsFailed) return 0;
 			const now = Date.now();
