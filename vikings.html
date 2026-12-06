@@ -424,6 +424,7 @@
 		.map-visit:focus-visible circle { stroke: var(--gold); stroke-width: 3; }
 		.venue-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.6rem; }
 		.venue-chip { font: inherit; font-size: 0.78rem; padding: 0.15rem 0.55rem; border-radius: 999px; border: 1px solid var(--border); background: var(--chip-bg); color: var(--text); cursor: pointer; }
+		.venue-chip.todo { background: var(--card-bg); border-color: var(--muted); color: var(--muted); cursor: default; }
 		.venue-chip.picked { background: var(--accent); border-color: var(--accent); color: #fff; }
 		.venue-count { margin-left: 0.3rem; font-weight: 700; opacity: 0.75; }
 		.trip-table td.trip-city { color: var(--muted); }
@@ -1675,7 +1676,9 @@
 				} else mapTipVenue = null;
 			}
 			// Every visited venue as a chip, the off-map ones (abroad) included,
-			// which double as the filter for the trips list.
+			// which double as the filter for the trips list; then every current
+			// road stadium not yet visited, plain like its open dot on the map
+			// (text only: there are no trips to filter to).
 			const chips = el('div', { class: 'venue-chips' });
 			for (const { venue: v, trips: list } of visited.values()) {
 				const b = el('button', { type: 'button', class: `venue-chip${travelVenueFilter === v.id ? ' picked' : ''}`, 'aria-pressed': String(travelVenueFilter === v.id), title: v.city }, [
@@ -1685,7 +1688,12 @@
 				b.addEventListener('click', () => { travelVenueFilter = travelVenueFilter === v.id ? null : v.id; renderAll(); });
 				chips.appendChild(b);
 			}
-			if (visited.size) card.appendChild(chips);
+			const todo = CURRENT_VENUES.filter((v) => !visited.has(v.id)).sort((a, b) => a.name.localeCompare(b.name));
+			for (const v of todo) {
+				const teams = [...new Set(v.teams.map((t) => TEAM_NAMES[t] || t))].join(' / ');
+				chips.appendChild(el('span', { class: 'venue-chip todo', title: `${teams} \u00b7 ${v.city} \u2014 not visited yet`, text: v.name }));
+			}
+			if (chips.childNodes.length) card.appendChild(chips);
 			return card;
 		}
 
