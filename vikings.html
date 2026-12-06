@@ -618,9 +618,9 @@
 
 	<script>
 		// melbostads.com/vikings — who is in each season-ticket seat for every
-		// Vikings home game. Five tabs: Schedule (this season), History
-		// (an earlier one, picked from a dropdown), Stats (all-time cards) and
-		// Travel (away games attended: a stadium map and a trip list) are
+		// Vikings home game. Five tabs: Schedule (this season), Travel (away
+		// games attended: a stadium map and a trip list), History (an earlier
+		// season, picked from a dropdown) and Stats (all-time cards) are
 		// read-only text for everyone; Admin exists only when logged in (the same password and
 		// token as myFFL, same localStorage key) and holds the Tasks card and
 		// the Seasons card, where every seat and face value, 2007 on, is an
@@ -2359,7 +2359,7 @@
 			const nav = document.getElementById('tabs');
 			nav.textContent = '';
 			// The Admin tab exists only while logged in; logging out removes it.
-			const tabs = [['schedule', 'Schedule'], ['history', 'History'], ['stats', 'Stats'], ['travel', 'Travel'], ...(isLoggedIn() ? [['admin', 'Admin']] : [])];
+			const tabs = [['schedule', 'Schedule'], ['travel', 'Travel'], ['history', 'History'], ['stats', 'Stats'], ...(isLoggedIn() ? [['admin', 'Admin']] : [])];
 			for (const [id, label] of tabs) {
 				const btn = el('button', { type: 'button', class: `tab-btn${tab === id ? ' active' : ''}`, role: 'tab', 'aria-selected': String(tab === id), text: label });
 				btn.addEventListener('click', () => setTab(id));
