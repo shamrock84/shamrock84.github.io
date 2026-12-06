@@ -9,7 +9,7 @@
 // a patch that quietly dropped or kept the wrong value would show to everyone.
 
 import assert from 'node:assert/strict';
-import { validatePatch, applyPatch, emptyDocument, validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLinks } from '../api/vikings.js';
+import { validatePatch, applyPatch, emptyDocument, validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLinks, validateTravel, normalizeTravel } from '../api/vikings.js';
 
 let failures = 0;
 function check(name, fn) {
@@ -125,6 +125,29 @@ check('quick links: normalizing trims, drops blanks and unknown keys, keeps orde
     [{ url: 'https://a.com', nickname: 'A', visibility: 'never' }, { url: 'https://b.com', nickname: 'B' }]);
   assert.ok(!qlOk([{ url: 'https://a.com', nickname: 'x', visibility: 'sometimes' }]));
   assert.ok(qlOk([{ url: 'https://a.com', nickname: 'x', visibility: 'loggedin' }]));
+});
+
+const tripOk = (trips) => validateTravel({ trips }).errors.length === 0;
+const trip = (extra) => ({ id: 'a1', date: '2025-09-14', opp: 'GB', ...extra });
+check('travel: accepts an empty list and a full trip', () => {
+  assert.ok(tripOk([]));
+  assert.ok(tripOk([trip({ venue: 'lambeau', section: '120', row: '30', seats: '5-6', who: 'Jeff, Kevin', result: 'W 24-17', notes: 'Cold' })]));
+});
+check('travel: rejects a bad id, date, opponent, venue or an overlong field', () => {
+  assert.ok(!tripOk([trip({ id: 'a-1' })]));
+  assert.ok(!tripOk([trip(), trip()]), 'duplicate ids');
+  assert.ok(!tripOk([trip({ date: '9/14/2025' })]));
+  assert.ok(!tripOk([trip({ date: '2025-13-40' })]));
+  assert.ok(!tripOk([trip({ opp: '' })]));
+  assert.ok(!tripOk([trip({ opp: 'Packers' })]));
+  assert.ok(!tripOk([trip({ venue: 'Lambeau Field' })]));
+  assert.ok(!tripOk([trip({ notes: 'x'.repeat(301) })]));
+  assert.ok(!tripOk([trip({ row: 5 })]));
+  assert.ok(!tripOk('nope'));
+});
+check('travel: normalizing trims, drops blanks and unknown keys, sorts by date', () => {
+  assert.deepEqual(normalizeTravel([trip({ date: '2025-10-01', section: ' 120 ', row: '', extra: 1 }), trip({ id: 'b', date: '2019-12-01', venue: '' })]),
+    [{ id: 'b', date: '2019-12-01', opp: 'GB' }, { id: 'a1', date: '2025-10-01', opp: 'GB', section: '120' }]);
 });
 
 if (failures) { console.log(`\n${failures} failed`); process.exit(1); }

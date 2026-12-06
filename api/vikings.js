@@ -39,6 +39,16 @@
 // minus the League Links block, but stored in Upstash (QUICKLINKS_KEY) rather
 // than committed to the repo. Like the seats, the GET is public: logged-out
 // visitors see the toolbar too. The POST is login-gated like every write.
+//
+// TRAVEL. The Travel tab's log of away games attended, edited from the Admin
+// tab's Travel card: `{ resource: 'travel', trips: [{ id, date, opp, venue?,
+// section?, row?, seats?, who?, result?, notes? }] }`, the whole list
+// replaced in one write (TRAVEL_KEY), like the quick links. Public GET, like
+// the seats; POST login-gated. `venue` is an id from the page's VENUES table
+// and is checked for shape only, the way seat ids are: which venues exist is
+// the page's business. A blank venue means "the opponent's home stadium that
+// year", and a blank result means "look it up in the schedule", both resolved
+// by the page so a later fix there reaches every saved trip.
 
 import { verifyToken } from './_lib/auth.mjs';
 import { applyCors } from './_lib/cors.mjs';
@@ -48,6 +58,14 @@ import { resolveStore, validateTasks, mergeTasks } from './plans.js';
 const VIKINGS_KEY = 'vikings:tickets';
 const TASKS_KEY = 'vikings:tasks';
 const QUICKLINKS_KEY = 'vikings:quicklinks';
+const TRAVEL_KEY = 'vikings:travel';
+const MAX_TRIPS = 200;
+const TRIP_ID = /^[A-Za-z0-9]{1,40}$/;
+const TRIP_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const VENUE_ID = /^[a-z0-9-]{1,40}$/;
+// Free-text fields and their length limits. `opp` is a team abbreviation as
+// the schedule feed spells it (WSH, LAR), so the page can match the schedule.
+const TRIP_TEXT = { opp: 4, section: 20, row: 20, seats: 40, who: 120, result: 40, notes: 300 };
 const TASK_ID = /^[A-Za-z0-9]{1,40}$/;
 const MAX_TASKS = 300;
 // Every season back to 2007, each with preseason, regular-season and playoff
@@ -71,7 +89,7 @@ const QUICKLINK_STYLES = new Set(['gold', 'purple']);
 // Page-side only: the public GET still returns every link.
 const QUICKLINK_VISIBILITIES = new Set(['never', 'loggedin']);
 
-export { validatePatch, applyPatch, emptyDocument, validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLinks, VIKINGS_KEY, TASKS_KEY, QUICKLINKS_KEY };
+export { validatePatch, applyPatch, emptyDocument, validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLinks, validateTravel, normalizeTravel, VIKINGS_KEY, TASKS_KEY, QUICKLINKS_KEY, TRAVEL_KEY };
 
 function emptyDocument() {
   return { games: {}, updatedAt: null };
@@ -213,6 +231,47 @@ function normalizeQuickLinks(links) {
   });
 }
 
+// { trips: [...] } — returns { errors }, empty meaning valid.
+function validateTravel(body) {
+  const trips = body && body.trips;
+  if (!Array.isArray(trips)) return { errors: ['trips must be a list'] };
+  if (trips.length > MAX_TRIPS) return { errors: [`trips has more than ${MAX_TRIPS} entries`] };
+  const errors = [];
+  const seen = new Set();
+  trips.forEach((trip, i) => {
+    const where = `Trip ${i + 1}`;
+    if (!trip || typeof trip !== 'object' || Array.isArray(trip)) { errors.push(`${where}: not a valid entry.`); return; }
+    if (typeof trip.id !== 'string' || !TRIP_ID.test(trip.id)) errors.push(`${where}: id must be letters and digits.`);
+    else if (seen.has(trip.id)) errors.push(`${where}: id is used twice.`);
+    else seen.add(trip.id);
+    const date = typeof trip.date === 'string' ? trip.date.trim() : '';
+    if (!TRIP_DATE.test(date) || Number.isNaN(Date.parse(`${date}T12:00:00Z`))) errors.push(`${where}: date must look like 2025-09-14.`);
+    const opp = typeof trip.opp === 'string' ? trip.opp.trim() : '';
+    if (!/^[A-Z]{2,4}$/.test(opp)) errors.push(`${where}: opponent is required.`);
+    if (trip.venue != null && trip.venue !== '' && (typeof trip.venue !== 'string' || !VENUE_ID.test(trip.venue))) errors.push(`${where}: venue is not a known id.`);
+    for (const [k, max] of Object.entries(TRIP_TEXT)) {
+      if (k === 'opp' || trip[k] == null) continue;
+      if (typeof trip[k] !== 'string' || trip[k].trim().length > max) errors.push(`${where}: ${k} must be text up to ${max} characters.`);
+    }
+  });
+  return { errors };
+}
+
+// Pure: the stored shape, sorted oldest first. Trims, drops blank optional
+// fields and anything unknown.
+function normalizeTravel(trips) {
+  return (trips || []).map((trip) => {
+    const out = { id: trip.id, date: trip.date.trim(), opp: trip.opp.trim() };
+    if (trip.venue) out.venue = trip.venue;
+    for (const k of Object.keys(TRIP_TEXT)) {
+      if (k === 'opp') continue;
+      const v = typeof trip[k] === 'string' ? trip[k].trim() : '';
+      if (v) out[k] = v;
+    }
+    return out;
+  }).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
 export default async function handler(req, res) {
   if (applyCors(req, res, { methods: 'GET, POST, OPTIONS', headers: 'Content-Type, Authorization' })) return;
   if (req.method !== 'GET' && req.method !== 'POST') {
@@ -223,6 +282,7 @@ export default async function handler(req, res) {
   const resource = req.method === 'GET' ? (req.query && req.query.resource) : (req.body || {}).resource;
   const wantsTasks = resource === 'tasks';
   const wantsQuickLinks = resource === 'quicklinks';
+  const wantsTravel = resource === 'travel';
   if (req.method === 'POST' || wantsTasks) {
     const sessionSecret = process.env.SESSION_SECRET;
     if (!sessionSecret) {
@@ -257,6 +317,21 @@ export default async function handler(req, res) {
       const links = normalizeQuickLinks(req.body.links);
       await storeSet(store, QUICKLINKS_KEY, links);
       res.status(200).json({ links });
+      return;
+    }
+    if (wantsTravel) {
+      if (req.method === 'GET') {
+        res.status(200).json({ trips: (await storeGet(store, TRAVEL_KEY)) || [] });
+        return;
+      }
+      const { errors } = validateTravel(req.body);
+      if (errors.length) {
+        res.status(400).json({ error: 'Nothing was saved — the request was malformed:', details: errors });
+        return;
+      }
+      const trips = normalizeTravel(req.body.trips);
+      await storeSet(store, TRAVEL_KEY, trips);
+      res.status(200).json({ trips });
       return;
     }
     if (wantsTasks) {
