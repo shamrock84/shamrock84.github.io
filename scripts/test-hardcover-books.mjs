@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { toBookRecord, roundedPopularity, LIBRARY_QUERY, buildBooks, serializeBooks, looksTruncated, bareToken, hardcoverQuery, fetchHardcoverLibrary, PUBLIC_PRIVACY_ID } from './lib/hardcover.mjs';
+import { toBookRecord, roundedPopularity, POPULARITY_SHELVES, LIBRARY_QUERY, buildBooks, serializeBooks, looksTruncated, bareToken, hardcoverQuery, fetchHardcoverLibrary, PUBLIC_PRIVACY_ID } from './lib/hardcover.mjs';
 
 const row = (over = {}) => ({
   id: 1, status_id: 3, rating: '4.5', review: null, review_raw: '', has_review: false, reviewed_at: null,
@@ -179,7 +179,7 @@ globalThis.fetch = async (url, opts) => {
 }
 
 
-// ---- popularity: Want to read only, rounded so it doesn't churn the file ---
+// ---- popularity: every shelf but Read, rounded so it doesn't churn the file
 {
   assert.ok(/\bratings_count\b/.test(LIBRARY_QUERY), 'the query asks for ratings_count');
   assert.equal(roundedPopularity(12345), 12000);
@@ -192,8 +192,12 @@ globalThis.fetch = async (url, opts) => {
   assert.equal(roundedPopularity('x'), null);
   const want = toBookRecord(row({ status_id: 1, book: { ...row().book, ratings_count: 54321 } }));
   assert.equal(want.popularity, 54000, 'kept on a Want to read book');
+  assert.deepEqual(POPULARITY_SHELVES, ['want', 'reading', 'paused', 'dnf']);
+  for (const status_id of [2, 4, 5]) {
+    assert.equal(toBookRecord(row({ status_id, book: { ...row().book, ratings_count: 54321 } })).popularity, 54000, `kept on status ${status_id}`);
+  }
   const read = toBookRecord(row({ status_id: 3, book: { ...row().book, ratings_count: 54321 } }));
-  assert.ok(!('popularity' in read), 'left off every other shelf');
+  assert.ok(!('popularity' in read), 'left off Read');
   assert.ok(!('popularity' in toBookRecord(row({ status_id: 1 }))), 'absent when Hardcover has no count');
 }
 
