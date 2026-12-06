@@ -409,6 +409,9 @@
 		.map-wrap { position: relative; }
 		.map-todo-wrap.upcoming .map-todo { fill: var(--upcoming); stroke: var(--card-bg); stroke-width: 1.5; }
 		.map-visit.upcoming circle { stroke: var(--upcoming); stroke-width: 3.5; }
+		.venue-chip { display: inline-flex; align-items: center; }
+		.venue-logos { display: inline-flex; gap: 2px; margin-right: 0.3rem; }
+		.venue-logo { width: 15px; height: 15px; object-fit: contain; display: block; }
 		.venue-chip.todo.upcoming { background: var(--upcoming-bg); border-color: var(--upcoming); color: var(--upcoming-text); font-weight: 600; }
 		.venue-chip.upcoming:not(.todo) { box-shadow: 0 0 0 2px var(--upcoming); }
 		.map-tip-next { color: var(--upcoming-text); font-weight: 600; }
@@ -1658,6 +1661,30 @@
 			mapTipVenue = null;
 		}
 
+		// Tiny team logos in the stadium pills, from ESPN's logo CDN (the same
+		// provider as the schedule feed), by ESPN's lowercase abbreviation; a moved
+		// team's old spelling shows the franchise's current logo. Each logo walks
+		// a list of sources (a resized copy, then the full-size file; in dark mode
+		// ESPN's dark-background variants first) and is removed if none loads, so
+		// a CDN change costs the logo, never the pill. Neutral sites get none.
+		const LOGO_ABBR = { OAK: 'lv', SD: 'lac', STL: 'lar' };
+		function teamLogos(v) {
+			if (!v.teams) return null;
+			const abbrs = [...new Set(v.teams.map((t) => LOGO_ABBR[t] || t.toLowerCase()))];
+			const dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+			const wrap = el('span', { class: 'venue-logos', 'aria-hidden': 'true' });
+			for (const a of abbrs) {
+				const paths = [...(dark ? [`500-dark/${a}.png`] : []), `500/${a}.png`];
+				const sources = paths.flatMap((path) => [`https://a.espncdn.com/combiner/i?img=/i/teamlogos/nfl/${path}&h=40&w=40`, `https://a.espncdn.com/i/teamlogos/nfl/${path}`]);
+				const img = el('img', { class: 'venue-logo', alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
+				let i = 0;
+				img.addEventListener('error', () => { i += 1; if (i < sources.length) img.src = sources[i]; else img.remove(); });
+				img.src = sources[0];
+				wrap.appendChild(img);
+			}
+			return wrap;
+		}
+
 		function travelMapCard() {
 			const visited = tripsByVenue();
 			const upcoming = upcomingRoadGames();
@@ -1742,6 +1769,7 @@
 			const chips = el('div', { class: 'venue-chips' });
 			for (const { venue: v, trips: list } of visited.values()) {
 				const b = el('button', { type: 'button', class: `venue-chip${travelVenueFilter === v.id ? ' picked' : ''}${upcoming.has(v.id) ? ' upcoming' : ''}`, 'aria-pressed': String(travelVenueFilter === v.id), title: v.city }, [
+					teamLogos(v),
 					document.createTextNode(v.name),
 					list.length > 1 ? el('span', { class: 'venue-count', text: `×${list.length}` }) : null,
 				]);
@@ -1754,7 +1782,7 @@
 			for (const v of todo) {
 				const teams = [...new Set(v.teams.map((t) => TEAM_NAMES[t] || t))].join(' / ');
 				const next = upcoming.get(v.id);
-				chips.appendChild(el('span', { class: `venue-chip todo${next ? ' upcoming' : ''}`, title: `${teams} \u00b7 ${v.city} \u2014 ${next ? `road game coming up: ${next[0].label}` : 'not visited yet'}`, text: v.name }));
+				chips.appendChild(el('span', { class: `venue-chip todo${next ? ' upcoming' : ''}`, title: `${teams} \u00b7 ${v.city} \u2014 ${next ? `road game coming up: ${next[0].label}` : 'not visited yet'}` }, [teamLogos(v), document.createTextNode(v.name)]));
 			}
 			if (chips.childNodes.length) card.appendChild(chips);
 			// A key, once there's something green to explain.
