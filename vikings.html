@@ -1209,22 +1209,26 @@
 			Object.assign(seasonOpen.admin, plain(so.admin));
 			Object.assign(taskOpen, plain(saved.taskOpen));
 		})();
-		// A tab can be linked to: /vikings#travel (also /myVST#travel, which
-		// forwards the hash) opens on that tab, over the one remembered above.
-		// The address follows the tab as it changes (setTab), so it can be copied
-		// from the address bar at any time; Schedule, the default, has no hash.
-		// #admin while logged out falls back to Schedule like a saved tab does.
-		const TAB_IDS = ['schedule', 'travel', 'history', 'stats', 'admin'];
+		// A tab can be linked to: melbostads.com/vikings#<tab> (also /myVST#<tab>,
+		// which forwards the hash) opens on that tab (the id, or its label run
+		// together, e.g. #travel), over the one remembered on this device.
+		// The address follows the tab as it changes (syncHash, from renderAll, with
+		// replaceState so Back isn't cluttered), so it can be copied at any time;
+		// the default tab has no hash. A login-only tab while logged out falls back
+		// like a saved one does, and the hash goes with it. Same in every site.
 		const tabFromHash = () => {
-			const h = decodeURIComponent(location.hash.slice(1)).toLowerCase();
-			return TAB_IDS.includes(h) ? h : null;
+			const h = decodeURIComponent(location.hash.slice(1)).toLowerCase().replace(/[^a-z0-9]/g, '');
+			const hit = [['schedule', 'Schedule'], ['travel', 'Travel'], ['history', 'History'], ['stats', 'Stats'], ['admin', 'Admin']].find(([id, label]) => id === h || label.toLowerCase().replace(/[^a-z0-9]/g, '') === h);
+			return hit ? hit[0] : null;
 		};
-		if (tabFromHash()) tab = tabFromHash();
-		function syncHash() {
-			const want = tab === 'schedule' ? '' : `#${tab}`;
+		const hashTab = tabFromHash();
+		if (hashTab) tab = hashTab;
+		function syncHash(defaultTab) {
+			if (!defaultTab) return;
+			const want = tab === defaultTab ? '' : `#${tab}`;
 			if (location.hash !== want) history.replaceState(null, '', location.pathname + location.search + want);
 		}
-		window.addEventListener('hashchange', () => { const t = tabFromHash() || 'schedule'; if (t !== tab) setTab(t); });
+		window.addEventListener('hashchange', () => { const t = tabFromHash(); if (t && t !== tab) setTab(t); });
 		function seasonDetails(scope, year, editable, className) {
 			const data = seasonData(year);
 			const open = !!seasonOpen[scope][year];
@@ -2373,7 +2377,6 @@
 		function setTab(next) {
 			tab = next;
 			saveView();
-			syncHash();
 			editingTaskId = null;
 			setStatus('');
 			renderAll();
@@ -2405,7 +2408,7 @@
 		function renderAll() {
 			renderHolderSince();
 			if (tab === 'admin' && !isLoggedIn()) tab = 'schedule';
-			syncHash();
+			syncHash('schedule');
 			renderLogin();
 			renderTabs();
 			renderQuickLinks();
