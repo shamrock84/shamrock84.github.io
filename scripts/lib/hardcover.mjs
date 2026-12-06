@@ -37,7 +37,7 @@ export const LIBRARY_QUERY = `query($u: Int!) {
     id status_id rating review review_raw has_review reviewed_at
     date_added last_read_date privacy_setting_id
     user_book_reads { started_at finished_at finished_at_precision paused_at progress progress_pages }
-    book { id title subtitle slug pages release_year image { url } cached_image contributions { author { name } } }
+    book { id title subtitle slug pages release_year ratings_count image { url } cached_image contributions { author { name } } }
   }
 }`;
 
@@ -92,6 +92,20 @@ function reviewOf(row) {
   return { text: text.trim(), date: row.reviewed_at || null };
 }
 
+// How many Hardcover readers rated the book, kept only on Want to read
+// books (the page sorts that list by it, most popular first) and rounded
+// to two significant figures. The raw count ticks up daily on every book,
+// which would rewrite the file and move updatedAt on almost every sync;
+// rounded, it changes only when a book's popularity really moves.
+// `ratings_count` is a confirmed field (probe-hardcover.mjs RUN 1).
+export function roundedPopularity(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v) || v <= 0) return null;
+  if (v < 100) return Math.round(v);
+  const scale = 10 ** (Math.floor(Math.log10(v)) - 1);
+  return Math.round(v / scale) * scale;
+}
+
 // One row → one book record. Fields that are empty are left out, so the
 // file stays small and the page treats "missing" as one case.
 export function toBookRecord(row) {
@@ -120,6 +134,7 @@ export function toBookRecord(row) {
     progressPct: (status === 'reading' || status === 'paused') && present(open?.progress) ? Math.round(Number(open.progress)) : null,
     progressPages: (status === 'reading' || status === 'paused') && present(open?.progress_pages) ? open.progress_pages : null,
     review: reviewOf(row),
+    popularity: status === 'want' ? roundedPopularity(book.ratings_count) : null,
   };
   for (const k of Object.keys(record)) if (record[k] === null || (Array.isArray(record[k]) && !record[k].length)) delete record[k];
   return record;

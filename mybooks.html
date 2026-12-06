@@ -598,6 +598,18 @@ var MyBooks = (function () {
 		return years.length ? Math.min.apply(null, years) : null;
 	}
 
+	// Want to read, most popular first: `popularity` is how many Hardcover
+	// readers rated the book (rounded by the sync, lib/hardcover.mjs). Books
+	// without one go after those with one; ties, and a file synced before
+	// the field existed, fall back to newest added, then title.
+	function sortWant(books) {
+		var s = function (v) { return v || ''; };
+		return books.slice().sort(function (a, b) {
+			var pa = a.popularity == null ? -1 : a.popularity, pb = b.popularity == null ? -1 : b.popularity;
+			return pb - pa || (s(b.dateAdded) > s(a.dateAdded) ? 1 : s(b.dateAdded) < s(a.dateAdded) ? -1 : 0) || (s(a.title) < s(b.title) ? -1 : s(a.title) > s(b.title) ? 1 : 0);
+		});
+	}
+
 	// Ten years of the chart at a time, counted back from the latest: page 0
 	// is the newest ten, page 1 the ten before. The oldest page is still a
 	// full ten (it overlaps the next rather than showing a stub), and paging
@@ -673,7 +685,7 @@ var MyBooks = (function () {
 
 	return {
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated,
-		perYear: perYear, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
+		perYear: perYear, sortWant: sortWant, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
 		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine,
 	};
 })();
@@ -961,8 +973,8 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	function cmp(a, b) { a = a || ''; b = b || ''; return a < b ? -1 : a > b ? 1 : 0; }
 
 	function renderWant(want) {
-		var sorted = want.slice().sort(function (a, b) { return cmp(b.dateAdded, a.dateAdded) || cmp(a.title, b.title); });
-		$('want-note').textContent = plural(want.length, 'book') + ' · newest added first';
+		var sorted = M.sortWant(want);
+		$('want-note').textContent = plural(want.length, 'book');
 		pagedFill('want', sorted, function (b) {
 			return el('div', { class: 'list-row' }, [
 				cover(b, 'cover-xs'),
