@@ -24,6 +24,11 @@
 
 		Logged in, an Admin tab adds the Tasks and Quick Links cards the other
 		small sites have (the last script block; api/fam.js, keys books:*).
+		Logged in, each Now reading book also gets an Update form: pages read
+		and a review, written straight to Hardcover (api/fam.js
+		resource=bookupdate, api/_lib/bookupdate.mjs). No rating: on a book in
+		progress Hardcover takes a rating as "finished" (probe-hardcover-
+		writes.mjs RUN 3). The page patches its copy and starts a sync.
 
 		Logo images/mybookslogo.png: black on transparent, like the other sites,
 		so the dark-mode invert works; it must match site-switcher.js's SITES
@@ -174,6 +179,28 @@
 		.bar > div { height: 100%; background: var(--accent); }
 		.bar.paused { background: var(--gold-chip-bg); }
 		.bar.paused > div { background: var(--paused-bar); }
+
+		/* Now reading's Update form (logged in only). */
+		.edit-btn {
+			align-self: flex-start; min-height: 32px; padding: 0 0.8rem; border-radius: 999px; border: 1px solid var(--border);
+			background: var(--card-bg); color: var(--accent); font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+		}
+		.book-edit { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.7rem; border: 1px solid var(--border); border-radius: 8px; font-size: 0.85rem; }
+		.book-edit label { display: flex; flex-direction: column; gap: 0.25rem; color: var(--muted); font-size: 0.78rem; }
+		.book-edit .page-line { flex-direction: row; align-items: center; gap: 0.4rem; }
+		.book-edit input, .book-edit textarea {
+			font: inherit; font-size: 16px; color: var(--text); background: var(--card-bg);
+			border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.5rem;
+		}
+		.book-edit input { width: 6.5rem; }
+		.book-edit textarea { min-height: 6rem; resize: vertical; }
+		.book-edit input:focus-visible, .book-edit textarea:focus-visible, .edit-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+		.edit-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+		.edit-actions button { min-height: 36px; padding: 0 0.9rem; border-radius: 6px; border: 1px solid var(--border); background: var(--card-bg); color: var(--text); font: inherit; font-size: 0.85rem; cursor: pointer; }
+		.edit-actions button[type="submit"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+		.edit-actions button:disabled { opacity: 0.6; cursor: default; }
+		.edit-msg { font-size: 0.78rem; color: var(--muted); }
+		.edit-msg.error { color: var(--ir-text); }
 
 		.list-row { display: flex; gap: 0.75rem; align-items: center; padding: 0.5rem 0; border-top: 1px solid var(--row-line); }
 		.list-row .when { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
@@ -684,7 +711,50 @@ var MyBooks = (function () {
 		return parts.join(' · ');
 	}
 
+	// The Update form → the body for api/fam.js resource=bookupdate, holding
+	// only what changed: { body } or { error }. A blank page box means "leave
+	// it"; a review can't be emptied here (untested on Hardcover's side).
+	var MAX_PAGES = 100000;
+	function editPayload(book, pagesText, reviewText) {
+		var body = { userBookId: book.id };
+		var p = String(pagesText == null ? '' : pagesText).trim();
+		if (p !== '') {
+			if (!/^\d+$/.test(p) || Number(p) > MAX_PAGES) return { error: 'Pages must be a whole number.' };
+			if (Number(p) !== book.progressPages) body.pages = Number(p);
+		}
+		var r = String(reviewText == null ? '' : reviewText).trim();
+		var had = book.review && book.review.text ? book.review.text.trim() : '';
+		if (!r && had) return { error: 'To delete a review, do it in Hardcover.' };
+		if (r && r !== had) body.review = r;
+		if (body.pages === undefined && body.review === undefined) return { error: 'Nothing changed.' };
+		return { body: body };
+	}
+
+	// A saved book (bookupdate's answer) merged into the page's copy of
+	// data/books.json: null fields are removed, as the sync leaves them out,
+	// and counts follow a status change. Returns a new object.
+	function mergeBook(data, userBookId, fields) {
+		var books = (data.books || []).map(function (b) {
+			if (b.id !== userBookId) return b;
+			var next = {};
+			Object.keys(b).forEach(function (k) { next[k] = b[k]; });
+			Object.keys(fields || {}).forEach(function (k) {
+				if (k === 'userBookId') return;
+				if (fields[k] == null) delete next[k]; else next[k] = fields[k];
+			});
+			return next;
+		});
+		var counts = {};
+		books.forEach(function (b) { counts[b.status] = (counts[b.status] || 0) + 1; });
+		var out = {};
+		Object.keys(data).forEach(function (k) { out[k] = data[k]; });
+		out.books = books;
+		out.counts = counts;
+		return out;
+	}
+
 	return {
+		editPayload: editPayload, mergeBook: mergeBook,
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated,
 		perYear: perYear, sortPopular: sortPopular, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
 		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine,
@@ -746,8 +816,63 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				el('span', { class: 'book-meta', text: authors(b) }),
 				pct != null ? el('div', { class: 'bar' + (paused ? ' paused' : ''), role: 'img', 'aria-label': (paused ? 'Paused at ' : 'Progress ') + pct + '%' }, [el('div', { style: 'width: ' + pct + '%' })]) : null,
 				el('span', { class: 'book-meta', text: M.progressLine(b) || (paused ? 'Paused' : 'No progress logged') }),
+				!paused && auth() && auth().loggedIn() ? editButton(b) : null,
 			]),
 		]);
+	}
+
+	// ---- Update form (Now reading, logged in) --------------------------------
+	// The login lives in the last script block, which hands over what this
+	// needs as window.myBooksAuth. Saving POSTs only the changed fields; the
+	// server re-checks that the book is still Currently Reading in Hardcover.
+	function auth() { return window.myBooksAuth || null; }
+	function editButton(b) {
+		var btn = el('button', { type: 'button', class: 'edit-btn', text: 'Update', 'aria-label': 'Update progress or review for ' + b.title });
+		btn.addEventListener('click', function () { btn.replaceWith(editForm(b, btn)); });
+		return btn;
+	}
+	function editForm(b, btn) {
+		var pages = el('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', 'aria-label': 'Page you are on' });
+		pages.value = b.progressPages != null ? String(b.progressPages) : '';
+		var review = el('textarea', { maxlength: '20000', placeholder: 'Write a review (optional)' });
+		review.value = b.review && b.review.text ? b.review.text : '';
+		var msg = el('span', { class: 'edit-msg', role: 'status' });
+		var save = el('button', { type: 'submit', text: 'Save to Hardcover' });
+		var cancel = el('button', { type: 'button', text: 'Cancel' });
+		var form = el('form', { class: 'book-edit' }, [
+			el('label', { class: 'page-line' }, ['Page ', pages, b.pages ? ' of ' + b.pages.toLocaleString('en-US') : '']),
+			el('label', {}, ['Review', review]),
+			el('div', { class: 'edit-actions' }, [save, cancel, msg]),
+		]);
+		cancel.addEventListener('click', function () { form.replaceWith(btn); });
+		form.addEventListener('submit', function (e) {
+			e.preventDefault();
+			var a = auth();
+			var built = M.editPayload(b, pages.value, review.value);
+			msg.className = 'edit-msg';
+			if (built.error) { msg.className = 'edit-msg error'; msg.textContent = built.error; return; }
+			if (!a || !a.loggedIn()) { msg.className = 'edit-msg error'; msg.textContent = 'Log in again to save.'; return; }
+			save.disabled = true; cancel.disabled = true;
+			msg.textContent = 'Saving…';
+			var payload = { resource: 'bookupdate' };
+			Object.keys(built.body).forEach(function (k) { payload[k] = built.body[k]; });
+			fetch(a.apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + a.token() }, body: JSON.stringify(payload) })
+				.then(function (res) { return res.json().catch(function () { return {}; }).then(function (body) { return { res: res, body: body }; }); })
+				.then(function (r) {
+					if (r.res.status === 401) { a.expire(); return; }
+					if (!r.res.ok || !r.body.book) throw new Error(r.body.error || 'HTTP ' + r.res.status);
+					render(M.mergeBook(currentData, b.id, r.body.book));
+					a.status(r.body.book.status === 'reading' ? 'Saved to Hardcover.' : 'Saved to Hardcover. It is no longer on Currently Reading there.');
+					a.sync({ quiet: true });
+				})
+				.catch(function (err) {
+					save.disabled = false; cancel.disabled = false;
+					msg.className = 'edit-msg error';
+					msg.textContent = err.message;
+				});
+		});
+		setTimeout(function () { pages.focus(); }, 0);
+		return form;
 	}
 
 	function pauseIcon() {
@@ -797,7 +922,9 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 
 	function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
 
+	var currentData = null;
 	function render(data) {
+		currentData = data;
 		var books = data.books || [];
 		var g = M.byStatus(books);
 		var now = Date.now();
@@ -1001,6 +1128,8 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	// The sync button (the script below) re-renders with fresh data once a
 	// sync has published.
 	window.myBooksRender = render;
+	// Logging in or out adds or removes the Update buttons.
+	window.myBooksRerender = function () { if (currentData) render(currentData); };
 })();
 </script>
 
@@ -1746,7 +1875,10 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		}
 	}
 
+	let renderedLoggedIn = null;
 	function renderAll() {
+		if (renderedLoggedIn !== null && renderedLoggedIn !== isLoggedIn() && window.myBooksRerender) window.myBooksRerender();
+		renderedLoggedIn = isLoggedIn();
 		if (!isLoggedIn() && tab === 'admin') tab = 'books';
 		syncHash('books');
 		renderLogin();
@@ -1781,7 +1913,10 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	}
 	const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
-	async function triggerBooksSync() {
+	// `quiet` (after a Hardcover save): a cooldown refusal is not news, since
+	// the save already happened and the next scheduled sync catches up.
+	async function triggerBooksSync(opts) {
+		const quiet = !!(opts && opts.quiet);
 		if (syncing) return;
 		syncing = true;
 		const restore = updatedEl.textContent;
@@ -1802,6 +1937,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			const res = await fetch(TRIGGER_SYNC_URL, { method: 'POST', headers: { Authorization: `Bearer ${authToken}` } });
 			const body = await res.json().catch(() => ({}));
 			if (res.status === 401) { finish(restore); expireSession(); return; }
+			if (!res.ok && quiet && res.status === 429) { finish(restore); return; }
 			if (!res.ok) {
 				const short = res.status === 429 && body.retryAfterSeconds
 					? `Try again in ${Math.max(1, Math.ceil(body.retryAfterSeconds / 60))} min` : 'Sync failed';
@@ -1853,7 +1989,17 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			setTimeout(() => { if (!syncing) { updatedEl.textContent = restore; updatedEl.title = ''; } }, 5000);
 		}
 	}
-	syncBtn.addEventListener('click', triggerBooksSync);
+	syncBtn.addEventListener('click', () => triggerBooksSync());
+
+	// What the Books tab's Update form needs from this block.
+	window.myBooksAuth = {
+		apiUrl: API_URL,
+		loggedIn: isLoggedIn,
+		token: () => authToken,
+		expire: expireSession,
+		status: (text) => setStatus(text),
+		sync: (opts) => triggerBooksSync(opts),
+	};
 
 	renderAll();
 	// Not awaited: the bar fills in when it arrives, and a failure just leaves it hidden.

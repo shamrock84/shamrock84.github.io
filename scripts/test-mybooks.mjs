@@ -143,6 +143,48 @@ const M = ctx.MyBooks;
   assert.equal(M.progressLine({ progressPct: 40, progressPages: 100, pages: 250, started: '2026-11-01' }), '40% · page 100 of 250 · started Nov 1, 2026');
 }
 
+// ---- Update form: editPayload sends only what changed ----------------------
+{
+  const book = { id: 7, status: 'reading', progressPages: 10, pages: 300, review: { text: 'Old.', date: '2026-12-01' } };
+  const body = (p, r) => JSON.parse(JSON.stringify(M.editPayload(book, p, r)));
+  assert.deepEqual(body('25', 'Old.'), { body: { userBookId: 7, pages: 25 } }, 'pages only');
+  assert.deepEqual(body('10', ' New. '), { body: { userBookId: 7, review: 'New.' } }, 'review only, trimmed');
+  assert.deepEqual(body('0', 'New.'), { body: { userBookId: 7, pages: 0, review: 'New.' } }, 'page 0 is a value');
+  assert.deepEqual(body('', 'Old.'), { error: 'Nothing changed.' }, 'blank pages leave them alone');
+  assert.deepEqual(body('10', 'Old.'), { error: 'Nothing changed.' });
+  assert.match(body('12a', 'Old.').error, /whole number/);
+  assert.match(body('-3', 'Old.').error, /whole number/);
+  assert.match(body('2.5', 'Old.').error, /whole number/);
+  assert.match(body('10', '  ').error, /delete a review/, 'emptying a review is refused (untested on Hardcover)');
+  assert.deepEqual(JSON.parse(JSON.stringify(M.editPayload({ id: 8 }, '5', ''))), { body: { userBookId: 8, pages: 5 } }, 'no progress or review yet');
+  assert.ok(!('rating' in (M.editPayload(book, '25', 'x').body || {})), 'never a rating');
+}
+
+// ---- Update form: mergeBook patches the page's copy -------------------------
+{
+  const data = { updatedAt: 'u', counts: { reading: 2, read: 1 }, books: [
+    { id: 1, status: 'reading', progressPct: 3, progressPages: 10, title: 'A' },
+    { id: 2, status: 'reading', title: 'B' },
+    { id: 3, status: 'read', title: 'C' },
+  ] };
+  const merged = M.mergeBook(data, 1, { userBookId: 1, status: 'reading', progressPct: 7, progressPages: 20, review: { text: 'Hi', date: 'd' } });
+  assert.deepEqual(JSON.parse(JSON.stringify(merged.books[0])), { id: 1, status: 'reading', progressPct: 7, progressPages: 20, title: 'A', review: { text: 'Hi', date: 'd' } });
+  assert.equal(merged.books[1], data.books[1], 'other books untouched');
+  assert.equal(data.books[0].progressPages, 10, 'the original is not mutated');
+  assert.equal(merged.updatedAt, 'u');
+  const moved = M.mergeBook(data, 2, { status: 'read', progressPct: null, progressPages: null, review: null });
+  assert.deepEqual(JSON.parse(JSON.stringify(moved.books[1])), { id: 2, status: 'read', title: 'B' }, 'null fields are dropped, like the sync');
+  assert.deepEqual(JSON.parse(JSON.stringify(moved.counts)), { reading: 1, read: 2 }, 'counts follow a status change');
+}
+
+// ---- Update form: wired to bookupdate, never a rating -----------------------
+{
+  assert.ok(html.includes("resource: 'bookupdate'"), 'the Update form posts resource=bookupdate');
+  const formSrc = html.slice(html.indexOf('function editForm'), html.indexOf('function editForm') + 4000);
+  assert.ok(!/rating/i.test(formSrc), 'the Update form has no rating (Hardcover finishes a book on a rating)');
+  assert.ok(/!paused && auth\(\) && auth\(\)\.loggedIn\(\)/.test(html), 'Update only on Now reading, only logged in');
+}
+
 // ---- the committed snapshot: every book has what the page needs -----------
 {
   const snap = JSON.parse(readFileSync(new URL('../data/books.json', import.meta.url), 'utf8'));
