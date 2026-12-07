@@ -304,6 +304,12 @@ async function handleStoreResource(req, res, resource) {
   }
 }
 
+// Printable ASCII only, after the optional "Bearer " prefix is removed.
+export function validTokenText(raw) {
+  const t = String(raw || '').trim().replace(/^Bearer\s+/i, '');
+  return t.length > 0 && /^[\x21-\x7e]+$/.test(t);
+}
+
 // myBooks → Hardcover (api/_lib/bookupdate.mjs). POST only; the login is
 // checked before anything reaches Hardcover, then the body is validated.
 async function handleBookUpdate(req, res, fetchFn) {
@@ -322,6 +328,13 @@ async function handleBookUpdate(req, res, fetchFn) {
   const token = process.env.HARDCOVER_TOKEN;
   if (!token) {
     res.status(503).json({ error: 'HARDCOVER_TOKEN is not configured on this deployment.' });
+    return;
+  }
+  // A token holds only printable ASCII. Anything else (the first save failed
+  // on a "…" in it: a shortened copy of the token) can't go in a header, and
+  // fetch's error about it is cryptic. Say what is wrong, never the value.
+  if (!validTokenText(token)) {
+    res.status(503).json({ error: 'HARDCOVER_TOKEN in Vercel contains a character a token never has (such as "…"), so it looks shortened or mangled. Paste the full token from hardcover.app/account/api again; it takes effect with the next deploy of api/.' });
     return;
   }
   const { value, error } = validateBookUpdate(req.body);

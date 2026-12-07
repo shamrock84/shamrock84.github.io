@@ -14,7 +14,7 @@
 import assert from 'node:assert/strict';
 import { validateBookUpdate, updateReadingBook, openRead, pageFields, progressPages, MAX_REVIEW_CHARS, HARDCOVER_ENDPOINT } from '../api/_lib/bookupdate.mjs';
 import { HARDCOVER_ENDPOINT as SYNC_ENDPOINT } from './lib/hardcover.mjs';
-import handler from '../api/fam.js';
+import handler, { validTokenText } from '../api/fam.js';
 import { createToken } from '../api/_lib/auth.mjs';
 
 // The endpoint's GraphQL call is a copy of the sync's (see bookupdate.mjs).
@@ -171,6 +171,17 @@ async function refused(row, value, status, re, extra = {}) {
     const noTok = await call('POST', { body, token: good, fetchFn: counting });
     assert.equal(noTok.code, 503, 'no HARDCOVER_TOKEN → 503');
     assert.match(noTok.body.error, /HARDCOVER_TOKEN/);
+    // The first real save failed inside fetch on a "…" in the token
+    // (8230 at index 25 of the Authorization header). Caught before fetch now.
+    assert.equal(validTokenText('Bearer abc.DEF-123_xyz'), true);
+    assert.equal(validTokenText('eyJhbGciOiJIUzI1NiIs…'), false, 'a shortened copy');
+    assert.equal(validTokenText('abc def'), false, 'a space inside');
+    assert.equal(validTokenText('  '), false);
+    process.env.HARDCOVER_TOKEN = 'eyJhbGciOiJIUzI1NiIs…';
+    const mangled = await call('POST', { body, token: good, fetchFn: counting });
+    assert.equal(mangled.code, 503);
+    assert.match(mangled.body.error, /shortened or mangled/);
+    assert.ok(!mangled.body.error.includes('eyJ'), 'the token is never echoed');
     process.env.HARDCOVER_TOKEN = 'hc-secret';
     const badBody = await call('POST', { body: { ...body, rating: 5 }, token: good, fetchFn: counting });
     assert.equal(badBody.code, 400, 'a rating is refused');
