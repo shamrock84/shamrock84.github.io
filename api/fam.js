@@ -18,10 +18,13 @@
 // Tasks and Quick Links are `?resource=bookstasks` / `?resource=booksquicklinks`,
 // keys `books:*`, with the same gating (quick-links GET public, the rest
 // login-gated). Its reading data is not here: that is data/books.json.
-// One myBooks write does go through here: `POST resource=bookupdate`
-// ({ userBookId, pages?, review? }), login-gated, sets progress and the review
-// of a Currently Reading book straight on Hardcover (api/_lib/bookupdate.mjs;
-// HARDCOVER_TOKEN Vercel variable, 503 when unset). No store involved.
+// myBooks' Hardcover calls go through here too, all POST and login-gated
+// (api/_lib/bookupdate.mjs; HARDCOVER_TOKEN Vercel variable, 503 when unset;
+// no store involved): `resource=bookupdate` ({ userBookId, pages?|percent?,
+// review? }) sets progress and the review of a Currently Reading book;
+// `resource=booksearch` ({ query }) searches Hardcover for the Want to Read
+// card; `resource=bookadd` ({ bookId }) adds a book to Want to Read, only if
+// it is not in the library at all (adding would move it).
 //
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
 // code and cache rules, but the token is the FISH_PHOTOS_ALBUM Vercel variable
@@ -61,7 +64,7 @@ import { fetchCalendar, monthWindow } from './_lib/calendarfeed.mjs';
 import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLinks } from './vikings.js';
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
-import { validateBookUpdate, updateReadingBook } from './_lib/bookupdate.mjs';
+import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addWantToRead } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
 // would show each page the other's tasks and toolbar.
@@ -312,9 +315,19 @@ export function validTokenText(raw) {
 
 // myBooks → Hardcover (api/_lib/bookupdate.mjs). POST only; the login is
 // checked before anything reaches Hardcover, then the body is validated.
-async function handleBookUpdate(req, res, fetchFn) {
+// The three Hardcover resources share this gate and differ only in what they
+// validate, call and answer: bookupdate (progress/review), booksearch (the
+// Want to Read card's search; POST so the query isn't cached or logged in a
+// URL) and bookadd (adds to Want to Read).
+const HARDCOVER_RESOURCES = {
+  bookupdate: { validate: validateBookUpdate, run: updateReadingBook, key: 'book', verb: 'save to' },
+  booksearch: { validate: validateBookSearch, run: searchBooks, key: 'search', verb: 'search' },
+  bookadd: { validate: validateBookAdd, run: addWantToRead, key: 'book', verb: 'add to' },
+};
+async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
+  const spec = HARDCOVER_RESOURCES[resource];
   if (req.method !== 'POST') {
-    res.status(405).json({ error: 'bookupdate is POST only.' });
+    res.status(405).json({ error: `${resource} is POST only.` });
     return;
   }
   if (!process.env.SESSION_SECRET) {
@@ -337,18 +350,18 @@ async function handleBookUpdate(req, res, fetchFn) {
     res.status(503).json({ error: 'HARDCOVER_TOKEN in Vercel contains a character a token never has (such as "…"), so it looks shortened or mangled. Paste the full token from hardcover.app/account/api again; it takes effect with the next deploy of api/.' });
     return;
   }
-  const { value, error } = validateBookUpdate(req.body);
+  const { value, error } = spec.validate(req.body);
   if (error) {
-    res.status(400).json({ error: `Nothing was saved — ${error}` });
+    res.status(400).json({ error: resource === 'booksearch' ? error : `Nothing was saved — ${error}` });
     return;
   }
   try {
-    const book = await updateReadingBook(token, value, fetchFn);
+    const out = await spec.run(token, value, fetchFn);
     res.setHeader('Cache-Control', 'no-store');
-    res.status(200).json({ book });
+    res.status(200).json({ [spec.key]: out });
   } catch (err) {
     // The token never appears in a message (it travels only in a header).
-    res.status(err.status || 502).json({ error: err.status ? err.message : `Couldn't save to Hardcover: ${err.message}` });
+    res.status(err.status || 502).json({ error: err.status ? err.message : `Couldn't ${spec.verb} Hardcover: ${err.message}` });
   }
 }
 
@@ -379,8 +392,8 @@ export default async function handler(req, res, fetchFn = fetch) {
     await handleFeed(res, { name: `calendar:${win.month}`, envVar: 'FAM_CALENDAR_ICS', what: 'calendar', load: (url) => fetchCalendar(url, fetchFn, win).then((cal) => ({ ...cal, month: win.month })) });
     return;
   }
-  if (resource === 'bookupdate') {
-    await handleBookUpdate(req, res, fetchFn);
+  if (Object.hasOwn(HARDCOVER_RESOURCES, resource)) {
+    await handleBookUpdate(req, res, fetchFn, resource);
     return;
   }
   // Only the store resources exist here; anything else is a mistake.

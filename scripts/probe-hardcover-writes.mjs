@@ -118,6 +118,20 @@
 //   Reading; 309 (the LAST page) → status 3 (Read), finished_at today. So
 //   myBooks converts % to pages of that edition and never sends the last
 //   page (api/_lib/bookupdate.mjs progressPages).
+// RUN 6 (2026-12-07, ADD_TEST; one private book, deleted, journal entries
+//   too): search(query, query_type "Book", per_page) → results.hits[].document
+//   with id, title, author_names, release_year, pages, image.url,
+//   users_count, ratings_count, slug. Text relevance first: "project hail
+//   mary", "brandon sanderson" and a book's own title put the right book
+//   first, but "piranesi clarke" ranked a 13-page summary (24 users) above
+//   the real book (9,363). insert_user_book status 1 → Want to Read with the
+//   privacy sent, no read. The same insert AGAIN returned the same row (no
+//   duplicate); again with status 3 MOVED that row to Read and finished a
+//   read. So an add must be refused for any book already in the library.
+//   Account and activity privacy are both 1 (Public); 96 of the newest 100
+//   activities are public UserBookActivity rows, so a public add very likely
+//   reaches the feed (not written to prove it). api/_lib/bookupdate.mjs
+//   addWantToRead / searchBooks.
 
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');

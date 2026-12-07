@@ -207,6 +207,17 @@
 		.edit-msg { font-size: 0.78rem; color: var(--muted); }
 		.edit-msg.error { color: var(--ir-text); }
 
+		/* Want to read's Add a book search (logged in only). */
+		.head-right { display: flex; align-items: center; gap: 0.6rem; }
+		.want-add { margin: 0.5rem 0; }
+		.want-add .search-line { display: flex; gap: 0.5rem; }
+		.want-add .search-line input { flex: 1; min-width: 0; width: auto; }
+		.want-add .search-line button { min-height: 36px; padding: 0 0.9rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font: inherit; font-size: 0.85rem; cursor: pointer; }
+		.want-add .search-line button:disabled { opacity: 0.6; cursor: default; }
+		.want-add .result-msg { font-size: 0.75rem; color: var(--ir-text); }
+		.want-add .list-row .edit-btn { align-self: center; flex-shrink: 0; }
+		.want-add .list-row .when { flex-shrink: 0; }
+
 		.list-row { display: flex; gap: 0.75rem; align-items: center; padding: 0.5rem 0; border-top: 1px solid var(--row-line); }
 		.list-row .when { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
 		.dnf .book-title { color: var(--muted); }
@@ -546,7 +557,8 @@
 
 		<div class="row row-even">
 			<section class="card half" aria-labelledby="h-want">
-				<div class="card-head"><h2 class="card-heading" id="h-want">Want to read</h2><span class="card-note" id="want-note"></span></div>
+				<div class="card-head"><h2 class="card-heading" id="h-want">Want to read</h2><span class="head-right"><span class="card-note" id="want-note"></span><button type="button" class="edit-btn hidden" id="want-add-btn" aria-expanded="false" aria-controls="want-add">Add a book</button></span></div>
+				<div id="want-add" class="hidden"></div>
 				<div id="want"></div>
 				<div class="pager hidden" id="want-pager"></div>
 			</section>
@@ -773,8 +785,35 @@ var MyBooks = (function () {
 		return out;
 	}
 
+	// A book added to Want to Read (bookadd's answer, the record the sync
+	// would write) put into the page's copy of data/books.json, replacing any
+	// copy with the same id; counts follow. Returns a new object.
+	function insertBook(data, record) {
+		var books = (data.books || []).filter(function (b) { return b.id !== record.id; }).concat([record]);
+		books.sort(function (a, b) { return a.id - b.id; });
+		var counts = {};
+		books.forEach(function (b) { counts[b.status] = (counts[b.status] || 0) + 1; });
+		var out = {};
+		Object.keys(data).forEach(function (k) { out[k] = data[k]; });
+		out.books = books;
+		out.counts = counts;
+		return out;
+	}
+
+	// One search result's second line. The reader count is there to tell the
+	// real book from same-titled summaries, which Hardcover's search can rank
+	// first (probe-hardcover-writes.mjs RUN 6: Piranesi).
+	function searchMeta(hit) {
+		var parts = [];
+		if (hit.authors && hit.authors.length) parts.push(hit.authors.join(', '));
+		if (hit.year) parts.push(String(hit.year));
+		if (hit.pages) parts.push(hit.pages.toLocaleString('en-US') + ' pages');
+		if (hit.readers != null) parts.push(hit.readers.toLocaleString('en-US') + (hit.readers === 1 ? ' reader' : ' readers'));
+		return parts.join(' · ');
+	}
+
 	return {
-		editPayload: editPayload, mergeBook: mergeBook,
+		editPayload: editPayload, mergeBook: mergeBook, insertBook: insertBook, searchMeta: searchMeta,
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated,
 		perYear: perYear, sortPopular: sortPopular, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
 		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine, totalPages: totalPages,
@@ -1142,6 +1181,9 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	function cmp(a, b) { a = a || ''; b = b || ''; return a < b ? -1 : a > b ? 1 : 0; }
 
 	function renderWant(want) {
+		var canAdd = !!(auth() && auth().loggedIn());
+		$('want-add-btn').classList.toggle('hidden', !canAdd);
+		if (!canAdd) closeWantAdd();
 		var sorted = M.sortPopular(want);
 		$('want-note').textContent = plural(want.length, 'book');
 		pagedFill('want', sorted, function (b) {
@@ -1152,6 +1194,106 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			]);
 		}, 'Nothing on the list.', LIST_PAGE);
 	}
+
+	// ---- Add a book (Want to read, logged in) ---------------------------------
+	// Searches Hardcover through api/fam.js (resource=booksearch) and adds the
+	// picked book to Want to Read (resource=bookadd). The server refuses a book
+	// already in the library, because Hardcover's add would MOVE it to Want to
+	// Read (RUN 6); results already on a shelf say which, with no Add button.
+	// The panel sits outside #want, so a re-render after an add keeps it open.
+	function closeWantAdd() {
+		$('want-add').classList.add('hidden');
+		$('want-add-btn').setAttribute('aria-expanded', 'false');
+	}
+	function postHardcover(payload) {
+		var a = auth();
+		return fetch(a.apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + a.token() }, body: JSON.stringify(payload) })
+			.then(function (res) { return res.json().catch(function () { return {}; }).then(function (body) { return { res: res, body: body }; }); })
+			.then(function (r) {
+				if (r.res.status === 401) { a.expire(); throw new Error('Log in again.'); }
+				if (!r.res.ok) throw Object.assign(new Error(r.body.error || 'HTTP ' + r.res.status), { status: r.res.status });
+				return r.body;
+			});
+	}
+	function resultRow(hit) {
+		var action;
+		if (hit.shelf) action = el('span', { class: 'when', text: 'On your ' + hit.shelf + ' shelf' });
+		else {
+			action = el('button', { type: 'button', class: 'edit-btn', text: 'Add', 'aria-label': 'Add ' + hit.title + ' to Want to read' });
+			action.addEventListener('click', function () { addBook(hit, action, row); });
+		}
+		var row = el('div', { class: 'list-row' }, [
+			cover(hit, 'cover-xs'),
+			el('div', { class: 'book-main' }, [titleNode(hit), el('span', { class: 'book-meta', text: M.searchMeta(hit) })]),
+			action,
+		]);
+		return row;
+	}
+	function addBook(hit, btn, row) {
+		if (!auth() || !auth().loggedIn()) return;
+		btn.disabled = true;
+		btn.textContent = 'Adding…';
+		var old = row.querySelector('.result-msg');
+		if (old) old.remove();
+		postHardcover({ resource: 'bookadd', bookId: hit.bookId })
+			.then(function (body) {
+				if (!body.book) throw new Error('Hardcover sent nothing back.');
+				render(M.insertBook(currentData, body.book));
+				btn.replaceWith(el('span', { class: 'when', text: 'Added' }));
+				auth().status('Added to Want to Read in Hardcover.');
+				auth().sync({ quiet: true });
+			})
+			.catch(function (err) {
+				// 409: already in the library, so trying again can't work.
+				if (err.status === 409) btn.replaceWith(el('span', { class: 'when', text: 'Not added' }));
+				else { btn.disabled = false; btn.textContent = 'Add'; }
+				row.querySelector('.book-main').appendChild(el('span', { class: 'result-msg', role: 'status', text: err.message }));
+			});
+	}
+	function buildWantAdd() {
+		var box = $('want-add');
+		var input = el('input', { type: 'search', autocomplete: 'off', enterkeyhint: 'search', placeholder: 'Title or author', 'aria-label': 'Search Hardcover for a book', maxlength: '120' });
+		var go = el('button', { type: 'submit', text: 'Search' });
+		var msg = el('span', { class: 'edit-msg', role: 'status' });
+		var results = el('div', { class: 'want-results' });
+		var form = el('form', { class: 'book-edit want-add' }, [el('div', { class: 'search-line' }, [input, go]), msg, results]);
+		var seq = 0;
+		form.addEventListener('submit', function (e) {
+			e.preventDefault();
+			var q = input.value.trim();
+			msg.className = 'edit-msg';
+			if (q.length < 2) { msg.textContent = 'Type at least two characters.'; return; }
+			if (!auth() || !auth().loggedIn()) { msg.className = 'edit-msg error'; msg.textContent = 'Log in again to search.'; return; }
+			var mine = ++seq;
+			go.disabled = true;
+			msg.textContent = 'Searching…';
+			postHardcover({ resource: 'booksearch', query: q })
+				.then(function (body) {
+					if (mine !== seq) return;
+					var hits = (body.search && body.search.results) || [];
+					results.replaceChildren.apply(results, hits.map(resultRow));
+					msg.textContent = hits.length ? '' : 'Nothing found on Hardcover.';
+				})
+				.catch(function (err) {
+					if (mine !== seq) return;
+					msg.className = 'edit-msg error';
+					msg.textContent = err.message;
+				})
+				.then(function () { if (mine === seq) go.disabled = false; });
+		});
+		box.appendChild(form);
+		return input;
+	}
+	var wantAddInput = null;
+	$('want-add-btn').addEventListener('click', function () {
+		var box = $('want-add');
+		var open = box.classList.contains('hidden');
+		if (!open) { closeWantAdd(); return; }
+		if (!wantAddInput) wantAddInput = buildWantAdd();
+		box.classList.remove('hidden');
+		$('want-add-btn').setAttribute('aria-expanded', 'true');
+		wantAddInput.focus();
+	});
 
 	document.querySelectorAll('[data-sort]').forEach(function (btn) {
 		btn.addEventListener('click', function () { renderFinished(finishedState.read, btn.getAttribute('data-sort')); });
@@ -1961,11 +2103,22 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	}
 	const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
-	// `quiet` (after a Hardcover save): a cooldown refusal is not news, since
-	// the save already happened and the next scheduled sync catches up.
+	// `quiet` (after a Hardcover save or add): a cooldown refusal is not news.
+	// But the sync it is refused by may already have read Hardcover before this
+	// change, which would leave the published file without it until the next
+	// scheduled run (up to 6 hours), and adding several books in a row hits the
+	// 2-minute cooldown every time. So a quiet sync that is refused, or that
+	// arrives while one is running, is retried once that one is done and the
+	// cooldown has passed. Several changes share one retry.
+	let quietRetryTimer = null;
+	let quietPending = false;
+	function retryQuietSync(afterSeconds) {
+		clearTimeout(quietRetryTimer);
+		quietRetryTimer = setTimeout(() => { quietRetryTimer = null; triggerBooksSync({ quiet: true }); }, (Math.max(1, afterSeconds) + 5) * 1000);
+	}
 	async function triggerBooksSync(opts) {
 		const quiet = !!(opts && opts.quiet);
-		if (syncing) return;
+		if (syncing) { if (quiet) quietPending = true; return; }
 		syncing = true;
 		const restore = updatedEl.textContent;
 		const startedAt = Date.now();
@@ -1980,12 +2133,15 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			syncBtn.classList.remove('spinning');
 			updatedEl.textContent = text;
 			updatedEl.title = title || '';
+			// A change made while this sync ran: sync again (the cooldown
+			// answer below schedules the retry).
+			if (quietPending) { quietPending = false; setTimeout(() => triggerBooksSync({ quiet: true }), 0); }
 		};
 		try {
 			const res = await fetch(TRIGGER_SYNC_URL, { method: 'POST', headers: { Authorization: `Bearer ${authToken}` } });
 			const body = await res.json().catch(() => ({}));
 			if (res.status === 401) { finish(restore); expireSession(); return; }
-			if (!res.ok && quiet && res.status === 429) { finish(restore); return; }
+			if (!res.ok && quiet && res.status === 429) { finish(restore); retryQuietSync(Number(body.retryAfterSeconds) || 120); return; }
 			if (!res.ok) {
 				const short = res.status === 429 && body.retryAfterSeconds
 					? `Try again in ${Math.max(1, Math.ceil(body.retryAfterSeconds / 60))} min` : 'Sync failed';

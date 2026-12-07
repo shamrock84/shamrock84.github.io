@@ -168,3 +168,151 @@ export async function updateReadingBook(token, value, fetchImpl = fetch) {
   if (Number.isInteger(editionPages) && editionPages > 0) out.editionPages = editionPages;
   return out;
 }
+
+// ---- Want to Read: search and add (api/fam.js resource=booksearch|bookadd) ----
+//
+// Measured in probe-hardcover-writes.mjs RUN 6:
+//   - search(query, query_type: "Book", per_page) returns Typesense hits
+//     whose `document` has id, title, author_names, release_year, pages,
+//     image.url, users_count, ratings_count, slug. Text relevance first, so a
+//     13-page "Piranesi by Susanna Clarke" summary outranked the real book:
+//     the page shows each hit's reader count (users_count) to tell them apart.
+//   - insert_user_book with status_id 1 adds the book to Want to Read with the
+//     privacy sent, and creates no read.
+//   - insert_user_book on a book ALREADY in the library returns that same row
+//     and MOVES it to the status sent (Want to Read → Read finished the read).
+//     So the add is refused whenever the book is in the library at all,
+//     checked on Hardcover, never on the page's hours-old copy. Picking a
+//     book you have read must never pull it off the Read shelf.
+//   - Added as Public (1), the only privacy the sync publishes, so the book
+//     appears on the card. Hardcover then shows it in the activity feed as it
+//     does any public shelving (the account's activity privacy is Public).
+
+export const WANT_STATUS_ID = 1;
+export const PUBLIC_PRIVACY_ID = 1;
+export const SEARCH_RESULTS = 8;
+export const SHELF_NAMES = { 1: 'Want to Read', 2: 'Currently Reading', 3: 'Read', 4: 'Paused', 5: 'Did Not Finish' };
+
+// { query } → { value: { query } } or { error }.
+export function validateBookSearch(body) {
+  const b = body && typeof body === 'object' ? body : {};
+  const extra = Object.keys(b).filter((k) => !['resource', 'query'].includes(k));
+  if (extra.length) return { error: `Unexpected field(s): ${extra.join(', ')}.` };
+  const q = typeof b.query === 'string' ? b.query.trim().replace(/\s+/g, ' ') : '';
+  if (q.length < 2) return { error: 'Type at least two characters to search.' };
+  if (q.length > 120) return { error: 'That search is longer than 120 characters.' };
+  return { value: { query: q } };
+}
+
+// { bookId } → { value: { bookId } } or { error }.
+export function validateBookAdd(body) {
+  const b = body && typeof body === 'object' ? body : {};
+  const extra = Object.keys(b).filter((k) => !['resource', 'bookId'].includes(k));
+  if (extra.length) return { error: `Unexpected field(s): ${extra.join(', ')}. Only a bookId can be added.` };
+  if (!Number.isInteger(b.bookId) || b.bookId <= 0) return { error: 'bookId must be a positive whole number.' };
+  return { value: { bookId: b.bookId } };
+}
+
+async function myId(q) {
+  const me = await q('{ me { id } }');
+  const uid = (Array.isArray(me.me) ? me.me[0] : me.me)?.id;
+  if (!uid) throw Object.assign(new Error('Hardcover returned no user for this token.'), { status: 502 });
+  return uid;
+}
+
+// One search hit → what the page lists. null when it has no usable id.
+export function searchHit(doc) {
+  const d = doc && typeof doc === 'object' ? doc : {};
+  const id = Number(d.id);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const authors = Array.isArray(d.author_names) ? [...new Set(d.author_names.filter((n) => typeof n === 'string' && n))] : [];
+  const out = {
+    bookId: id,
+    title: typeof d.title === 'string' && d.title ? d.title : '(untitled)',
+    authors,
+    year: Number.isInteger(d.release_year) ? d.release_year : null,
+    pages: Number.isInteger(d.pages) && d.pages > 0 ? d.pages : null,
+    cover: typeof d.image?.url === 'string' && d.image.url ? d.image.url : null,
+    readers: Number.isInteger(d.users_count) ? d.users_count : null,
+    slug: typeof d.slug === 'string' && d.slug ? d.slug : null,
+  };
+  for (const k of Object.keys(out)) if (out[k] === null || (Array.isArray(out[k]) && !out[k].length)) delete out[k];
+  return out;
+}
+
+// Search, with each hit marked by the shelf it is already on (`shelf`), so
+// the page offers Add only for books not in the library.
+export async function searchBooks(token, value, fetchImpl = fetch) {
+  const q = (query, variables) => hardcoverQuery(token, query, variables, fetchImpl);
+  const uid = await myId(q);
+  const found = await q('query($q: String!, $n: Int) { search(query: $q, query_type: "Book", per_page: $n) { results error } }', { q: value.query, n: SEARCH_RESULTS });
+  if (found.search?.error) throw new Error(`Hardcover search failed: ${found.search.error}`);
+  const hits = (found.search?.results?.hits || []).map((h) => searchHit(h?.document)).filter(Boolean);
+  const unique = hits.filter((h, i) => hits.findIndex((x) => x.bookId === h.bookId) === i).slice(0, SEARCH_RESULTS);
+  if (unique.length) {
+    const mine = await q('query($u: Int!, $ids: [Int!]) { user_books(where: {user_id: {_eq: $u}, book_id: {_in: $ids}}) { book_id status_id } }', { u: uid, ids: unique.map((h) => h.bookId) });
+    const shelfOf = new Map((mine.user_books || []).map((r) => [r.book_id, r.status_id]));
+    for (const h of unique) if (shelfOf.has(h.bookId)) h.shelf = SHELF_NAMES[shelfOf.get(h.bookId)] || 'your library';
+  }
+  return { query: value.query, results: unique };
+}
+
+// A copy of scripts/lib/hardcover.mjs's roundedPopularity (api/ imports
+// nothing from scripts/); test-books-write.mjs pins the two together.
+export function roundedPopularity(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v) || v <= 0) return null;
+  if (v < 100) return Math.round(v);
+  const scale = 10 ** (Math.floor(Math.log10(v)) - 1);
+  return Math.round(v / scale) * scale;
+}
+
+const ADDED_QUERY = `query($u: Int!, $b: Int!) {
+  user_books(where: {user_id: {_eq: $u}, book_id: {_eq: $b}}) {
+    id status_id privacy_setting_id date_added
+    book { id title subtitle slug pages release_year ratings_count image { url } cached_image contributions { author { name } } }
+  }
+}`;
+
+// The added row as data/books.json records a Want to Read book (the fields
+// toBookRecord in scripts/lib/hardcover.mjs gives that shelf), so the page
+// can show it before the sync publishes it.
+export function wantRecord(row) {
+  const book = row.book || {};
+  const authors = [...new Set((book.contributions || []).map((c) => c?.author?.name).filter(Boolean))];
+  const record = {
+    id: row.id,
+    bookId: book.id,
+    slug: book.slug || null,
+    title: book.title || '(untitled)',
+    subtitle: book.subtitle && book.subtitle !== book.title ? book.subtitle : null,
+    authors,
+    cover: book.image?.url || book.cached_image?.url || null,
+    pages: book.pages || null,
+    year: book.release_year || null,
+    status: 'want',
+    dateAdded: row.date_added || null,
+    popularity: roundedPopularity(book.ratings_count),
+  };
+  for (const k of Object.keys(record)) if (record[k] === null || (Array.isArray(record[k]) && !record[k].length)) delete record[k];
+  return record;
+}
+
+// Throws an Error with `.status` on refusal.
+export async function addWantToRead(token, value, fetchImpl = fetch) {
+  const fail = (status, message) => Object.assign(new Error(message), { status });
+  const q = (query, variables) => hardcoverQuery(token, query, variables, fetchImpl);
+  const uid = await myId(q);
+  const existing = (await q(ADDED_QUERY, { u: uid, b: value.bookId })).user_books || [];
+  if (existing.length) {
+    const shelf = SHELF_NAMES[existing[0].status_id];
+    throw fail(409, `That book is already on your ${shelf ? `${shelf} shelf` : 'library'} in Hardcover, so it was not added (adding would move it).`);
+  }
+  const book = (await q('query($id: Int!) { books(where: {id: {_eq: $id}}) { id } }', { id: value.bookId })).books?.[0];
+  if (!book) throw fail(404, 'Hardcover has no book with that id. Search again.');
+  const r = await q('mutation($o: UserBookCreateInput!) { insert_user_book(object: $o) { id error } }', { o: { book_id: value.bookId, status_id: WANT_STATUS_ID, privacy_setting_id: PUBLIC_PRIVACY_ID } });
+  checkIdResult(r.insert_user_book, 'the add');
+  const after = (await q(ADDED_QUERY, { u: uid, b: value.bookId })).user_books?.[0];
+  if (!after) throw fail(502, 'The book was sent, but it could not be read back from Hardcover.');
+  return wantRecord(after);
+}

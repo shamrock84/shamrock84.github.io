@@ -246,6 +246,26 @@ const M = ctx.MyBooks;
   }
 }
 
+// ---- Want to read: Add a book -------------------------------------------------
+{
+  const data = { updatedAt: 'u', counts: { want: 1, read: 1 }, books: [{ id: 5, status: 'read' }, { id: 9, status: 'want' }] };
+  const added = M.insertBook(data, { id: 7, bookId: 77, title: 'New', status: 'want' });
+  assert.deepEqual(JSON.parse(JSON.stringify(added.books.map((b) => b.id))), [5, 7, 9], 'inserted in id order, like the sync writes');
+  assert.deepEqual(JSON.parse(JSON.stringify(added.counts)), { read: 1, want: 2 });
+  assert.equal(added.updatedAt, 'u');
+  assert.equal(data.books.length, 2, 'the original is untouched');
+  assert.equal(M.insertBook(added, { id: 7, status: 'want', title: 'Again' }).books.length, 3, 'the same id is replaced, never doubled');
+  assert.equal(M.searchMeta({ authors: ['Susanna Clarke'], year: 2019, pages: 245, readers: 9363 }), 'Susanna Clarke · 2019 · 245 pages · 9,363 readers');
+  assert.equal(M.searchMeta({ readers: 1 }), '1 reader');
+  assert.equal(M.searchMeta({ readers: 0 }), '0 readers', 'zero readers is shown: it is what marks a summary');
+  assert.equal(M.searchMeta({}), '');
+  assert.ok(html.includes('id="want-add-btn"') && html.includes('id="want-add"'), 'the Add a book button and panel');
+  assert.ok(html.includes("resource: 'booksearch'") && html.includes("resource: 'bookadd', bookId: hit.bookId"), 'search and add post to api/fam.js, the add with only a bookId');
+  assert.ok(/if \(hit\.shelf\) action = el\('span'/.test(html), 'a result already on a shelf gets no Add button');
+  assert.ok(html.includes("$('want-add-btn').classList.toggle('hidden', !canAdd)"), 'the button is for logged-in viewers only');
+  assert.ok(html.includes('retryQuietSync(') && html.includes('quietPending = true'), 'a quiet sync refused by the cooldown, or arriving mid-sync, is retried');
+}
+
 // ---- Admin: the page uses its own resources, and the task scripts know it ----
 {
   for (const r of ['bookstasks', 'booksquicklinks']) assert.ok(html.includes(`resource=${r}`) || html.includes(`resource: '${r}'`), `mybooks.html uses ${r}`);
