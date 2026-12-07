@@ -140,10 +140,10 @@ export async function updateReadingBook(token, value, fetchImpl = fetch) {
   if (!row) throw fail(404, 'That book is not in your Hardcover library (it may have been removed). Sync and try again.');
   if (row.status_id !== READING_STATUS_ID) throw fail(409, 'That book is no longer Currently Reading in Hardcover. Sync to see where it is now.');
 
+  let editionPages = null;
   if (value.pages !== undefined || value.percent !== undefined) {
     const read = openRead(row);
     if (!read) throw fail(409, 'Hardcover has no open read for this book, so there is no progress to update. Set it in Hardcover once; after that it works here.');
-    let editionPages = null;
     if (read.edition_id) {
       const ed = await q('query($id: Int!) { editions(where: {id: {_eq: $id}}) { id pages } }', { id: read.edition_id });
       editionPages = ed.editions?.[0]?.pages ?? null;
@@ -160,5 +160,11 @@ export async function updateReadingBook(token, value, fetchImpl = fetch) {
 
   const after = (await q(ROW_QUERY, { id: row.id, u: uid })).user_books?.[0];
   if (!after) throw fail(502, 'The change was sent, but the book could not be read back from Hardcover.');
-  return { userBookId: row.id, ...pageFields(after) };
+  // The edition's page count rides along when it was looked up, so the
+  // page's "page N of M" uses the same M Hardcover's % does (the sync
+  // records it as editionPages too). Left out when unknown: the page keeps
+  // what it had.
+  const out = { userBookId: row.id, ...pageFields(after) };
+  if (Number.isInteger(editionPages) && editionPages > 0) out.editionPages = editionPages;
+  return out;
 }
