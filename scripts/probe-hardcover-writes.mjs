@@ -42,7 +42,25 @@
 // Output goes to the Actions log, which is public if the repository is:
 // field names, the test book's title, and the test's own values.
 //
-// No runs yet.
+// RUN 1 (2026-12-07, schema only; nothing written):
+//   - 118 mutations. Per book: insert_user_book(object), update_user_book(
+//     id, object), delete_user_book(id); per read: insert_user_book_read(
+//     user_book_id, user_book_read), update_user_book_read(id, object),
+//     delete_user_book_read(id), upsert_user_book_reads(user_book_id,
+//     datesRead: [..]). All return *IdType { error, id, <row> }.
+//   - Reviews: UserBookCreateInput and UserBookUpdateInput both take
+//     rating, review_markdown (String), review_slate (jsonb),
+//     review_has_spoilers, reviewed_at, plus private_notes. So a plain-text
+//     review is possible without building Slate JSON.
+//   - Progress: DatesReadInput takes started_at, finished_at, progress
+//     (Float), progress_pages, progress_seconds, edition_id, action.
+//   - There is also a reading journal (insert/update/delete_reading_journal,
+//     delete_reading_journals_for_book), so the write test now deletes any
+//     journal entry it created.
+//   - privacy_settings: 1 Public, 2 Followers only, 3 Private.
+//   - The existing review's review_slate is a Slate document:
+//     {document: {object, children: [{object, type, data, children:
+//     [{object, text}]}]}}.
 
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
@@ -256,6 +274,11 @@ async function phaseB(uid) {
   if (shelved.has(book.id)) { console.log(`book ${book.id} "${book.title}" is already on a shelf; refusing to touch a real row.`); return; }
   console.log(`test book: ${book.id} "${book.title}" (${book.pages ?? '?'} pages)`);
 
+  // Journal entries already on this book (normally none: it is on no
+  // shelf). Cleanup deletes only entries created after this list.
+  journalsBefore = await journalIds(uid, book.id);
+  console.log(`reading journal entries on this book before the test: ${journalsBefore ? journalsBefore.size : 'unreadable'}`);
+
   let ubId = null;
   const results = {};
   try {
@@ -310,6 +333,9 @@ async function phaseB(uid) {
     const updInput = base(mutationField('update_user_book')?.args.find(a => base(a.type).kind === 'INPUT_OBJECT')?.type);
     const updFields = new Set(((await typeInfo(updInput?.name))?.inputFields || []).map(f => f.name));
     const candidates = [];
+    // RUN 1: review_markdown (String) exists on both inputs, and is what a
+    // myBooks text box would send, so it goes first.
+    if (updFields.has('review_markdown')) candidates.push(['review_markdown (string)', { review_markdown: TEST_REVIEW }]);
     if (updFields.has('review_slate')) {
       if (existingSlate) { const mimic = withText(existingSlate, TEST_REVIEW); if (mimic) candidates.push(['review_slate (shape of the existing review)', { review_slate: mimic }]); }
       candidates.push(['review_slate (array of paragraphs)', { review_slate: [{ type: 'paragraph', children: [{ text: TEST_REVIEW }] }] }]);
@@ -365,6 +391,23 @@ async function phaseB(uid) {
   console.log(`status → Read finishes the open read: ${results.finishOnRead ?? 'unknown'}`);
 }
 
+// Reading journal (RUN 1 found insert/update/delete_reading_journal):
+// Hardcover may log status and progress changes there, and deleting the
+// user_book may not take them along. null = couldn't read.
+let journalsBefore = null;
+async function journalRows(uid, bookId) {
+  const q = await typeInfo('query_root');
+  if (!fieldNames(q).has('reading_journals')) return null;
+  const sel = (await scalarSelection('reading_journals')).filter(f => ['id', 'event', 'action_at', 'privacy_setting_id', 'created_at'].includes(f));
+  const r = await gql(`query($u: Int!, $b: Int!) { reading_journals(where: {user_id: {_eq: $u}, book_id: {_eq: $b}}, order_by: {id: asc}) { ${sel.join(' ')} } }`, { u: uid, b: bookId });
+  if (errs(r)) { console.log(`  reading_journals: ${errs(r)}`); return null; }
+  return r.data.reading_journals;
+}
+async function journalIds(uid, bookId) {
+  const rows = await journalRows(uid, bookId);
+  return rows ? new Set(rows.map(j => j.id)) : null;
+}
+
 async function cleanup(ubId, uid, book) {
   console.log('\n-- 7. cleanup');
   const { row } = await readBack(ubId);
@@ -375,8 +418,22 @@ async function cleanup(ubId, uid, book) {
   const reads = readIds.length ? await gql('query($ids: [Int!]) { user_book_reads(where: {id: {_in: $ids}}) { id } }', { ids: readIds }) : { data: { user_book_reads: [] } };
   const rowsLeft = errs(left) ? null : left.data.user_books.length;
   const readsLeft = errs(reads) ? null : reads.data.user_book_reads.length;
-  console.log(`  left behind: user_books ${rowsLeft ?? errs(left)}, user_book_reads ${readsLeft ?? errs(reads)}`);
-  if (rowsLeft !== 0 || readsLeft !== 0) {
+
+  // Journal entries this run created, if the delete didn't take them.
+  let journalsLeft = null;
+  const journals = await journalRows(uid, book.id);
+  if (journals && journalsBefore) {
+    const mine = journals.filter(j => !journalsBefore.has(j.id));
+    console.log(`  journal entries the test created that outlived delete_user_book: ${mine.length}${mine.length ? ` (${mine.map(j => JSON.stringify(j)).join(' | ')})` : ''}`);
+    for (const j of mine) {
+      const d = await mutate('delete_reading_journal', { $id: j.id });
+      console.log(`  delete_reading_journal(${j.id}) → ${d.err || JSON.stringify(d.out)}`);
+    }
+    const after = await journalIds(uid, book.id);
+    journalsLeft = after ? [...after].filter(id => !journalsBefore.has(id)).length : null;
+  }
+  console.log(`  left behind: user_books ${rowsLeft ?? errs(left)}, user_book_reads ${readsLeft ?? errs(reads)}, reading_journals ${journalsLeft ?? 'unknown'}`);
+  if (rowsLeft !== 0 || readsLeft !== 0 || (journalsLeft ?? 0) !== 0) {
     console.log(`  !!! REMOVE BY HAND on hardcover.app: "${book.title}" (book ${book.id}, user_book ${ubId}). It is private, so the sync won't publish it.`);
     process.exitCode = 1;
   }
