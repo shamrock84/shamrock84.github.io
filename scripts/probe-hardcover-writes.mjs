@@ -89,6 +89,17 @@
 //   - Nothing reached the activity feed (newest activity predates the
 //     test), presumably because the row was private; a public row is
 //     untested.
+// RUN 3 (2026-12-07, SPLIT_TEST; two private books, both deleted): it is
+//   the RATING. On a Currently Reading book at page 10:
+//   - ONLY rating 4 → status 3 (Read), read_count 1, last_read_date today,
+//     the read finished today with progress_pages = the book's pages
+//     (100%); journal: rated + user_book_read_finished.
+//   - ONLY review_markdown → status stays 2, the read untouched (page 10),
+//     review stored (has_review, review HTML, reviewed_at); journal:
+//     reviewed.
+//   So a myBooks review box is safe on a book in progress; a rating
+//   control there must warn that rating finishes the book. Cleanup again
+//   left nothing (journal entries deleted one by one).
 
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
