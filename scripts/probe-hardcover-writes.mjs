@@ -61,6 +61,32 @@
 //   - The existing review's review_slate is a Slate document:
 //     {document: {object, children: [{object, type, data, children:
 //     [{object, text}]}]}}.
+// RUN 2 (2026-12-07, write test; test book 328491, private, deleted):
+//   - insert_user_book with status 2 creates a read by itself (started_at
+//     today, edition_id set) and a `user_book_read_started` journal entry.
+//   - update_user_book_read with ONLY progress_pages KEEPS started_at and
+//     edition_id: partial updates are safe here, contrary to the
+//     audiobookshelf-hardcover-sync changelog. Hardcover computes
+//     `progress` (%) from pages and the edition's page count (10 → 3.24).
+//   - review_markdown works: plain text in, review_raw back verbatim,
+//     `review` back as HTML (<p>…</p>), review_slate built by Hardcover,
+//     has_review true, reviewed_at stamped.
+//   - CAUTION: that same update (rating 4 + review_markdown, nothing else)
+//     moved the Currently Reading book to Read: status_id 3, read_count 1,
+//     last_read_date today, the open read finished with progress_pages
+//     set to the book's 309 (100%). Whether the rating or the review does
+//     it was not separated (one call sent both). So step 6's "finishes the
+//     open read" result below came from step 4; status_id alone on an
+//     already-finished book changed nothing. A page that lets you rate a
+//     book you're still reading must expect it to be marked Read.
+//   - update_user_book with ONLY rating KEEPS the review, status and privacy.
+//   - delete_user_book removes the row and its reads but NOT the reading
+//     journal: 5 entries (read_started, progress_updated, rated, reviewed,
+//     read_finished) outlived it, all private, and delete_reading_journal
+//     removed each. A remove-from-library feature must delete those too.
+//   - Nothing reached the activity feed (newest activity predates the
+//     test), presumably because the row was private; a public row is
+//     untested.
 
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
