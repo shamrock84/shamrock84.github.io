@@ -109,6 +109,12 @@
 //   own Percent mode must convert to pages; myBooks has to as well. The
 //   test then reads the edition's page count and sets pages = 50%, last-1,
 //   last (RUN 5).
+// RUN 5 (2026-12-07, PERCENT_TEST again; one private book, deleted): the
+//   read's edition page count is readable (editions(id) { pages } → 309).
+//   progress_pages 155 → progress 50.16; 308 → 99.68, still Currently
+//   Reading; 309 (the LAST page) → status 3 (Read), finished_at today. So
+//   myBooks converts % to pages of that edition and never sends the last
+//   page (api/_lib/bookupdate.mjs progressPages).
 
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');

@@ -12,7 +12,7 @@
 // Offline: Hardcover is a fake fetch.
 
 import assert from 'node:assert/strict';
-import { validateBookUpdate, updateReadingBook, openRead, pageFields, MAX_REVIEW_CHARS, HARDCOVER_ENDPOINT } from '../api/_lib/bookupdate.mjs';
+import { validateBookUpdate, updateReadingBook, openRead, pageFields, progressPages, MAX_REVIEW_CHARS, HARDCOVER_ENDPOINT } from '../api/_lib/bookupdate.mjs';
 import { HARDCOVER_ENDPOINT as SYNC_ENDPOINT } from './lib/hardcover.mjs';
 import handler from '../api/fam.js';
 import { createToken } from '../api/_lib/auth.mjs';
@@ -29,7 +29,14 @@ for (const f of ['../api/_lib/bookupdate.mjs', '../api/fam.js']) {
   assert.deepEqual(validateBookUpdate({ resource: 'bookupdate', userBookId: 5, pages: 10 }).value, { userBookId: 5, pages: 10 });
   assert.deepEqual(validateBookUpdate({ userBookId: 5, review: '  Good.  ' }).value, { userBookId: 5, review: 'Good.' });
   assert.deepEqual(validateBookUpdate({ userBookId: 5, pages: 0, review: 'x' }).value, { userBookId: 5, pages: 0, review: 'x' });
+  assert.deepEqual(validateBookUpdate({ userBookId: 5, percent: 42.5 }).value, { userBookId: 5, percent: 42.5 });
+  assert.deepEqual(validateBookUpdate({ userBookId: 5, percent: 0 }).value, { userBookId: 5, percent: 0 });
   const bad = [
+    [{ userBookId: 5, pages: 10, percent: 50 }, /not both/],
+    [{ userBookId: 5, percent: 100 }, /under 100/],
+    [{ userBookId: 5, percent: -1 }, /percent/],
+    [{ userBookId: 5, percent: '50' }, /percent/],
+    [{ userBookId: 5, percent: NaN }, /percent/],
     [{ userBookId: 5 }, /Nothing to change/],
     [{ userBookId: 5, rating: 4 }, /Unexpected field.*rating/],
     [{ userBookId: 5, pages: 10, status_id: 3 }, /Unexpected field/],
@@ -44,6 +51,20 @@ for (const f of ['../api/_lib/bookupdate.mjs', '../api/fam.js']) {
     [null, /userBookId/],
   ];
   for (const [body, re] of bad) assert.match(validateBookUpdate(body).error || '', re, JSON.stringify(body)?.slice(0, 60));
+}
+
+// ---- progressPages: percent → pages, never the last page (RUN 5) -----------
+{
+  assert.deepEqual(progressPages({ percent: 50 }, 309), { pages: 155 }, 'RUN 5: 155 of 309 read back as 50.16%');
+  assert.deepEqual(progressPages({ percent: 0 }, 309), { pages: 0 });
+  assert.deepEqual(progressPages({ percent: 99.9 }, 309), { pages: 308 }, 'rounding never reaches the last page');
+  assert.deepEqual(progressPages({ percent: 99.9 }, 1), { pages: 0 });
+  assert.match(progressPages({ percent: 50 }, null).error, /no page count/);
+  assert.match(progressPages({ percent: 50 }, 0).error, /no page count/);
+  assert.deepEqual(progressPages({ pages: 308 }, 309), { pages: 308 });
+  assert.match(progressPages({ pages: 309 }, 309).error, /end of this edition.*mark the book Read/, 'the last page finishes the book');
+  assert.match(progressPages({ pages: 400 }, 309).error, /end of this edition/);
+  assert.deepEqual(progressPages({ pages: 400 }, null), { pages: 400 }, 'no edition count: pages pass as Hardcover would take them');
 }
 
 // ---- openRead / pageFields ---------------------------------------------------
@@ -67,6 +88,7 @@ function fakeHardcover({ row, me = [{ id: 214771 }], mutationError = null } = {}
     calls.push({ query, variables, auth: opt.headers.authorization });
     let data;
     if (query.includes('me {')) data = { me };
+    else if (query.includes('editions(where')) data = { editions: variables.id === 31675283 ? [{ id: 31675283, pages: 309 }] : [] };
     else if (query.includes('update_user_book_read')) {
       const read = current.user_book_reads.find((r) => r.id === variables.id);
       Object.assign(read, variables.o, { progress: (variables.o.progress_pages / 309) * 100 });
@@ -165,6 +187,20 @@ async function refused(row, value, status, re, extra = {}) {
     for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
     Object.assign(process.env, saved);
   }
+}
+
+// ---- percent and the last page, end to end -----------------------------------
+{
+  const withEdition = { ...READING, user_book_reads: [{ ...READING.user_book_reads[0], edition_id: 31675283 }] };
+  const hc = fakeHardcover({ row: withEdition });
+  const out = await updateReadingBook('t', { userBookId: READING.id, percent: 50 }, hc.fetchImpl);
+  const mut = hc.calls.find((c) => c.query.includes('update_user_book_read'));
+  assert.deepEqual(mut.variables, { id: 8100000, o: { progress_pages: 155 } }, 'percent is sent as pages of the read\'s edition, never as `progress`');
+  assert.equal(out.progressPages, 155);
+  let hc2 = await refused(withEdition, { userBookId: READING.id, pages: 309 }, 409, /end of this edition/);
+  assert.ok(!hc2.calls.some((c) => c.query.startsWith('mutation')), 'the last page is never sent');
+  hc2 = await refused(READING, { userBookId: READING.id, percent: 50 }, 409, /no page count/);
+  assert.ok(!hc2.calls.some((c) => c.query.startsWith('mutation')));
 }
 
 console.log('test-books-write: ok');
