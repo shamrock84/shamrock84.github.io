@@ -34,6 +34,8 @@
 //   WRITE_TEST: "true" to run phase B. Anything else: schema only.
 //   SPLIT_TEST: "true" to run the rating-vs-review test (phaseSplit): two
 //     more throwaway private books, deleted the same way.
+//   PERCENT_TEST: "true" to test progress as a PERCENTAGE (phasePercent):
+//     one more throwaway private book, deleted the same way.
 //   TEST_BOOK_ID: optional Hardcover book id for phase B. Default: the most
 //     popular book not on any of the manager's shelves. Refused if the book
 //     is already on a shelf, so a real row is never touched.
@@ -105,6 +107,7 @@ const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
 const WRITE_TEST = String(process.env.WRITE_TEST || '').trim().toLowerCase() === 'true';
 const SPLIT_TEST = String(process.env.SPLIT_TEST || '').trim().toLowerCase() === 'true';
+const PERCENT_TEST = String(process.env.PERCENT_TEST || '').trim().toLowerCase() === 'true';
 const TEST_BOOK_ID = Number(process.env.TEST_BOOK_ID) || null;
 const MIN_GAP_MS = Number(process.env.PROBE_GAP_MS ?? 1100);
 const TEST_REVIEW = 'myBooks write probe: test review, deleted by the same run.';
@@ -510,6 +513,61 @@ async function phaseSplit(uid) {
   for (const v of verdicts) console.log(v);
 }
 
+// ---------- percent test (PERCENT_TEST) ----------
+
+// myBooks wants Hardcover's Page / Percent choice. DatesReadInput has
+// `progress: Float` (RUN 1), never sent until now. On one fresh Currently
+// Reading book (page 10 to start), each step sends ONLY `progress`:
+//   50    → is it kept? does progress_pages follow, stay at 10, or go null?
+//           do started_at / edition_id survive?
+//   33.3  → are fractions kept or rounded?
+//   99    → still Currently Reading?
+//   100   → does 100% alone mark the book Read (as a rating does, RUN 3)?
+// Then the book is deleted, journal entries included.
+async function phasePercent(uid) {
+  console.log('\n=== P. progress as a percentage');
+  const lib = await gql('query($u: Int!) { user_books(where: {user_id: {_eq: $u}}, limit: 1000) { id book_id } }', { u: uid });
+  if (errs(lib)) { console.log(`library: ${errs(lib)}; percent test skipped.`); return; }
+  const shelved = new Set(lib.data.user_books.map(r => r.book_id));
+  const priv = await gql('{ privacy_settings { id setting } }');
+  const privateId = errs(priv) ? null : priv.data.privacy_settings.find(p => /private/i.test(p.setting))?.id;
+  if (!privateId) { console.log('no "private" privacy setting found; percent test skipped.'); return; }
+  const order = fieldNames(await typeInfo('books')).has('users_count') ? ', order_by: {users_count: desc}' : '';
+  const r = await gql(`query($ids: [Int!]) { books(where: {id: {_nin: $ids}, pages: {_gt: 100}}, limit: 1${order}) { id title pages } }`, { ids: [...shelved] });
+  const book = errs(r) ? null : r.data.books.find(b => !shelved.has(b.id));
+  if (!book) { console.log(`picking a test book: ${errs(r) || 'none found'}`); return; }
+  console.log(`test book: ${book.id} "${book.title}" (${book.pages ?? '?'} pages)`);
+  journalsBefore = await journalIds(uid, book.id);
+
+  const lines = [];
+  let ubId = null;
+  try {
+    const ins = await mutate('insert_user_book', { $input: { book_id: book.id, status_id: 2, privacy_setting_id: privateId } });
+    ubId = ins.out?.id ?? null;
+    console.log(`  insert_user_book → ${ins.err || JSON.stringify(ins.out)}`);
+    if (!ubId) return;
+    let { row } = await readBack(ubId);
+    const readId = row?.user_book_reads?.[0]?.id ?? null;
+    if (!readId) { console.log('  no read was created; nothing to test.'); return; }
+    const base0 = await mutate('update_user_book_read', { $id: readId, $input: { progress_pages: 10 } });
+    if (base0.err) console.log(`  baseline page 10 → ${base0.err}`);
+    ({ row } = await readBack(ubId));
+    showRow('baseline (page 10)', row);
+    for (const pct of [50, 33.3, 99, 100]) {
+      const up = await mutate('update_user_book_read', { $id: readId, $input: { progress: pct } });
+      ({ row } = await readBack(ubId));
+      showRow(`after ONLY progress ${pct}`, row);
+      const read = row?.user_book_reads?.find(x => x.id === readId);
+      lines.push(`progress ${pct} → ${up.err ? `ERROR ${up.err}` : `progress ${read?.progress ?? 'null'}, progress_pages ${read?.progress_pages ?? 'null'}, started_at ${read?.started_at ?? 'null'}, edition_id ${read?.edition_id ?? 'null'}, finished_at ${read?.finished_at ?? 'null'}, status_id ${row?.status_id}`}`);
+      if (row?.status_id !== 2) break;
+    }
+  } finally {
+    if (ubId) await cleanup(ubId, uid, book, { quiet: true });
+  }
+  console.log('\n=== percent summary');
+  for (const l of lines) console.log(l);
+}
+
 async function cleanup(ubId, uid, book, { quiet = false } = {}) {
   console.log('\n-- 7. cleanup');
   const { row } = await readBack(ubId);
@@ -574,6 +632,7 @@ async function main() {
   }
 
   if (SPLIT_TEST) await phaseSplit(user.id);
+  if (PERCENT_TEST) await phasePercent(user.id);
   if (WRITE_TEST) await phaseB(user.id);
   else console.log('\nWRITE_TEST is not "true": phase B skipped, nothing was written.');
 }

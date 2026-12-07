@@ -24,6 +24,10 @@ on:
         description: 'Rating vs review: does either alone mark a Currently Reading book Read? (two private throwaway books, deleted)'
         type: boolean
         default: false
+      percent_test:
+        description: 'Progress as a percentage: kept? pages follow? does 100% finish the book? (one private throwaway book, deleted)'
+        type: boolean
+        default: false
       test_book_id:
         description: 'Optional Hardcover book id for the write test (must not be on a shelf)'
         type: string
@@ -58,5 +62,6 @@ jobs:
           HARDCOVER_TOKEN: ${{ secrets.HARDCOVER_TOKEN }}
           WRITE_TEST: ${{ inputs.write_test }}
           SPLIT_TEST: ${{ inputs.split_test }}
+          PERCENT_TEST: ${{ inputs.percent_test }}
           TEST_BOOK_ID: ${{ inputs.test_book_id }}
         run: node scripts/probe-hardcover-writes.mjs
