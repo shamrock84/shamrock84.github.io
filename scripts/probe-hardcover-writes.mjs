@@ -36,6 +36,9 @@
 //     more throwaway private books, deleted the same way.
 //   PERCENT_TEST: "true" to test progress as a PERCENTAGE (phasePercent):
 //     one more throwaway private book, deleted the same way.
+//   ADD_TEST: "true" for the Want to Read add test (phaseAdd): book search,
+//     adding one private throwaway book as Want to Read, adding it again,
+//     and what the activity feed records. Deleted the same way.
 //   TEST_BOOK_ID: optional Hardcover book id for phase B. Default: the most
 //     popular book not on any of the manager's shelves. Refused if the book
 //     is already on a shelf, so a real row is never touched.
@@ -121,6 +124,7 @@ const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, 
 const WRITE_TEST = String(process.env.WRITE_TEST || '').trim().toLowerCase() === 'true';
 const SPLIT_TEST = String(process.env.SPLIT_TEST || '').trim().toLowerCase() === 'true';
 const PERCENT_TEST = String(process.env.PERCENT_TEST || '').trim().toLowerCase() === 'true';
+const ADD_TEST = String(process.env.ADD_TEST || '').trim().toLowerCase() === 'true';
 const TEST_BOOK_ID = Number(process.env.TEST_BOOK_ID) || null;
 const MIN_GAP_MS = Number(process.env.PROBE_GAP_MS ?? 1100);
 const TEST_REVIEW = 'myBooks write probe: test review, deleted by the same run.';
@@ -600,6 +604,145 @@ async function phasePercent(uid) {
   for (const l of lines) console.log(l);
 }
 
+// ---------- add test (ADD_TEST) ----------
+
+// Could myBooks' Want to Read card add a book? Four questions:
+//   1. SEARCH: what does query_root.search take and return, and are the
+//      results good enough to pick a book from (title, author, year,
+//      cover, pages)? Searched by title, by title + author, and by the
+//      test book's own title (where does it rank?).
+//   2. ADD: insert_user_book with status_id 1 (Want to Read), PRIVATE. Is
+//      a read created? What does the row look like?
+//   3. AGAIN: the same insert a second time. Refused, a duplicate row, or
+//      the same row back? (A book already on another shelf is the real
+//      case; the server must not create a second copy.)
+//   4. FEED: read-only. Which activity events the manager's own past
+//      shelving produced (do public Want to Read adds post one?), and the
+//      account's default privacy. Nothing public is written to find out.
+// Everything added is deleted, journal entries included.
+async function phaseAdd(uid) {
+  console.log('\n=== W. Want to Read: search and add');
+
+  // 1. search
+  const q = await typeInfo('query_root');
+  const sField = q?.fields?.find(f => f.name === 'search');
+  if (!sField) console.log('query_root.search: absent');
+  else {
+    console.log(`search(${sField.args.map(a => `${a.name}: ${typeStr(a.type)}`).join(', ')}) → ${typeStr(sField.type)}`);
+    const ret = base(sField.type);
+    const retSel = ret.kind === 'OBJECT' ? (await scalarSelection(ret.name)) : [];
+    console.log(`  ${ret.name} fields: ${retSel.join(', ') || '(scalar)'}`);
+    const argNames = new Set(sField.args.map(a => a.name));
+    const run = async (label, query) => {
+      const vars = { query };
+      const decl = ['$query: String!'];
+      const call = ['query: $query'];
+      if (argNames.has('query_type')) { vars.qt = 'Book'; decl.push('$qt: String'); call.push('query_type: $qt'); }
+      if (argNames.has('per_page')) { vars.pp = 5; decl.push('$pp: Int'); call.push('per_page: $pp'); }
+      const r = await gql(`query(${decl.join(', ')}) { search(${call.join(', ')})${retSel.length ? ` { ${retSel.join(' ')} }` : ''} }`, vars);
+      if (errs(r)) { console.log(`  search "${query}" (${label}): ${errs(r)}`); return null; }
+      const out = r.data.search;
+      const res = out?.results ?? out;
+      const hits = res?.hits || [];
+      console.log(`\n  search "${query}" (${label}): found ${res?.found ?? '?'}, ids ${truncate(out?.ids, 80)}, error ${out?.error ?? 'none'}`);
+      if (hits[0]?.document) console.log(`    document keys: ${Object.keys(hits[0].document).join(', ')}`);
+      for (const h of hits.slice(0, 5)) {
+        const d = h.document || {};
+        console.log(`    ${d.id} "${truncate(d.title, 60)}" by ${truncate(d.author_names ?? d.contributions?.map?.(c => c.author?.name), 60)} · ${d.release_year ?? '?'} · ${d.pages ?? '?'} p · users ${d.users_count ?? '?'} · cover ${d.image?.url ? 'yes' : 'no'}`);
+      }
+      if (!hits.length) console.log(`    raw: ${truncate(res, 400)}`);
+      return hits.map(h => Number(h.document?.id));
+    };
+    await run('title', 'project hail mary');
+    await run('title + author', 'piranesi clarke');
+    await run('author only', 'brandon sanderson');
+  }
+
+  // The throwaway book, as in the other tests.
+  const lib = await gql('query($u: Int!) { user_books(where: {user_id: {_eq: $u}}, limit: 1000) { id book_id status_id } }', { u: uid });
+  if (errs(lib)) { console.log(`library: ${errs(lib)}; add test skipped.`); return; }
+  const shelved = new Set(lib.data.user_books.map(r => r.book_id));
+  const priv = await gql('{ privacy_settings { id setting } }');
+  const privateId = errs(priv) ? null : priv.data.privacy_settings.find(p => /private/i.test(p.setting))?.id;
+  if (!privateId) { console.log('no "private" privacy setting found; add test skipped.'); return; }
+  const order = fieldNames(await typeInfo('books')).has('users_count') ? ', order_by: {users_count: desc}' : '';
+  const br = await gql(`query($ids: [Int!]) { books(where: {id: {_nin: $ids}, pages: {_gt: 100}}, limit: 1${order}) { id title pages } }`, { ids: [...shelved] });
+  const book = errs(br) ? null : br.data.books.find(b => !shelved.has(b.id));
+  if (!book) { console.log(`picking a test book: ${errs(br) || 'none found'}`); return; }
+  console.log(`\ntest book: ${book.id} "${book.title}" (${book.pages ?? '?'} pages)`);
+  if (sField) {
+    const ids = await (async () => {
+      const r = await gql('query($q: String!) { search(query: $q, query_type: "Book", per_page: 10) { results } }', { q: book.title });
+      return errs(r) ? null : (r.data.search?.results?.hits || []).map(h => Number(h.document?.id));
+    })();
+    console.log(`  searching its own title: ${ids ? (ids.includes(book.id) ? `rank ${ids.indexOf(book.id) + 1} of ${ids.length}` : `NOT in the top ${ids.length}`) : 'search failed'}`);
+  }
+  journalsBefore = await journalIds(uid, book.id);
+
+  const lines = [];
+  let ubId = null;
+  const extra = [];
+  try {
+    // 2. add as Want to Read
+    const ins = await mutate('insert_user_book', { $input: { book_id: book.id, status_id: 1, privacy_setting_id: privateId } });
+    ubId = ins.out?.id ?? null;
+    console.log(`  insert_user_book(status 1, private) → ${ins.err || JSON.stringify(ins.out)}`);
+    if (!ubId) { lines.push(`add: FAILED ${ins.err}`); return; }
+    let { row } = await readBack(ubId);
+    showRow('after add', row);
+    lines.push(`add as Want to Read → user_book ${ubId}, status ${row?.status_id}, privacy ${row?.privacy_setting_id}, reads ${row?.user_book_reads?.length ?? '?'}, date_added ${row?.date_added ?? 'null'}`);
+
+    // 3. the same insert again
+    const again = await mutate('insert_user_book', { $input: { book_id: book.id, status_id: 1, privacy_setting_id: privateId } });
+    const rows = await gql('query($u: Int!, $b: Int!) { user_books(where: {user_id: {_eq: $u}, book_id: {_eq: $b}}) { id status_id } }', { u: uid, b: book.id });
+    const all = errs(rows) ? [] : rows.data.user_books;
+    for (const r of all) if (r.id !== ubId) extra.push(r.id);
+    lines.push(`add AGAIN → ${again.err ? `ERROR ${again.err}` : JSON.stringify(again.out)}; rows for the book now: ${errs(rows) || all.length}`);
+
+    // ...and as Read, the other real case (a book already on a shelf).
+    const asRead = await mutate('insert_user_book', { $input: { book_id: book.id, status_id: 3, privacy_setting_id: privateId } });
+    const rows2 = await gql('query($u: Int!, $b: Int!) { user_books(where: {user_id: {_eq: $u}, book_id: {_eq: $b}}) { id status_id } }', { u: uid, b: book.id });
+    const all2 = errs(rows2) ? [] : rows2.data.user_books;
+    for (const r of all2) if (r.id !== ubId && !extra.includes(r.id)) extra.push(r.id);
+    lines.push(`add again as Read (status 3) → ${asRead.err ? `ERROR ${asRead.err}` : JSON.stringify(asRead.out)}; rows now: ${errs(rows2) || JSON.stringify(all2)}`);
+  } finally {
+    for (const id of extra) {
+      const d = await mutate('delete_user_book', { $id: id });
+      console.log(`  delete duplicate user_book ${id} → ${d.err || JSON.stringify(d.out)}`);
+    }
+    if (ubId) await cleanup(ubId, uid, book, { quiet: true });
+  }
+
+  // 4. feed and privacy, read-only
+  const userInfo = await typeInfo('users');
+  const privFields = (userInfo?.fields || []).filter(f => /privacy/i.test(f.name) && ['SCALAR', 'ENUM'].includes(base(f.type).kind)).map(f => f.name);
+  if (privFields.length) {
+    const u = await gql(`query($u: Int!) { users(where: {id: {_eq: $u}}) { ${privFields.join(' ')} } }`, { u: uid });
+    lines.push(`account privacy fields: ${errs(u) || JSON.stringify(u.data.users[0])}`);
+  } else lines.push('account privacy fields: none found on users');
+  const counts = {};
+  for (const r of lib.data.user_books) counts[r.status_id] = (counts[r.status_id] || 0) + 1;
+  lines.push(`library by status: ${JSON.stringify(counts)}`);
+  if (fieldNames(q).has('activities')) {
+    const sel = (await scalarSelection('activities')).filter(f => !/^(data|object)$/.test(f));
+    const a = await gql(`query($u: Int!) { activities(where: {user_id: {_eq: $u}}, order_by: {id: desc}, limit: 200) { ${sel.join(' ')} } }`, { u: uid });
+    if (errs(a)) lines.push(`activities: ${errs(a)}`);
+    else {
+      const acts = a.data.activities;
+      const byEvent = {};
+      for (const x of acts) {
+        const k = `${x.event ?? '?'} (privacy ${x.privacy_setting_id ?? '?'})`;
+        byEvent[k] = (byEvent[k] || 0) + 1;
+      }
+      lines.push(`activities (newest ${acts.length}; fields ${sel.join(', ')}): ${JSON.stringify(byEvent)}`);
+      lines.push(`  newest 3: ${acts.slice(0, 3).map(x => truncate(x, 200)).join(' | ') || '(none)'}`);
+    }
+  } else lines.push('activities: absent');
+
+  console.log('\n=== add summary');
+  for (const l of lines) console.log(l);
+}
+
 async function cleanup(ubId, uid, book, { quiet = false } = {}) {
   console.log('\n-- 7. cleanup');
   const { row } = await readBack(ubId);
@@ -665,6 +808,7 @@ async function main() {
 
   if (SPLIT_TEST) await phaseSplit(user.id);
   if (PERCENT_TEST) await phasePercent(user.id);
+  if (ADD_TEST) await phaseAdd(user.id);
   if (WRITE_TEST) await phaseB(user.id);
   else console.log('\nWRITE_TEST is not "true": phase B skipped, nothing was written.');
 }

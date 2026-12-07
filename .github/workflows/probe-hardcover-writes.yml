@@ -28,6 +28,10 @@ on:
         description: 'Progress as a percentage: kept? pages follow? does 100% finish the book? (one private throwaway book, deleted)'
         type: boolean
         default: false
+      add_test:
+        description: 'Want to Read: search results, add a book (private, deleted), add it twice, what the feed records'
+        type: boolean
+        default: false
       test_book_id:
         description: 'Optional Hardcover book id for the write test (must not be on a shelf)'
         type: string
@@ -63,5 +67,6 @@ jobs:
           WRITE_TEST: ${{ inputs.write_test }}
           SPLIT_TEST: ${{ inputs.split_test }}
           PERCENT_TEST: ${{ inputs.percent_test }}
+          ADD_TEST: ${{ inputs.add_test }}
           TEST_BOOK_ID: ${{ inputs.test_book_id }}
         run: node scripts/probe-hardcover-writes.mjs
