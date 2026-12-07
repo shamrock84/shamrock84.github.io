@@ -36,7 +36,7 @@ export const LIBRARY_QUERY = `query($u: Int!) {
   user_books(where: {user_id: {_eq: $u}}, limit: 1000, order_by: {id: asc}) {
     id status_id rating review review_raw has_review reviewed_at
     date_added last_read_date privacy_setting_id
-    user_book_reads { started_at finished_at finished_at_precision paused_at progress progress_pages }
+    user_book_reads { started_at finished_at finished_at_precision paused_at progress progress_pages edition_id }
     book { id title subtitle slug pages release_year ratings_count image { url } cached_image contributions { author { name } } }
   }
 }`;
@@ -67,7 +67,30 @@ export async function fetchHardcoverLibrary(token, fetchImpl = fetch) {
   const user = Array.isArray(me.me) ? me.me[0] : me.me;
   if (!user?.id) throw new Error('Hardcover returned no user for this token');
   const lib = await hardcoverQuery(token, LIBRARY_QUERY, { u: user.id }, fetchImpl);
-  return { username: user.username, rows: lib.user_books || [] };
+  const rows = lib.user_books || [];
+  const { editionPages, editionError } = await fetchEditionPages(token, rows, fetchImpl);
+  return { username: user.username, rows, editionPages, editionError };
+}
+
+// The page count of the EDITION being read, for Now reading and Paused.
+// It can differ from the book's (Piranesi: 245 for the book, about 271 for
+// the edition read), and it is what Hardcover's progress % is computed
+// from (probe-hardcover-writes.mjs RUN 5: editions(id) { pages }). One extra
+// request per sync. It degrades: a failed lookup leaves editionPages off
+// the records (and is logged), never failing the sync.
+export const EDITION_PAGE_STATUSES = [2, 4];
+export async function fetchEditionPages(token, rows, fetchImpl = fetch) {
+  const ids = [...new Set(rows.filter(r => EDITION_PAGE_STATUSES.includes(r.status_id))
+    .map(r => openReadOf(r)?.edition_id).filter(id => Number.isInteger(id)))];
+  if (!ids.length) return { editionPages: {}, editionError: null };
+  try {
+    const data = await hardcoverQuery(token, 'query($ids: [Int!]) { editions(where: {id: {_in: $ids}}) { id pages } }', { ids }, fetchImpl);
+    const editionPages = {};
+    for (const e of Array.isArray(data.editions) ? data.editions : []) if (Number.isInteger(e?.pages) && e.pages > 0) editionPages[e.id] = e.pages;
+    return { editionPages, editionError: null };
+  } catch (err) {
+    return { editionPages: {}, editionError: err.message };
+  }
 }
 
 const present = v => v !== null && v !== undefined && v !== '';
@@ -112,13 +135,18 @@ export const POPULARITY_SHELVES = ['want', 'reading', 'paused', 'dnf'];
 
 // One row → one book record. Fields that are empty are left out, so the
 // file stays small and the page treats "missing" as one case.
-export function toBookRecord(row) {
+// The read still open: no finish date, the most progress.
+function openReadOf(row) {
+  return (row.user_book_reads || []).filter(r => !present(r.finished_at)).sort((a, b) => (b.progress ?? -1) - (a.progress ?? -1))[0];
+}
+
+export function toBookRecord(row, editionPages = {}) {
   const book = row.book || {};
   const reads = row.user_book_reads || [];
   const lastFinished = latest(reads, 'finished_at');
   const lastStarted = latest(reads, 'started_at');
   // Progress belongs to the read still open: no finish date, most progress.
-  const open = reads.filter(r => !present(r.finished_at)).sort((a, b) => (b.progress ?? -1) - (a.progress ?? -1))[0];
+  const open = openReadOf(row);
   const status = STATUS_KEYS[row.status_id] || `status-${row.status_id}`;
   const record = {
     id: row.id,
@@ -137,6 +165,7 @@ export function toBookRecord(row) {
     finished: lastFinished?.finished_at || row.last_read_date || null,
     progressPct: (status === 'reading' || status === 'paused') && present(open?.progress) ? Math.round(Number(open.progress)) : null,
     progressPages: (status === 'reading' || status === 'paused') && present(open?.progress_pages) ? open.progress_pages : null,
+    editionPages: (status === 'reading' || status === 'paused') ? editionPages[open?.edition_id] ?? null : null,
     review: reviewOf(row),
     popularity: POPULARITY_SHELVES.includes(status) ? roundedPopularity(book.ratings_count) : null,
   };
@@ -146,9 +175,9 @@ export function toBookRecord(row) {
 
 // The whole snapshot body (without updatedAt): public rows only, in a
 // stable order so an unchanged library writes an identical file.
-export function buildBooks(rows) {
+export function buildBooks(rows, editionPages = {}) {
   const publicRows = rows.filter(r => r.privacy_setting_id === PUBLIC_PRIVACY_ID);
-  const books = publicRows.map(toBookRecord).sort((a, b) => a.id - b.id);
+  const books = publicRows.map(r => toBookRecord(r, editionPages)).sort((a, b) => a.id - b.id);
   const counts = {};
   for (const b of books) counts[b.status] = (counts[b.status] || 0) + 1;
   return { counts, hidden: rows.length - publicRows.length, books };

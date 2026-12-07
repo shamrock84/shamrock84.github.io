@@ -208,6 +208,7 @@ async function refused(row, value, status, re, extra = {}) {
   const mut = hc.calls.find((c) => c.query.includes('update_user_book_read'));
   assert.deepEqual(mut.variables, { id: 8100000, o: { progress_pages: 155 } }, 'percent is sent as pages of the read\'s edition, never as `progress`');
   assert.equal(out.progressPages, 155);
+  assert.equal(out.editionPages, 309, 'the edition count rides along for the page');
   let hc2 = await refused(withEdition, { userBookId: READING.id, pages: 309 }, 409, /end of this edition/);
   assert.ok(!hc2.calls.some((c) => c.query.startsWith('mutation')), 'the last page is never sent');
   hc2 = await refused(READING, { userBookId: READING.id, percent: 50 }, 409, /no page count/);

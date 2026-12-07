@@ -141,6 +141,9 @@ const M = ctx.MyBooks;
   assert.equal(M.bookUrl({ slug: 'the-forever-war' }), 'https://hardcover.app/books/the-forever-war');
   assert.equal(M.bookUrl({}), null);
   assert.equal(M.progressLine({ progressPct: 40, progressPages: 100, pages: 250, started: '2026-11-01' }), '40% · page 100 of 250 · started Nov 1, 2026');
+  assert.equal(M.progressLine({ progressPct: 52, progressPages: 141, pages: 245, editionPages: 271 }), '52% · page 141 of 271', 'the edition being read, when known');
+  assert.equal(M.totalPages({ pages: 245 }), 245);
+  assert.equal(M.totalPages({}), null);
 }
 
 // ---- Update form: editPayload sends only what changed ----------------------

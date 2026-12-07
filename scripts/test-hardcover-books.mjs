@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { toBookRecord, roundedPopularity, POPULARITY_SHELVES, LIBRARY_QUERY, buildBooks, serializeBooks, looksTruncated, bareToken, hardcoverQuery, fetchHardcoverLibrary, PUBLIC_PRIVACY_ID } from './lib/hardcover.mjs';
+import { toBookRecord, roundedPopularity, POPULARITY_SHELVES, LIBRARY_QUERY, buildBooks, serializeBooks, looksTruncated, bareToken, hardcoverQuery, fetchHardcoverLibrary, fetchEditionPages, PUBLIC_PRIVACY_ID } from './lib/hardcover.mjs';
 
 const row = (over = {}) => ({
   id: 1, status_id: 3, rating: '4.5', review: null, review_raw: '', has_review: false, reviewed_at: null,
@@ -199,6 +199,39 @@ globalThis.fetch = async (url, opts) => {
   const read = toBookRecord(row({ status_id: 3, book: { ...row().book, ratings_count: 54321 } }));
   assert.ok(!('popularity' in read), 'left off Read');
   assert.ok(!('popularity' in toBookRecord(row({ status_id: 1 }))), 'absent when Hardcover has no count');
+}
+
+// ---- edition page counts: Now reading and Paused, from the open read ------
+// Piranesi showed "52% · page 141 of 245": 245 is the book, ~271 the
+// edition read, and Hardcover's % is computed from the edition.
+{
+  assert.ok(/user_book_reads \{[^}]*\bedition_id\b/.test(LIBRARY_QUERY), 'the query asks for the read\'s edition_id');
+  const reading = row({ status_id: 2, book: { ...row().book, pages: 245 }, user_book_reads: [
+    { finished_at: null, progress: 52, progress_pages: 141, edition_id: 30480426 },
+    { finished_at: '2020-01-01', progress: 100, progress_pages: 245, edition_id: 1 },
+  ] });
+  const r = toBookRecord(reading, { 30480426: 271, 1: 245 });
+  assert.equal(r.editionPages, 271, 'the open read\'s edition');
+  assert.equal(r.pages, 245, 'the book\'s own count stays');
+  assert.ok(!('editionPages' in toBookRecord(reading)), 'absent when unknown');
+  assert.ok(!('editionPages' in toBookRecord(row({ status_id: 3, user_book_reads: [{ finished_at: '2020-01-01', edition_id: 1 }] }), { 1: 245 })), 'only Now reading and Paused');
+  assert.equal(toBookRecord(row({ status_id: 4, user_book_reads: [{ finished_at: null, edition_id: 9 }] }), { 9: 300 }).editionPages, 300, 'Paused too');
+  assert.equal(buildBooks([{ ...reading, privacy_setting_id: 1 }], { 30480426: 271 }).books[0].editionPages, 271);
+
+  const calls = [];
+  const reply = (json) => async (url, opts) => { calls.push(JSON.parse(opts.body)); return { ok: true, status: 200, text: async () => JSON.stringify(json) }; };
+  const rows = [reading, row({ status_id: 4, user_book_reads: [{ finished_at: null, edition_id: 9 }] }), row({ status_id: 3, user_book_reads: [{ finished_at: '2020-01-01', edition_id: 5 }] })];
+  let got = await fetchEditionPages('t', rows, reply({ data: { editions: [{ id: 30480426, pages: 271 }, { id: 9, pages: null }] } }));
+  assert.deepEqual(calls[0].variables, { ids: [30480426, 9] }, 'open reads of Reading/Paused only, once each');
+  assert.deepEqual(got, { editionPages: { 30480426: 271 }, editionError: null }, 'no count → left out');
+  got = await fetchEditionPages('t', rows, reply({ errors: [{ message: 'nope' }] }));
+  assert.deepEqual(got.editionPages, {});
+  assert.match(got.editionError, /nope/, 'a failed lookup degrades, never throws');
+  got = await fetchEditionPages('t', rows, reply({ data: { user_books: [] } }));
+  assert.deepEqual(got, { editionPages: {}, editionError: null }, 'an odd answer is just "no counts"');
+  calls.length = 0;
+  got = await fetchEditionPages('t', [row({ status_id: 3 })], reply({}));
+  assert.equal(calls.length, 0, 'no Reading/Paused book, no request');
 }
 
 console.log('test-hardcover-books: ok');

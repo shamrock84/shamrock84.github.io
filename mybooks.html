@@ -708,10 +708,16 @@ var MyBooks = (function () {
 		return book && book.slug ? 'https://hardcover.app/books/' + encodeURIComponent(book.slug) : null;
 	}
 
+	// "of N" is the edition being read when the sync knows it (editionPages):
+	// Hardcover's % is computed from that, and it can differ from the book's
+	// own count (Piranesi: 245 vs about 271).
+	function totalPages(b) { return b.editionPages || b.pages || null; }
+
 	function progressLine(b) {
 		var parts = [];
+		var total = totalPages(b);
 		if (b.progressPct != null) parts.push(b.progressPct + '%');
-		if (b.progressPages != null) parts.push('page ' + b.progressPages.toLocaleString('en-US') + (b.pages ? ' of ' + b.pages.toLocaleString('en-US') : ''));
+		if (b.progressPages != null) parts.push('page ' + b.progressPages.toLocaleString('en-US') + (total ? ' of ' + total.toLocaleString('en-US') : ''));
 		if (b.started) parts.push('started ' + shortDate(b.started));
 		return parts.join(' · ');
 	}
@@ -771,7 +777,7 @@ var MyBooks = (function () {
 		editPayload: editPayload, mergeBook: mergeBook,
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated,
 		perYear: perYear, sortPopular: sortPopular, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
-		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine,
+		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine, totalPages: totalPages,
 	};
 })();
 if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
@@ -865,7 +871,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			pages.setAttribute('aria-label', pct ? 'Percent done' : 'Page you are on');
 			pages.value = pct ? (b.progressPct != null ? String(b.progressPct) : '') : (b.progressPages != null ? String(b.progressPages) : '');
 			before.textContent = pct ? "You're " : 'Page ';
-			after.textContent = pct ? ' % done' : (b.pages ? ' of ' + b.pages.toLocaleString('en-US') : '');
+			after.textContent = pct ? ' % done' : (M.totalPages(b) ? ' of ' + M.totalPages(b).toLocaleString('en-US') : '');
 		}
 		setMode(mode);
 		var review = el('textarea', { maxlength: '20000', placeholder: 'Write a review (optional)' });

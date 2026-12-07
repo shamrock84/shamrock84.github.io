@@ -37,7 +37,8 @@ try {
   fail(`Hardcover read failed (${err.message}); ${OUT} left as it was. If this says unauthorized, the token has likely expired: make a new one at hardcover.app/account/api and update the HARDCOVER_TOKEN secret.`);
 }
 
-const next = buildBooks(library.rows);
+if (library.editionError) console.log(`::warning::Edition page counts unavailable (${library.editionError}); Now reading shows the book's page count instead.`);
+const next = buildBooks(library.rows, library.editionPages);
 const prevCount = previous?.books?.length || 0;
 if (looksTruncated(prevCount, next.books.length)) {
   fail(`Hardcover returned ${next.books.length} public books, down from ${prevCount}. Refusing to overwrite ${OUT}; check the account and the token.`);
