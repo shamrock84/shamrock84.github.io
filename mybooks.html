@@ -24,8 +24,8 @@
 
 		Logged in, an Admin tab adds the Tasks and Quick Links cards the other
 		small sites have (the last script block; api/fam.js, keys books:*).
-		Logged in, each Now reading book also gets an Update form: pages read
-		and a review, written straight to Hardcover (api/fam.js
+		Logged in, each Now reading book also gets an Update form: progress (as
+		a page or a percentage, like Hardcover) and a review, written straight to Hardcover (api/fam.js
 		resource=bookupdate, api/_lib/bookupdate.mjs). No rating: on a book in
 		progress Hardcover takes a rating as "finished" (probe-hardcover-
 		writes.mjs RUN 3). The page patches its copy and starts a sync.
@@ -195,6 +195,11 @@
 		.book-edit input { width: 6.5rem; }
 		.book-edit textarea { min-height: 6rem; resize: vertical; }
 		.book-edit input:focus-visible, .book-edit textarea:focus-visible, .edit-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+		.mode-toggle { display: flex; align-self: flex-start; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+		.mode-btn { min-height: 34px; padding: 0 1rem; border: none; background: var(--card-bg); color: var(--text); font: inherit; font-size: 0.82rem; cursor: pointer; }
+		.mode-btn + .mode-btn { border-left: 1px solid var(--border); }
+		.mode-btn[aria-pressed="true"] { background: var(--accent); color: #fff; }
+		.mode-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 		.edit-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 		.edit-actions button { min-height: 36px; padding: 0 0.9rem; border-radius: 6px; border: 1px solid var(--border); background: var(--card-bg); color: var(--text); font: inherit; font-size: 0.85rem; cursor: pointer; }
 		.edit-actions button[type="submit"] { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -712,13 +717,22 @@ var MyBooks = (function () {
 	}
 
 	// The Update form → the body for api/fam.js resource=bookupdate, holding
-	// only what changed: { body } or { error }. A blank page box means "leave
-	// it"; a review can't be emptied here (untested on Hardcover's side).
+	// only what changed: { body } or { error }. Progress is pages or a
+	// percentage (`mode`, Hardcover's own Page / Percent choice); the server
+	// turns a percentage into pages of the edition being read, because
+	// Hardcover ignores a bare percentage (probe-hardcover-writes.mjs RUN 4).
+	// 100% and the last page are refused (the server knows the edition's
+	// page count): either would mark the book Read (RUN 5). A blank box means
+	// "leave it"; a review can't be emptied here (untested on Hardcover).
 	var MAX_PAGES = 100000;
-	function editPayload(book, pagesText, reviewText) {
+	function editPayload(book, mode, progressText, reviewText) {
 		var body = { userBookId: book.id };
-		var p = String(pagesText == null ? '' : pagesText).trim();
-		if (p !== '') {
+		var p = String(progressText == null ? '' : progressText).trim();
+		if (p !== '' && mode === 'percent') {
+			if (!/^\d+(\.\d+)?$/.test(p)) return { error: 'Percent must be a number.' };
+			if (Number(p) >= 100) return { error: 'At 100% Hardcover marks the book Read. Finish it in Hardcover.' };
+			if (Number(p) !== book.progressPct) body.percent = Number(p);
+		} else if (p !== '') {
 			if (!/^\d+$/.test(p) || Number(p) > MAX_PAGES) return { error: 'Pages must be a whole number.' };
 			if (Number(p) !== book.progressPages) body.pages = Number(p);
 		}
@@ -726,7 +740,7 @@ var MyBooks = (function () {
 		var had = book.review && book.review.text ? book.review.text.trim() : '';
 		if (!r && had) return { error: 'To delete a review, do it in Hardcover.' };
 		if (r && r !== had) body.review = r;
-		if (body.pages === undefined && body.review === undefined) return { error: 'Nothing changed.' };
+		if (body.pages === undefined && body.percent === undefined && body.review === undefined) return { error: 'Nothing changed.' };
 		return { body: body };
 	}
 
@@ -832,15 +846,36 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		return btn;
 	}
 	function editForm(b, btn) {
-		var pages = el('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', 'aria-label': 'Page you are on' });
-		pages.value = b.progressPages != null ? String(b.progressPages) : '';
+		// Page / Percent, as in Hardcover; the last choice is remembered.
+		var mode = 'pages';
+		try { if (localStorage.getItem('booksProgressMode') === 'percent') mode = 'percent'; } catch (e) { /* pages */ }
+		var pages = el('input', { type: 'text', autocomplete: 'off' });
+		var before = el('span'), after = el('span');
+		var modeBtns = [['pages', 'Page'], ['percent', 'Percent']].map(function (m) {
+			var mb = el('button', { type: 'button', class: 'mode-btn', text: m[1] });
+			mb.addEventListener('click', function () { setMode(m[0]); pages.focus(); });
+			return { id: m[0], node: mb };
+		});
+		function setMode(next) {
+			mode = next;
+			try { localStorage.setItem('booksProgressMode', mode); } catch (e) { /* this form only */ }
+			modeBtns.forEach(function (m) { m.node.setAttribute('aria-pressed', String(m.id === mode)); });
+			var pct = mode === 'percent';
+			pages.setAttribute('inputmode', pct ? 'decimal' : 'numeric');
+			pages.setAttribute('aria-label', pct ? 'Percent done' : 'Page you are on');
+			pages.value = pct ? (b.progressPct != null ? String(b.progressPct) : '') : (b.progressPages != null ? String(b.progressPages) : '');
+			before.textContent = pct ? "You're " : 'Page ';
+			after.textContent = pct ? ' % done' : (b.pages ? ' of ' + b.pages.toLocaleString('en-US') : '');
+		}
+		setMode(mode);
 		var review = el('textarea', { maxlength: '20000', placeholder: 'Write a review (optional)' });
 		review.value = b.review && b.review.text ? b.review.text : '';
 		var msg = el('span', { class: 'edit-msg', role: 'status' });
 		var save = el('button', { type: 'submit', text: 'Save to Hardcover' });
 		var cancel = el('button', { type: 'button', text: 'Cancel' });
 		var form = el('form', { class: 'book-edit' }, [
-			el('label', { class: 'page-line' }, ['Page ', pages, b.pages ? ' of ' + b.pages.toLocaleString('en-US') : '']),
+			el('div', { class: 'mode-toggle', role: 'group', 'aria-label': 'Progress as' }, modeBtns.map(function (m) { return m.node; })),
+			el('label', { class: 'page-line' }, [before, pages, after]),
 			el('label', {}, ['Review', review]),
 			el('div', { class: 'edit-actions' }, [save, cancel, msg]),
 		]);
@@ -848,7 +883,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		form.addEventListener('submit', function (e) {
 			e.preventDefault();
 			var a = auth();
-			var built = M.editPayload(b, pages.value, review.value);
+			var built = M.editPayload(b, mode, pages.value, review.value);
 			msg.className = 'edit-msg';
 			if (built.error) { msg.className = 'edit-msg error'; msg.textContent = built.error; return; }
 			if (!a || !a.loggedIn()) { msg.className = 'edit-msg error'; msg.textContent = 'Log in again to save.'; return; }

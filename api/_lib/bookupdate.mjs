@@ -10,7 +10,15 @@
 //     text in, review_raw back) and leaves the status and the read alone.
 //   - A RATING on a Currently Reading book moves it to Read and finishes the
 //     read at 100%. That is why there is no rating here, and why anything
-//     but pages and review is refused rather than passed through.
+//     but pages, percent and review is refused rather than passed through.
+//   - `progress` (percent) sent alone is accepted and IGNORED (RUN 4):
+//     Hardcover derives it from progress_pages. So a percentage is turned
+//     into pages here, against the open read's EDITION page count (RUN 5:
+//     155 of 309 → 50.16%), as Hardcover's own Percent mode must do.
+//   - The LAST page (progress_pages = the edition's pages) marks the book
+//     Read and finishes the read (RUN 5); last-1 does not. So pages are
+//     refused at or past the edition's count, and a percentage is capped
+//     below it: finishing a book stays a deliberate act in Hardcover.
 // Untested, so not offered: clearing a review (empty text), and a book with
 // no open read (the update is refused with a message; Hardcover's own app
 // handles that case).
@@ -50,27 +58,32 @@ export const MAX_REVIEW_CHARS = 20000;
 // pages/review; nothing else is accepted.
 export function validateBookUpdate(body) {
   const b = body && typeof body === 'object' ? body : {};
-  const extra = Object.keys(b).filter((k) => !['resource', 'userBookId', 'pages', 'review'].includes(k));
-  if (extra.length) return { error: `Unexpected field(s): ${extra.join(', ')}. Only pages and review can be changed here.` };
+  const extra = Object.keys(b).filter((k) => !['resource', 'userBookId', 'pages', 'percent', 'review'].includes(k));
+  if (extra.length) return { error: `Unexpected field(s): ${extra.join(', ')}. Only pages, percent and review can be changed here.` };
+  if (b.pages !== undefined && b.percent !== undefined) return { error: 'Send pages or percent, not both.' };
   if (!Number.isInteger(b.userBookId) || b.userBookId <= 0) return { error: 'userBookId must be a positive whole number.' };
   const value = { userBookId: b.userBookId };
   if (b.pages !== undefined) {
     if (!Number.isInteger(b.pages) || b.pages < 0 || b.pages > MAX_PAGES) return { error: `pages must be a whole number from 0 to ${MAX_PAGES}.` };
     value.pages = b.pages;
   }
+  if (b.percent !== undefined) {
+    if (typeof b.percent !== 'number' || !Number.isFinite(b.percent) || b.percent < 0 || b.percent >= 100) return { error: 'percent must be a number from 0 to under 100 (100% would mark the book Read; finish it in Hardcover).' };
+    value.percent = b.percent;
+  }
   if (b.review !== undefined) {
     if (typeof b.review !== 'string' || !b.review.trim()) return { error: 'review must be non-empty text (clearing a review is done in Hardcover).' };
     if (b.review.length > MAX_REVIEW_CHARS) return { error: `review is longer than ${MAX_REVIEW_CHARS} characters.` };
     value.review = b.review.trim();
   }
-  if (value.pages === undefined && value.review === undefined) return { error: 'Nothing to change: send pages, review, or both.' };
+  if (value.pages === undefined && value.percent === undefined && value.review === undefined) return { error: 'Nothing to change: send pages or percent, a review, or both.' };
   return { value };
 }
 
 const ROW_QUERY = `query($id: Int!, $u: Int!) {
   user_books(where: {id: {_eq: $id}, user_id: {_eq: $u}}) {
     id status_id review_raw has_review reviewed_at
-    user_book_reads { id finished_at progress progress_pages }
+    user_book_reads { id finished_at progress progress_pages edition_id }
   }
 }`;
 
@@ -91,6 +104,19 @@ export function pageFields(row) {
     progressPages: read && read.progress_pages != null ? read.progress_pages : null,
     review: row.has_review && text ? { text, date: row.reviewed_at || null } : null,
   };
+}
+
+// The page to send for { pages } or { percent }, given the edition's page
+// count (null when Hardcover has none): { pages } or { error }. Never the
+// last page, which finishes the book (RUN 5).
+export function progressPages(value, editionPages) {
+  const total = Number.isInteger(editionPages) && editionPages > 0 ? editionPages : null;
+  if (value.percent !== undefined) {
+    if (!total) return { error: "This edition has no page count in Hardcover, so a percentage can't be converted. Use pages instead." };
+    return { pages: Math.min(total - 1, Math.max(0, Math.round((value.percent / 100) * total))) };
+  }
+  if (total && value.pages >= total) return { error: `Page ${value.pages} is the end of this edition (${total} pages): Hardcover would mark the book Read. Finish it in Hardcover instead.` };
+  return { pages: value.pages };
 }
 
 // An answer Hardcover gives as `{ error: "…" }` inside `data` instead of
@@ -114,10 +140,17 @@ export async function updateReadingBook(token, value, fetchImpl = fetch) {
   if (!row) throw fail(404, 'That book is not in your Hardcover library (it may have been removed). Sync and try again.');
   if (row.status_id !== READING_STATUS_ID) throw fail(409, 'That book is no longer Currently Reading in Hardcover. Sync to see where it is now.');
 
-  if (value.pages !== undefined) {
+  if (value.pages !== undefined || value.percent !== undefined) {
     const read = openRead(row);
     if (!read) throw fail(409, 'Hardcover has no open read for this book, so there is no progress to update. Set it in Hardcover once; after that it works here.');
-    const r = await q('mutation($id: Int!, $o: DatesReadInput!) { update_user_book_read(id: $id, object: $o) { id error } }', { id: read.id, o: { progress_pages: value.pages } });
+    let editionPages = null;
+    if (read.edition_id) {
+      const ed = await q('query($id: Int!) { editions(where: {id: {_eq: $id}}) { id pages } }', { id: read.edition_id });
+      editionPages = ed.editions?.[0]?.pages ?? null;
+    }
+    const target = progressPages(value, editionPages);
+    if (target.error) throw fail(409, target.error);
+    const r = await q('mutation($id: Int!, $o: DatesReadInput!) { update_user_book_read(id: $id, object: $o) { id error } }', { id: read.id, o: { progress_pages: target.pages } });
     checkIdResult(r.update_user_book_read, 'the progress update');
   }
   if (value.review !== undefined) {
