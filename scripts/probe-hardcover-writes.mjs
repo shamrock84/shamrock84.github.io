@@ -102,6 +102,13 @@
 //   So a myBooks review box is safe on a book in progress; a rating
 //   control there must warn that rating finishes the book. Cleanup again
 //   left nothing (journal entries deleted one by one).
+// RUN 4 (2026-12-07, PERCENT_TEST; one private book, deleted): sending ONLY
+//   `progress` (50, 33.3, 99, 100) is ACCEPTED (no error) but IGNORED: the
+//   read stayed at progress 3.24 = page 10 of 309, status unchanged, other
+//   fields intact. Hardcover derives `progress` from progress_pages, so its
+//   own Percent mode must convert to pages; myBooks has to as well. The
+//   test then reads the edition's page count and sets pages = 50%, last-1,
+//   last (RUN 5).
 
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
@@ -525,6 +532,7 @@ async function phaseSplit(uid) {
 //   100   → does 100% alone mark the book Read (as a rating does, RUN 3)?
 // Then the book is deleted, journal entries included.
 async function phasePercent(uid) {
+  // (RUN 4 found `progress` ignored; the pages steps below were added after.)
   console.log('\n=== P. progress as a percentage');
   const lib = await gql('query($u: Int!) { user_books(where: {user_id: {_eq: $u}}, limit: 1000) { id book_id } }', { u: uid });
   if (errs(lib)) { console.log(`library: ${errs(lib)}; percent test skipped.`); return; }
@@ -560,6 +568,24 @@ async function phasePercent(uid) {
       const read = row?.user_book_reads?.find(x => x.id === readId);
       lines.push(`progress ${pct} → ${up.err ? `ERROR ${up.err}` : `progress ${read?.progress ?? 'null'}, progress_pages ${read?.progress_pages ?? 'null'}, started_at ${read?.started_at ?? 'null'}, edition_id ${read?.edition_id ?? 'null'}, finished_at ${read?.finished_at ?? 'null'}, status_id ${row?.status_id}`}`);
       if (row?.status_id !== 2) break;
+    }
+
+    // RUN 4: `progress` alone is ignored, so Percent must become pages. Can
+    // the read's edition page count be read, does pages = pct × that give
+    // the percentage back, and does the LAST page mark the book Read?
+    const read0 = row?.user_book_reads?.find(x => x.id === readId);
+    const ed = read0?.edition_id ? await gql('query($id: Int!) { editions(where: {id: {_eq: $id}}) { id pages } }', { id: read0.edition_id }) : null;
+    const edPages = ed && !errs(ed) ? ed.data.editions[0]?.pages ?? null : null;
+    lines.push(`read's edition ${read0?.edition_id ?? 'none'}: pages ${ed ? (errs(ed) || edPages) : 'n/a'} (book pages ${book.pages ?? '?'})`);
+    if (edPages && row?.status_id === 2) {
+      for (const target of [Math.round(edPages * 0.5), edPages - 1, edPages]) {
+        const up = await mutate('update_user_book_read', { $id: readId, $input: { progress_pages: target } });
+        ({ row } = await readBack(ubId));
+        showRow(`after ONLY progress_pages ${target} of ${edPages}`, row);
+        const read = row?.user_book_reads?.find(x => x.id === readId);
+        lines.push(`progress_pages ${target}/${edPages} → ${up.err ? `ERROR ${up.err}` : `progress ${read?.progress ?? 'null'}, finished_at ${read?.finished_at ?? 'null'}, status_id ${row?.status_id}`}`);
+        if (row?.status_id !== 2) break;
+      }
     }
   } finally {
     if (ubId) await cleanup(ubId, uid, book, { quiet: true });
