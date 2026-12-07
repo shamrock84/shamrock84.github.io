@@ -5751,6 +5751,17 @@
 		// Same Vercel deployment, different endpoint: kicks off a fresh GitHub
 		// Actions sync run on demand instead of waiting up to 4 hours.
 		const TRIGGER_SYNC_URL = 'https://shamrock84-github-io.vercel.app/api/trigger-sync';
+		// After a manual sync the page reads the new snapshot from the commit
+		// itself rather than waiting for Pages to republish (see
+		// triggerManualSync). GitHub's API allows 60 unauthenticated reads an
+		// hour per viewer's IP; raw.githubusercontent.com isn't counted, and a
+		// sha-pinned URL can't be served stale.
+		const GH_REPO = 'shamrock84/shamrock84.github.io';
+		const repoFileUrl = (sha, path) => `https://raw.githubusercontent.com/${GH_REPO}/${sha}/${path}`;
+		// The commit the current snapshot was read from, when it came from
+		// GitHub rather than Pages; loadDepthCharts reads the same commit, as
+		// Pages may still serve the previous depth-charts.json.
+		let snapshotCommitSha = null;
 
 		// Lineup-editing pilot: login exchanges the shared site password for a
 		// signed token (stored in localStorage), sent as a Bearer token when
@@ -14806,7 +14817,8 @@
 		function loadDepthCharts() {
 			if (!pageData || pageData.depthCharts || depthChartsLoad || typeof fetch !== 'function') return;
 			const forData = pageData;
-			const load = fetch(`${DEPTH_CHARTS_URL}?t=${Date.now()}`, { cache: 'no-store' })
+			const url = snapshotCommitSha ? repoFileUrl(snapshotCommitSha, DEPTH_CHARTS_URL) : `${DEPTH_CHARTS_URL}?t=${Date.now()}`;
+			const load = fetch(url, { cache: 'no-store' })
 				.then((res) => (res.ok ? res.json() : null))
 				.then((depthCharts) => {
 					if (pageData !== forData || !depthCharts?.teams) {
@@ -20330,15 +20342,24 @@
 			if (currentView === 'waivers') loadWaivers();
 		}
 
-		async function init() {
+		// `fresh` (from triggerManualSync): a snapshot already read from a
+		// commit, with that commit's sha. Without it, read Pages' copy.
+		async function init(fresh) {
 			const statusEl = document.getElementById('status');
 			const updatedEl = document.getElementById('updated');
 
 			try {
-				// Cache-bust so GitHub Pages' CDN can't serve a stale snapshot after a sync.
-				const res = await fetch(`data/rosters.json?t=${Date.now()}`, { cache: 'no-store' });
-				if (!res.ok) throw new Error(`HTTP ${res.status}`);
-				const data = await res.json();
+				let data;
+				if (fresh) {
+					data = fresh.data;
+					snapshotCommitSha = fresh.sha;
+				} else {
+					// Cache-bust so GitHub Pages' CDN can't serve a stale snapshot after a sync.
+					const res = await fetch(`data/rosters.json?t=${Date.now()}`, { cache: 'no-store' });
+					if (!res.ok) throw new Error(`HTTP ${res.status}`);
+					data = await res.json();
+					snapshotCommitSha = null;
+				}
 				pageData = data;
 				depthChartsLoad = null;
 
@@ -20376,13 +20397,23 @@
 		}
 
 		// Kicks off a real GitHub Actions sync run instead of waiting up to 4
-		// hours for the next scheduled one, then polls the committed JSON for
-		// a fresh generatedAt so the page updates itself once it lands (the
-		// run + a GitHub Pages rebuild typically take under a minute).
+		// hours for the next scheduled one, then polls for a fresh generatedAt
+		// so the page updates itself once it lands. Each tick first asks
+		// GitHub's API for a commit to data/rosters.json since the click and,
+		// if there is one, reads the file pinned to that commit from
+		// raw.githubusercontent.com: that shows the new data as soon as the
+		// sync pushes, instead of after Pages' deploy (1.5-3 minutes more,
+		// most of it re-testing this page). Every tick also still polls Pages'
+		// copy, which is the only route once GitHub's API has failed a few
+		// times or the per-sync budget of API reads is spent, so a rate limit
+		// or outage costs speed, never the update. Ordinary page loads always
+		// read Pages; this route is only for the minutes after a sync.
 		async function triggerManualSync() {
 			const updatedEl = document.getElementById('updated');
 			const syncBtn = document.getElementById('sync-btn');
 			const previousGeneratedAt = pageData?.generatedAt;
+			// 30s of slack for the viewer's clock against GitHub's.
+			const since = new Date(Date.now() - 30000).toISOString();
 
 			syncBtn.disabled = true;
 			syncBtn.classList.add('spinning');
@@ -20424,24 +20455,55 @@
 				// live. 48 attempts * 10s = 8 min gives that headroom instead of
 				// giving up while the deploy is still running.
 				const maxAttempts = 48;
+				// About 20 reads covers a long sync and leaves most of the
+				// viewer's 60 an hour for the next one.
+				let ghReads = 0;
+				let ghFailures = 0;
+				const applyFresh = async (fresh) => {
+					clearInterval(syncPollTimer);
+					syncPollTimer = null;
+					await init(fresh);
+					syncBtn.disabled = false;
+					syncBtn.classList.remove('spinning');
+				};
 				syncPollTimer = setInterval(async () => {
 					attempts++;
+					if (ghReads < 20 && ghFailures < 3) {
+						ghReads++;
+						try {
+							const listRes = await fetch(`https://api.github.com/repos/${GH_REPO}/commits?path=data/rosters.json&since=${encodeURIComponent(since)}&per_page=1`, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } });
+							if (!listRes.ok) throw new Error(`GitHub ${listRes.status}`);
+							const sha = (await listRes.json())[0]?.sha;
+							if (sha) {
+								const fileRes = await fetch(repoFileUrl(sha, 'data/rosters.json'), { cache: 'no-store' });
+								if (!fileRes.ok) throw new Error(`GitHub ${fileRes.status}`);
+								const data = await fileRes.json();
+								if (!syncPollTimer) return;
+								if (data.generatedAt && data.generatedAt !== previousGeneratedAt) {
+									await applyFresh({ data, sha });
+									return;
+								}
+							}
+						} catch {
+							ghFailures++;
+						}
+					}
+					if (!syncPollTimer) return;
 					try {
 						const checkRes = await fetch(`data/rosters.json?t=${Date.now()}`, { cache: 'no-store' });
 						if (checkRes.ok) {
 							const fresh = await checkRes.json();
-							if (fresh.generatedAt && fresh.generatedAt !== previousGeneratedAt) {
-								clearInterval(syncPollTimer);
-								syncPollTimer = null;
-								await init();
-								syncBtn.disabled = false;
-								syncBtn.classList.remove('spinning');
+							if (fresh.generatedAt && fresh.generatedAt !== previousGeneratedAt && syncPollTimer) {
+								await applyFresh(null);
 								return;
 							}
 						}
 					} catch {
 						// Transient fetch hiccup — just keep polling until maxAttempts.
 					}
+					// A slow tick can overlap the next one; whichever applied
+					// the new snapshot has already stopped the timer.
+					if (!syncPollTimer) return;
 					if (attempts >= maxAttempts) {
 						clearInterval(syncPollTimer);
 						syncPollTimer = null;

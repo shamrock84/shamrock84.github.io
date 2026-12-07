@@ -1192,6 +1192,8 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	// Public, unauthenticated reads (60 an hour per viewer's IP; a sync spends
 	// about a dozen): the run's outcome, and whether it committed a new file.
 	const GH_API = 'https://api.github.com/repos/shamrock84/shamrock84.github.io';
+	// A file as committed at `sha`. Not API-rate-limited.
+	const repoFileUrl = (sha, path) => `https://raw.githubusercontent.com/shamrock84/shamrock84.github.io/${sha}/${path}`;
 	const AUTH_TOKEN_KEY = 'mflAuthToken';
 	const TAB_KEY = 'booksTab';
 
@@ -1941,8 +1943,13 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	// out). Unlike myFFL's button it can't just wait for the data file to
 	// change: the sync writes nothing when the library hasn't changed, so that
 	// wait would always time out. It watches the run instead, and once it has
-	// succeeded asks whether data/books.json got a commit since the click. Only
-	// then does it wait for Pages to publish the file (a few minutes).
+	// succeeded asks whether data/books.json got a commit since the click. If
+	// so it reads the file pinned to that commit from raw.githubusercontent.com
+	// (public repo, CORS open, gzipped; a sha-pinned URL can't be served stale),
+	// so the new data shows about 20s after the click instead of after Pages'
+	// 1.5-3 minute deploy. Only if that read fails does it wait for Pages.
+	// Page loads still read Pages: this route is only for the moment after a
+	// sync, so a GitHub outage or rate limit never touches an ordinary visit.
 	const syncBtn = document.getElementById('sync-btn');
 	const updatedEl = document.getElementById('subtitle');
 	let syncing = false;
@@ -2008,7 +2015,23 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				setTimeout(() => { if (!syncing) updatedEl.textContent = restore; }, 6000);
 				return;
 			}
-			// 3. Wait for Pages to publish the new file, then re-render.
+			// 3. Read the file as that commit wrote it (see above). Falls
+			//    through to waiting for Pages if the read fails.
+			const sha = Array.isArray(commits) && commits[0] && commits[0].sha;
+			if (sha) {
+				try {
+					const r = await fetch(repoFileUrl(sha, 'data/books.json'), { cache: 'no-store' });
+					if (r.ok) {
+						const fresh = await r.json();
+						if (fresh.updatedAt && fresh.updatedAt !== before) {
+							window.myBooksRender(fresh);
+							finish(updatedEl.textContent);
+							return;
+						}
+					}
+				} catch (e) { /* wait for Pages below */ }
+			}
+			// 4. Wait for Pages to publish the new file, then re-render.
 			updatedEl.textContent = 'Publishing…';
 			for (let i = 0; i < 36; i++) {
 				await sleep(10000);
