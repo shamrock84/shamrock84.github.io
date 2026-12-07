@@ -18,6 +18,10 @@
 // Tasks and Quick Links are `?resource=bookstasks` / `?resource=booksquicklinks`,
 // keys `books:*`, with the same gating (quick-links GET public, the rest
 // login-gated). Its reading data is not here: that is data/books.json.
+// One myBooks write does go through here: `POST resource=bookupdate`
+// ({ userBookId, pages?, review? }), login-gated, sets progress and the review
+// of a Currently Reading book straight on Hardcover (api/_lib/bookupdate.mjs;
+// HARDCOVER_TOKEN Vercel variable, 503 when unset). No store involved.
 //
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
 // code and cache rules, but the token is the FISH_PHOTOS_ALBUM Vercel variable
@@ -57,6 +61,7 @@ import { fetchCalendar, monthWindow } from './_lib/calendarfeed.mjs';
 import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLinks } from './vikings.js';
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
+import { validateBookUpdate, updateReadingBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
 // would show each page the other's tasks and toolbar.
@@ -299,6 +304,41 @@ async function handleStoreResource(req, res, resource) {
   }
 }
 
+// myBooks → Hardcover (api/_lib/bookupdate.mjs). POST only; the login is
+// checked before anything reaches Hardcover, then the body is validated.
+async function handleBookUpdate(req, res, fetchFn) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'bookupdate is POST only.' });
+    return;
+  }
+  if (!process.env.SESSION_SECRET) {
+    res.status(500).json({ error: 'SESSION_SECRET is not configured on this deployment.' });
+    return;
+  }
+  if (!bearerOk(req)) {
+    res.status(401).json({ error: 'Log in again — your session has expired or is invalid.' });
+    return;
+  }
+  const token = process.env.HARDCOVER_TOKEN;
+  if (!token) {
+    res.status(503).json({ error: 'HARDCOVER_TOKEN is not configured on this deployment.' });
+    return;
+  }
+  const { value, error } = validateBookUpdate(req.body);
+  if (error) {
+    res.status(400).json({ error: `Nothing was saved — ${error}` });
+    return;
+  }
+  try {
+    const book = await updateReadingBook(token, value, fetchFn);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ book });
+  } catch (err) {
+    // The token never appears in a message (it travels only in a header).
+    res.status(err.status || 502).json({ error: err.status ? err.message : `Couldn't save to Hardcover: ${err.message}` });
+  }
+}
+
 export default async function handler(req, res, fetchFn = fetch) {
   if (applyCors(req, res, { methods: 'GET, POST, OPTIONS', headers: 'Content-Type, Authorization' })) return;
   if (req.method !== 'GET' && req.method !== 'POST') {
@@ -324,6 +364,10 @@ export default async function handler(req, res, fetchFn = fetch) {
       return;
     }
     await handleFeed(res, { name: `calendar:${win.month}`, envVar: 'FAM_CALENDAR_ICS', what: 'calendar', load: (url) => fetchCalendar(url, fetchFn, win).then((cal) => ({ ...cal, month: win.month })) });
+    return;
+  }
+  if (resource === 'bookupdate') {
+    await handleBookUpdate(req, res, fetchFn);
     return;
   }
   // Only the store resources exist here; anything else is a mistake.
