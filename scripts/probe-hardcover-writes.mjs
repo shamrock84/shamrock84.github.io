@@ -32,6 +32,8 @@
 // Inputs (env):
 //   HARDCOVER_TOKEN: as for probe-hardcover.mjs (with or without "Bearer ").
 //   WRITE_TEST: "true" to run phase B. Anything else: schema only.
+//   SPLIT_TEST: "true" to run the rating-vs-review test (phaseSplit): two
+//     more throwaway private books, deleted the same way.
 //   TEST_BOOK_ID: optional Hardcover book id for phase B. Default: the most
 //     popular book not on any of the manager's shelves. Refused if the book
 //     is already on a shelf, so a real row is never touched.
@@ -91,6 +93,7 @@
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
 const WRITE_TEST = String(process.env.WRITE_TEST || '').trim().toLowerCase() === 'true';
+const SPLIT_TEST = String(process.env.SPLIT_TEST || '').trim().toLowerCase() === 'true';
 const TEST_BOOK_ID = Number(process.env.TEST_BOOK_ID) || null;
 const MIN_GAP_MS = Number(process.env.PROBE_GAP_MS ?? 1100);
 const TEST_REVIEW = 'myBooks write probe: test review, deleted by the same run.';
@@ -434,7 +437,69 @@ async function journalIds(uid, bookId) {
   return rows ? new Set(rows.map(j => j.id)) : null;
 }
 
-async function cleanup(ubId, uid, book) {
+// ---------- split test (SPLIT_TEST) ----------
+
+// RUN 2 sent rating + review in one call and the Currently Reading book
+// came back Read. This separates them: two fresh throwaway books, each
+// added as Currently Reading at page 10, one given ONLY a rating, the
+// other ONLY a review. Each is deleted (journal entries included) before
+// the next starts.
+async function phaseSplit(uid) {
+  console.log('\n=== S. rating vs review on a Currently Reading book');
+  const lib = await gql('query($u: Int!) { user_books(where: {user_id: {_eq: $u}}, limit: 1000) { id book_id } }', { u: uid });
+  if (errs(lib)) { console.log(`library: ${errs(lib)}; split test skipped.`); return; }
+  const shelved = new Set(lib.data.user_books.map(r => r.book_id));
+  const priv = await gql('{ privacy_settings { id setting } }');
+  const privateId = errs(priv) ? null : priv.data.privacy_settings.find(p => /private/i.test(p.setting))?.id;
+  if (!privateId) { console.log('no "private" privacy setting found; split test skipped.'); return; }
+  const order = fieldNames(await typeInfo('books')).has('users_count') ? ', order_by: {users_count: desc}' : '';
+  const r = await gql(`query($ids: [Int!]) { books(where: {id: {_nin: $ids}, pages: {_gt: 100}}, limit: 2${order}) { id title pages } }`, { ids: [...shelved] });
+  const books = errs(r) ? [] : r.data.books.filter(b => !shelved.has(b.id));
+  if (books.length < 2) { console.log(`picking two test books: ${errs(r) || `found ${books.length}`}`); return; }
+
+  const cases = [
+    ['rating only', { rating: 4 }],
+    ['review only', { review_markdown: TEST_REVIEW }],
+  ];
+  const verdicts = [];
+  for (const [i, [label, input]] of cases.entries()) {
+    const book = books[i];
+    console.log(`\n-- ${label}: book ${book.id} "${book.title}" (${book.pages ?? '?'} pages)`);
+    journalsBefore = await journalIds(uid, book.id);
+    let ubId = null;
+    try {
+      const ins = await mutate('insert_user_book', { $input: { book_id: book.id, status_id: 2, privacy_setting_id: privateId } });
+      ubId = ins.out?.id ?? null;
+      if (!ubId) {
+        const f = await gql('query($u: Int!, $b: Int!) { user_books(where: {user_id: {_eq: $u}, book_id: {_eq: $b}}) { id } }', { u: uid, b: book.id });
+        ubId = errs(f) ? null : f.data.user_books[0]?.id ?? null;
+      }
+      console.log(`  insert_user_book → ${ins.err || JSON.stringify(ins.out)}`);
+      if (!ubId) { verdicts.push(`${label}: not tested (insert failed)`); continue; }
+      let { row } = await readBack(ubId);
+      const readId = row?.user_book_reads?.[0]?.id ?? null;
+      if (readId) {
+        const up = await mutate('update_user_book_read', { $id: readId, $input: { progress_pages: 10 } });
+        if (up.err) console.log(`  progress 10 → ${up.err}`);
+      }
+      ({ row } = await readBack(ubId));
+      showRow('before', row);
+      const up = await mutate('update_user_book', { $id: ubId, $input: input });
+      console.log(`  update_user_book(${JSON.stringify(input)}) → ${up.err || JSON.stringify(up.out)}`);
+      ({ row } = await readBack(ubId));
+      showRow('after', row);
+      const read = row?.user_book_reads?.find(x => x.id === readId) || row?.user_book_reads?.[0];
+      if (up.err || !row) verdicts.push(`${label}: not tested (${up.err || 'row not found'})`);
+      else verdicts.push(`${label}: status ${row.status_id === 3 ? 'MOVED TO Read' : `stayed ${row.status_id}`}, read finished_at ${read?.finished_at ?? 'null'}, progress_pages ${read?.progress_pages ?? 'null'}`);
+    } finally {
+      if (ubId) await cleanup(ubId, uid, book, { quiet: true });
+    }
+  }
+  console.log('\n=== split summary');
+  for (const v of verdicts) console.log(v);
+}
+
+async function cleanup(ubId, uid, book, { quiet = false } = {}) {
   console.log('\n-- 7. cleanup');
   const { row } = await readBack(ubId);
   const readIds = (row?.user_book_reads || []).map(x => x.id);
@@ -465,6 +530,7 @@ async function cleanup(ubId, uid, book) {
   }
 
   // Did the test reach the activity feed?
+  if (quiet) return;
   const q = await typeInfo('query_root');
   if (fieldNames(q).has('activities')) {
     const sel = (await scalarSelection('activities')).filter(f => !/^(data|object)$/.test(f));
@@ -496,6 +562,7 @@ async function main() {
     console.log(`existing review: ${errs(r) || (row ? `review_slate shape ${truncate(shapeOf(existingSlate), 400)}; spoilers ${row.review_has_spoilers ?? '-'}` : 'none in the library')}`);
   }
 
+  if (SPLIT_TEST) await phaseSplit(user.id);
   if (WRITE_TEST) await phaseB(user.id);
   else console.log('\nWRITE_TEST is not "true": phase B skipped, nothing was written.');
 }
