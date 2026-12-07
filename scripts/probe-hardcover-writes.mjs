@@ -1,0 +1,420 @@
+// Can myBooks WRITE to Hardcover: post a review, rate a book, record
+// reading progress? Answers it against the live API, which the sandbox this
+// repo is edited from can't reach, so this runs on Actions
+// (probe-hardcover-writes.yml).
+//
+// Two phases:
+//   A. Schema (always; read-only). Introspects every user_book* mutation:
+//      argument names and types, input fields, return fields. Also prints
+//      the SHAPE of the one review already in the library (text replaced,
+//      nothing of the review itself is printed), so a write can mimic it.
+//   B. Write test (only with WRITE_TEST=true). On a throwaway book that is
+//      NOT on any shelf, added as PRIVATE (so the sync, which keeps only
+//      privacy_setting_id 1, can never publish it), it:
+//        1. adds the book as Currently Reading. Does that create a read?
+//        2. adds/uses a read with started_at = today, progress_pages 10;
+//        3. updates the read with ONLY progress_pages 20, the null-overwrite
+//           question: a third-party changelog (audiobookshelf-hardcover-
+//           sync v2.0.1) says update_user_book_read NULLs every field left
+//           out. If started_at survives, partial updates are safe;
+//        4. sets a rating and a review, trying the review shapes the schema
+//           offers, and reads back review_raw / has_review;
+//        5. updates the user_book with ONLY a rating: does the review, the
+//           status or the privacy survive (null-overwrite on user_book)?
+//        6. moves it to Read with ONLY status_id: does Hardcover finish the
+//           open read (finished_at) by itself?
+//        7. deletes the user_book (always, in `finally`) and checks the row
+//           and its reads are gone. Anything left is printed as REMOVE BY
+//           HAND and the run fails.
+//      It then lists the newest few activity-feed rows, if the schema has
+//      them, to show whether the test left a trace on the profile.
+//
+// Inputs (env):
+//   HARDCOVER_TOKEN: as for probe-hardcover.mjs (with or without "Bearer ").
+//   WRITE_TEST: "true" to run phase B. Anything else: schema only.
+//   TEST_BOOK_ID: optional Hardcover book id for phase B. Default: the most
+//     popular book not on any of the manager's shelves. Refused if the book
+//     is already on a shelf, so a real row is never touched.
+//
+// Pacing as in probe-hardcover.mjs: requests start >= 1.1s apart (burst 10,
+// 60/min, 5000/day). About 15 requests for A, about 30 more for B.
+//
+// Output goes to the Actions log, which is public if the repository is:
+// field names, the test book's title, and the test's own values.
+//
+// No runs yet.
+
+const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
+const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
+const WRITE_TEST = String(process.env.WRITE_TEST || '').trim().toLowerCase() === 'true';
+const TEST_BOOK_ID = Number(process.env.TEST_BOOK_ID) || null;
+const MIN_GAP_MS = Number(process.env.PROBE_GAP_MS ?? 1100);
+const TEST_REVIEW = 'myBooks write probe: test review, deleted by the same run.';
+const today = new Date().toISOString().slice(0, 10);
+
+const truncate = (s, n = 160) => {
+  const str = typeof s === 'string' ? s : JSON.stringify(s);
+  return str && str.length > n ? `${str.slice(0, n)}…` : str;
+};
+
+// ---------- GraphQL ----------
+
+let lastStart = 0;
+async function gql(query, variables = {}) {
+  const wait = lastStart + MIN_GAP_MS - Date.now();
+  if (wait > 0) await new Promise(r => setTimeout(r, wait));
+  lastStart = Date.now();
+  try {
+    const res = await fetch(ENDPOINT, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'user-agent': 'personal-site-probe/1.0' },
+      body: JSON.stringify({ query, variables }),
+    });
+    const text = await res.text();
+    try { return { status: res.status, ...JSON.parse(text) }; } catch { return { status: res.status, nonJson: text.slice(0, 300) }; }
+  } catch (err) {
+    return { transport: err.cause?.message || err.message };
+  }
+}
+const errs = r => {
+  if (r.transport) return `transport: ${r.transport}`;
+  if (r.nonJson) return `HTTP ${r.status}, not JSON: ${r.nonJson}`;
+  if (r.errors) return `HTTP ${r.status}: ${r.errors.map(e => e.message).join(' | ')}`;
+  if (!r.data) return `HTTP ${r.status}, no data: ${truncate(r, 300)}`;
+  return null;
+};
+
+// ---------- introspection ----------
+
+const TYPE_REF = 'kind name ofType { kind name ofType { kind name ofType { kind name } } }';
+const typeCache = new Map();
+async function typeInfo(name) {
+  if (!name) return null;
+  if (typeCache.has(name)) return typeCache.get(name);
+  const r = await gql(`query($n: String!) { __type(name: $n) { kind name
+    fields { name args { name type { ${TYPE_REF} } } type { ${TYPE_REF} } }
+    inputFields { name type { ${TYPE_REF} } } } }`, { n: name });
+  const info = errs(r) ? { error: errs(r) } : (r.data.__type || { error: 'no such type' });
+  typeCache.set(name, info);
+  return info;
+}
+// `Int!`, `[String!]`, as a variable declaration needs it.
+const typeStr = t => (!t ? '?' : t.kind === 'NON_NULL' ? `${typeStr(t.ofType)}!` : t.kind === 'LIST' ? `[${typeStr(t.ofType)}]` : t.name);
+const base = t => (t?.ofType ? base(t.ofType) : t);
+const fieldNames = info => new Set((info?.fields || []).map(f => f.name));
+
+// The scalar fields of a type, for a selection set (no subfields needed).
+async function scalarSelection(name) {
+  const info = await typeInfo(name);
+  return (info?.fields || [])
+    .filter(f => ['SCALAR', 'ENUM'].includes(base(f.type).kind) && !f.args.some(a => a.type.kind === 'NON_NULL'))
+    .map(f => f.name);
+}
+
+let mutationRoot = null;
+const mutationField = name => mutationRoot?.fields?.find(f => f.name === name);
+
+// Calls a mutation by name with { argName: value }, declaring each
+// variable with the schema's own type so nothing is guessed. Argument
+// NAMES are not guessed either: `$id` goes to the one scalar argument and
+// `$input` to the one input-object argument, whatever they are called
+// (e.g. update_user_book(id, object), insert_user_book_read(user_book_id,
+// user_book_read)).
+async function mutate(name, given) {
+  const field = mutationField(name);
+  if (!field) return { err: `mutation ${name} absent` };
+  const values = { ...given };
+  for (const [key, kind] of [['$id', 'SCALAR'], ['$input', 'INPUT_OBJECT']]) {
+    if (!(key in values)) continue;
+    const args = field.args.filter(a => base(a.type).kind === kind);
+    if (args.length !== 1) return { err: `${name}: expected one ${kind} argument, found ${args.map(a => a.name).join(', ') || 'none'}` };
+    values[args[0].name] = values[key];
+    delete values[key];
+  }
+  const used = field.args.filter(a => a.name in values);
+  const missing = field.args.filter(a => a.type.kind === 'NON_NULL' && !(a.name in values)).map(a => a.name);
+  if (missing.length) return { err: `${name} needs ${missing.join(', ')}` };
+  const ret = base(field.type);
+  const sel = ret.kind === 'OBJECT' ? ` { ${(await scalarSelection(ret.name)).join(' ') || '__typename'} }` : '';
+  const decl = used.length ? `(${used.map(a => `$${a.name}: ${typeStr(a.type)}`).join(', ')})` : '';
+  const call = used.length ? `(${used.map(a => `${a.name}: $${a.name}`).join(', ')})` : '';
+  const r = await gql(`mutation${decl} { ${name}${call}${sel} }`, values);
+  if (errs(r)) return { err: errs(r) };
+  const out = r.data[name];
+  // Hardcover's *IdType returns carry an `error` string instead of failing.
+  if (out && typeof out === 'object' && out.error) return { err: `${name} returned error: ${out.error}`, out };
+  return { out };
+}
+
+// ---------- shapes ----------
+
+// Structure of a JSON value with every string replaced, so a review's
+// shape can be printed without its words.
+function shapeOf(v, depth = 0) {
+  if (depth > 6) return '…';
+  if (Array.isArray(v)) return v.slice(0, 2).map(x => shapeOf(x, depth + 1)).concat(v.length > 2 ? [`…+${v.length - 2}`] : []);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shapeOf(x, depth + 1)]));
+  return typeof v === 'string' ? '<str>' : v;
+}
+// The same structure with the first `text` leaf set to `text` and every
+// other string leaf under a `text` key emptied.
+function withText(v, text) {
+  let done = false;
+  const walk = x => {
+    if (Array.isArray(x)) return x.map(walk);
+    if (x && typeof x === 'object') {
+      return Object.fromEntries(Object.entries(x).map(([k, y]) => {
+        if (k === 'text' && typeof y === 'string') { const t = done ? '' : text; done = true; return [k, t]; }
+        return [k, walk(y)];
+      }));
+    }
+    return x;
+  };
+  const out = walk(v);
+  return done ? out : null;
+}
+
+// ---------- phase A ----------
+
+const USER_BOOK_WANT = ['id', 'book_id', 'status_id', 'privacy_setting_id', 'rating', 'review', 'review_raw', 'review_slate', 'review_has_spoilers', 'has_review', 'reviewed_at', 'date_added', 'first_started_reading_date', 'last_read_date', 'read_count', 'updated_at'];
+const READ_WANT = ['id', 'started_at', 'finished_at', 'paused_at', 'progress', 'progress_pages', 'progress_seconds', 'edition_id'];
+let ubFields = [], readFields = [];
+
+async function phaseA() {
+  console.log('\n=== A. write mutations (introspection only)');
+  mutationRoot = await typeInfo('mutation_root');
+  if (mutationRoot?.error) { console.log(`mutation_root: ${mutationRoot.error}`); return false; }
+  const names = mutationRoot.fields.map(f => f.name);
+  const relevant = names.filter(n => /user_book|review|reading_journal|list_book/i.test(n));
+  console.log(`mutation_root: ${names.length} mutations; relevant: ${relevant.join(', ') || '(none)'}`);
+  const inputsShown = new Set();
+  for (const n of relevant) {
+    const f = mutationField(n);
+    console.log(`\n${n}(${f.args.map(a => `${a.name}: ${typeStr(a.type)}`).join(', ')}) → ${typeStr(f.type)}`);
+    const ret = base(f.type);
+    if (ret.kind === 'OBJECT') console.log(`  returns ${ret.name} { ${(await typeInfo(ret.name))?.fields?.map(x => `${x.name}: ${typeStr(x.type)}`).join(', ')} }`);
+    for (const a of f.args) {
+      const t = base(a.type);
+      if (t.kind !== 'INPUT_OBJECT' || inputsShown.has(t.name)) continue;
+      inputsShown.add(t.name);
+      const info = await typeInfo(t.name);
+      console.log(`  input ${t.name}: ${info?.error || info.inputFields.map(x => `${x.name}: ${typeStr(x.type)}`).join(', ')}`);
+    }
+  }
+
+  const ub = await typeInfo('user_books');
+  const rd = await typeInfo('user_book_reads');
+  ubFields = USER_BOOK_WANT.filter(f => fieldNames(ub).has(f));
+  readFields = READ_WANT.filter(f => fieldNames(rd).has(f));
+  console.log(`\nreadable on user_books: ${ubFields.join(', ')}`);
+  console.log(`readable on user_book_reads: ${readFields.join(', ')}`);
+  const priv = await gql('{ privacy_settings { id setting } }');
+  console.log(`privacy_settings: ${errs(priv) || JSON.stringify(priv.data.privacy_settings)}`);
+  return true;
+}
+
+// ---------- phase B ----------
+
+async function readBack(ubId) {
+  const r = await gql(`query($id: Int!) { user_books(where: {id: {_eq: $id}}) { ${ubFields.join(' ')} user_book_reads { ${readFields.join(' ')} } } }`, { id: ubId });
+  if (errs(r)) return { err: errs(r) };
+  return { row: r.data.user_books[0] || null };
+}
+const showRow = (label, row) => {
+  if (!row) { console.log(`  ${label}: (row not found)`); return; }
+  const { user_book_reads: reads = [], review_slate, ...rest } = row;
+  const slate = review_slate === undefined ? '' : `, review_slate shape ${truncate(shapeOf(review_slate), 200)}`;
+  console.log(`  ${label}: ${JSON.stringify(rest)}${slate}`);
+  console.log(`    reads (${reads.length}): ${reads.map(x => JSON.stringify(x)).join(' | ') || '-'}`);
+};
+
+async function phaseB(uid) {
+  console.log('\n=== B. write test');
+  const lib = await gql('query($u: Int!) { user_books(where: {user_id: {_eq: $u}}, limit: 1000) { id book_id } }', { u: uid });
+  if (errs(lib)) { console.log(`library: ${errs(lib)}; write test skipped.`); return; }
+  const shelved = new Set(lib.data.user_books.map(r => r.book_id));
+  console.log(`library: ${shelved.size} books on shelves`);
+
+  const priv = await gql('{ privacy_settings { id setting } }');
+  const privateId = errs(priv) ? null : priv.data.privacy_settings.find(p => /private/i.test(p.setting))?.id;
+  if (!privateId) { console.log(`no "private" privacy setting found (${errs(priv) || JSON.stringify(priv.data.privacy_settings)}); write test skipped rather than write a visible row.`); return; }
+  console.log(`private privacy_setting_id: ${privateId}`);
+
+  // The throwaway book.
+  let book;
+  if (TEST_BOOK_ID) {
+    const r = await gql('query($id: Int!) { books(where: {id: {_eq: $id}}) { id title pages } }', { id: TEST_BOOK_ID });
+    book = errs(r) ? null : r.data.books[0];
+    if (!book) { console.log(`TEST_BOOK_ID ${TEST_BOOK_ID}: ${errs(r) || 'not found'}`); return; }
+  } else {
+    const bookInfo = await typeInfo('books');
+    const order = fieldNames(bookInfo).has('users_count') ? ', order_by: {users_count: desc}' : '';
+    const r = await gql(`query($ids: [Int!]) { books(where: {id: {_nin: $ids}, pages: {_gt: 100}}, limit: 1${order}) { id title pages } }`, { ids: [...shelved] });
+    book = errs(r) ? null : r.data.books[0];
+    if (!book) { console.log(`picking a test book: ${errs(r) || 'none found'}`); return; }
+  }
+  if (shelved.has(book.id)) { console.log(`book ${book.id} "${book.title}" is already on a shelf; refusing to touch a real row.`); return; }
+  console.log(`test book: ${book.id} "${book.title}" (${book.pages ?? '?'} pages)`);
+
+  let ubId = null;
+  const results = {};
+  try {
+    // 1. Add as Currently Reading, private.
+    console.log('\n-- 1. insert_user_book (status 2, private)');
+    const ins = await mutate('insert_user_book', { $input: { book_id: book.id, status_id: 2, privacy_setting_id: privateId } });
+    console.log(`  → ${ins.err || JSON.stringify(ins.out)}`);
+    ubId = ins.out?.id ?? null;
+    if (!ubId) {
+      // Find it anyway, in case it was created but the id wasn't returned.
+      const r = await gql('query($u: Int!, $b: Int!) { user_books(where: {user_id: {_eq: $u}, book_id: {_eq: $b}}) { id } }', { u: uid, b: book.id });
+      ubId = errs(r) ? null : r.data.user_books[0]?.id ?? null;
+      if (!ubId) { console.log('  no user_book created; nothing else to test.'); return; }
+      console.log(`  found the row anyway: id ${ubId}`);
+    }
+    let { row } = await readBack(ubId);
+    showRow('after insert', row);
+    results.autoRead = (row?.user_book_reads?.length || 0) > 0;
+
+    // 2. A read with a start date and pages.
+    console.log('\n-- 2. read with started_at + progress_pages 10');
+    let readId = row?.user_book_reads?.[0]?.id ?? null;
+    if (readId) {
+      const up = await mutate('update_user_book_read', { $id: readId, $input: { started_at: today, progress_pages: 10 } });
+      console.log(`  update_user_book_read (the auto-created read) → ${up.err || JSON.stringify(up.out)}`);
+    } else {
+      const ir = await mutate('insert_user_book_read', { $id: ubId, $input: { started_at: today, progress_pages: 10 } });
+      console.log(`  insert_user_book_read → ${ir.err || JSON.stringify(ir.out)}`);
+      readId = ir.out?.id ?? null;
+    }
+    ({ row } = await readBack(ubId));
+    showRow('after progress 10', row);
+    readId = readId || row?.user_book_reads?.[0]?.id || null;
+
+    // 3. The null-overwrite question.
+    if (readId) {
+      console.log('\n-- 3. update_user_book_read with ONLY progress_pages 20');
+      const up = await mutate('update_user_book_read', { $id: readId, $input: { progress_pages: 20 } });
+      console.log(`  → ${up.err || JSON.stringify(up.out)}`);
+      ({ row } = await readBack(ubId));
+      showRow('after progress 20', row);
+      const read = row?.user_book_reads?.find(x => x.id === readId);
+      if (read && !up.err) {
+        results.readPartial = read.started_at ? 'KEEPS omitted fields (started_at survived)' : 'WIPES omitted fields (started_at became null)';
+        results.progressPct = read.progress ?? 'null';
+      }
+    }
+
+    // 4. Rating + review. The review's input field is whatever the schema
+    // offers; the existing review's shape (phase A) is tried first.
+    console.log('\n-- 4. update_user_book: rating 4 + review');
+    const updInput = base(mutationField('update_user_book')?.args.find(a => base(a.type).kind === 'INPUT_OBJECT')?.type);
+    const updFields = new Set(((await typeInfo(updInput?.name))?.inputFields || []).map(f => f.name));
+    const candidates = [];
+    if (updFields.has('review_slate')) {
+      if (existingSlate) { const mimic = withText(existingSlate, TEST_REVIEW); if (mimic) candidates.push(['review_slate (shape of the existing review)', { review_slate: mimic }]); }
+      candidates.push(['review_slate (array of paragraphs)', { review_slate: [{ type: 'paragraph', children: [{ text: TEST_REVIEW }] }] }]);
+      candidates.push(['review_slate ({document: {children}})', { review_slate: { document: { children: [{ type: 'paragraph', children: [{ text: TEST_REVIEW }] }] } } }]);
+    }
+    if (updFields.has('review')) candidates.push(['review (string)', { review: TEST_REVIEW }]);
+    if (updFields.has('review_raw')) candidates.push(['review_raw (string)', { review_raw: TEST_REVIEW }]);
+    console.log(`  review-ish input fields: ${[...updFields].filter(f => /review|spoiler/.test(f)).join(', ') || '(none)'}`);
+    for (const [label, fields] of candidates) {
+      const up = await mutate('update_user_book', { $id: ubId, $input: { rating: 4, ...fields } });
+      ({ row } = await readBack(ubId));
+      const ok = !up.err && (row?.has_review || (row?.review_raw || '').includes('myBooks write probe'));
+      console.log(`  ${label} → ${up.err || 'accepted'}; has_review ${row?.has_review}, review_raw ${truncate(row?.review_raw ?? null, 80)}`);
+      if (ok) { results.review = label; break; }
+    }
+    if (!candidates.length) {
+      const up = await mutate('update_user_book', { $id: ubId, $input: { rating: 4 } });
+      console.log(`  no review field offered; rating only → ${up.err || 'accepted'}`);
+    }
+    showRow('after rating + review', row);
+
+    // 5. Null-overwrite on user_book.
+    console.log('\n-- 5. update_user_book with ONLY rating 3');
+    const before = row;
+    const up5 = await mutate('update_user_book', { $id: ubId, $input: { rating: 3 } });
+    console.log(`  → ${up5.err || JSON.stringify(up5.out)}`);
+    ({ row } = await readBack(ubId));
+    showRow('after rating only', row);
+    if (row && before && !up5.err) {
+      const lost = ['status_id', 'privacy_setting_id', 'review_raw', 'has_review', 'reviewed_at']
+        .filter(k => k in before && before[k] !== null && before[k] !== false && (row[k] === null || row[k] === false || row[k] === undefined));
+      results.bookPartial = lost.length ? `WIPES omitted fields: ${lost.join(', ')}` : 'KEEPS omitted fields';
+    }
+
+    // 6. Mark as Read.
+    console.log('\n-- 6. update_user_book with ONLY status_id 3 (Read)');
+    const up6 = await mutate('update_user_book', { $id: ubId, $input: { status_id: 3 } });
+    console.log(`  → ${up6.err || JSON.stringify(up6.out)}`);
+    ({ row } = await readBack(ubId));
+    showRow('after status Read', row);
+    const r6 = row?.user_book_reads?.find(x => x.id === readId);
+    if (row && !up6.err) results.finishOnRead = r6?.finished_at ? `yes (finished_at ${r6.finished_at})` : 'no (finished_at still null)';
+  } finally {
+    if (ubId) await cleanup(ubId, uid, book);
+  }
+
+  console.log('\n=== summary');
+  console.log(`adding as Currently Reading creates a read by itself: ${results.autoRead ?? 'unknown'}`);
+  console.log(`update_user_book_read, partial: ${results.readPartial ?? 'unknown'}`);
+  console.log(`progress % after progress_pages 20: ${results.progressPct ?? 'unknown'}`);
+  console.log(`review written via: ${results.review ?? 'NONE worked'}`);
+  console.log(`update_user_book, partial: ${results.bookPartial ?? 'unknown'}`);
+  console.log(`status → Read finishes the open read: ${results.finishOnRead ?? 'unknown'}`);
+}
+
+async function cleanup(ubId, uid, book) {
+  console.log('\n-- 7. cleanup');
+  const { row } = await readBack(ubId);
+  const readIds = (row?.user_book_reads || []).map(x => x.id);
+  const del = await mutate('delete_user_book', { $id: ubId });
+  console.log(`  delete_user_book(${ubId}) → ${del.err || JSON.stringify(del.out)}`);
+  const left = await gql('query($u: Int!, $b: Int!) { user_books(where: {user_id: {_eq: $u}, book_id: {_eq: $b}}) { id } }', { u: uid, b: book.id });
+  const reads = readIds.length ? await gql('query($ids: [Int!]) { user_book_reads(where: {id: {_in: $ids}}) { id } }', { ids: readIds }) : { data: { user_book_reads: [] } };
+  const rowsLeft = errs(left) ? null : left.data.user_books.length;
+  const readsLeft = errs(reads) ? null : reads.data.user_book_reads.length;
+  console.log(`  left behind: user_books ${rowsLeft ?? errs(left)}, user_book_reads ${readsLeft ?? errs(reads)}`);
+  if (rowsLeft !== 0 || readsLeft !== 0) {
+    console.log(`  !!! REMOVE BY HAND on hardcover.app: "${book.title}" (book ${book.id}, user_book ${ubId}). It is private, so the sync won't publish it.`);
+    process.exitCode = 1;
+  }
+
+  // Did the test reach the activity feed?
+  const q = await typeInfo('query_root');
+  if (fieldNames(q).has('activities')) {
+    const sel = (await scalarSelection('activities')).filter(f => !/^(data|object)$/.test(f));
+    const a = await gql(`query($u: Int!) { activities(where: {user_id: {_eq: $u}}, order_by: {id: desc}, limit: 5) { ${sel.join(' ')} } }`, { u: uid });
+    console.log(`  newest activities: ${errs(a) || a.data.activities.map(x => truncate(x, 200)).join('\n    ') || '(none)'}`);
+  } else console.log('  query_root.activities: absent');
+}
+
+// ---------- main ----------
+
+let existingSlate = null;
+
+async function main() {
+  console.log(`######## Hardcover write probe (${WRITE_TEST ? 'schema + WRITE TEST' : 'schema only'}) ########`);
+  if (!token) { console.log('HARDCOVER_TOKEN not set; skipped.'); return; }
+  const me = await gql('{ me { id username } }');
+  if (errs(me)) { console.log(`me: ${errs(me)}`); process.exitCode = 1; return; }
+  const user = Array.isArray(me.data.me) ? me.data.me[0] : me.data.me;
+  console.log(`user ${user.username} (${user.id})`);
+
+  if (!(await phaseA())) { process.exitCode = 1; return; }
+
+  // The existing review's shape (probe-hardcover RUN 2 found one).
+  const sel = ['review_slate', 'review_has_spoilers', 'reviewed_at'].filter(f => ubFields.includes(f));
+  if (sel.length) {
+    const r = await gql(`query($u: Int!) { user_books(where: {user_id: {_eq: $u}, has_review: {_eq: true}}, limit: 1) { ${sel.join(' ')} } }`, { u: user.id });
+    const row = errs(r) ? null : r.data.user_books[0];
+    existingSlate = row?.review_slate ?? null;
+    console.log(`existing review: ${errs(r) || (row ? `review_slate shape ${truncate(shapeOf(existingSlate), 400)}; spoilers ${row.review_has_spoilers ?? '-'}` : 'none in the library')}`);
+  }
+
+  if (WRITE_TEST) await phaseB(user.id);
+  else console.log('\nWRITE_TEST is not "true": phase B skipped, nothing was written.');
+}
+
+await main();

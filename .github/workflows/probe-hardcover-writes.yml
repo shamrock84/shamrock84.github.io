@@ -1,0 +1,57 @@
+name: Probe Hardcover writes (manual)
+
+# Deliberately workflow_dispatch ONLY — never add a schedule trigger here, the
+# same rule the other manual workflows follow.
+#
+# Answers whether myBooks could write to Hardcover (reviews, ratings,
+# reading progress). See scripts/probe-hardcover-writes.mjs's header.
+#
+# With write_test unticked (the default) it only introspects the schema:
+# nothing is written. Ticked, it adds ONE throwaway book that is not on any
+# shelf, as PRIVATE, exercises the write mutations on it, and deletes it in
+# the same run. If the delete fails the run fails and the log says
+# "REMOVE BY HAND" with the title.
+#
+# Input: HARDCOVER_TOKEN (repository secret), as probe-hardcover.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      write_test:
+        description: 'Run the write test (adds and deletes one private throwaway book)'
+        type: boolean
+        default: false
+      test_book_id:
+        description: 'Optional Hardcover book id for the write test (must not be on a shelf)'
+        type: string
+        default: ''
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Blobless + sparse checkout: skips mfl/PSD and images/, which no
+      # workflow here reads. Same five directories everywhere on purpose;
+      # see sync-fantasy-rosters.yml for the reasoning and the numbers.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Probe Hardcover writes
+        env:
+          HARDCOVER_TOKEN: ${{ secrets.HARDCOVER_TOKEN }}
+          WRITE_TEST: ${{ inputs.write_test }}
+          TEST_BOOK_ID: ${{ inputs.test_book_id }}
+        run: node scripts/probe-hardcover-writes.mjs
