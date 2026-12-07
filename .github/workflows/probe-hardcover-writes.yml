@@ -20,6 +20,10 @@ on:
         description: 'Run the write test (adds and deletes one private throwaway book)'
         type: boolean
         default: false
+      split_test:
+        description: 'Rating vs review: does either alone mark a Currently Reading book Read? (two private throwaway books, deleted)'
+        type: boolean
+        default: false
       test_book_id:
         description: 'Optional Hardcover book id for the write test (must not be on a shelf)'
         type: string
@@ -53,5 +57,6 @@ jobs:
         env:
           HARDCOVER_TOKEN: ${{ secrets.HARDCOVER_TOKEN }}
           WRITE_TEST: ${{ inputs.write_test }}
+          SPLIT_TEST: ${{ inputs.split_test }}
           TEST_BOOK_ID: ${{ inputs.test_book_id }}
         run: node scripts/probe-hardcover-writes.mjs
