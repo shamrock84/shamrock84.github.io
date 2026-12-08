@@ -1508,7 +1508,11 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	}
 	function postHardcover(payload) {
 		var a = auth();
+		// A fetch that rejects never reached the server (Safari says "Load
+		// failed", Chrome "Failed to fetch"): say that in words. An error the
+		// server answers with arrives as JSON and is shown as sent.
 		return fetch(a.apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + a.token() }, body: JSON.stringify(payload) })
+			.catch(function () { throw new Error("Couldn't reach the server. Check your connection and try again."); })
 			.then(function (res) { return res.json().catch(function () { return {}; }).then(function (body) { return { res: res, body: body }; }); })
 			.then(function (r) {
 				if (r.res.status === 401) { a.expire(); throw new Error('Log in again.'); }
@@ -1583,6 +1587,9 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			var mine = ++seq;
 			go.disabled = true;
 			msg.textContent = 'Searching…';
+			// A search takes well under a second (probe RUN 9); past a few, say
+			// so, since the server is waiting out a slow or limited Hardcover.
+			var slow = setTimeout(function () { if (mine === seq) msg.textContent = 'Still searching… Hardcover is slow to answer.'; }, 4000);
 			postHardcover({ resource: 'booksearch', query: q })
 				.then(function (body) {
 					if (mine !== seq) return;
@@ -1595,7 +1602,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 					msg.className = 'edit-msg error';
 					msg.textContent = err.message;
 				})
-				.then(function () { if (mine === seq) go.disabled = false; });
+				.then(function () { clearTimeout(slow); if (mine === seq) go.disabled = false; });
 		});
 		box.appendChild(form);
 		return input;

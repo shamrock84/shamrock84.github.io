@@ -167,6 +167,20 @@
 //     status 2 insert was not readable yet, so page 10 was never set and
 //     that case proves nothing. RUN 7's result stands.
 
+// RUN 9 (2026-12-08, TIMING_TEST; read-only), after a page search took
+//   ~30s and the next failed with "fetch failed":
+//   - Direct from Actions: ~100ms a call (me, search, user_books lookup),
+//     ~300ms a whole search; me + search in one request costs the same as
+//     search alone. Unchanged after 20s and 70s idle (no stale socket).
+//   - Through the deployed api/fam.js (probe-books-search-endpoint.mjs):
+//     1.8s cold, ~300ms warm (Vercel sfo1 edge, iad1 function).
+//   - Five searches back to back through Vercel got HTTP 429 on the 4th:
+//     "API rate limit exceeded for tier 'Free'. Try again in 1 seconds."
+//   So the slow/failed search was a transient Vercel → Hardcover failure,
+//   not Hardcover's normal speed. bookupdate.mjs's hardcoverQuery now times
+//   out, retries queries once and anything on 429, never a mutation on a
+//   dropped connection; the search folds `me` into its request.
+
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
 const WRITE_TEST = String(process.env.WRITE_TEST || '').trim().toLowerCase() === 'true';

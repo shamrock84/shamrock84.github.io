@@ -40,18 +40,65 @@
 // 258 characters, past Vercel's 256-character limit (test-vercel-ignore-
 // command.mjs). test-books-write.mjs pins the endpoint to the sync's.
 export const HARDCOVER_ENDPOINT = 'https://api.hardcover.app/v1/graphql';
-export async function hardcoverQuery(token, query, variables = {}, fetchImpl = fetch) {
-  const res = await fetchImpl(HARDCOVER_ENDPOINT, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${String(token || '').trim().replace(/^Bearer\s+/i, '')}`, 'user-agent': 'melbostads-mybooks/1.0' },
-    body: JSON.stringify({ query, variables }),
-  });
-  const text = await res.text();
-  let body;
-  try { body = JSON.parse(text); } catch { throw new Error(`Hardcover HTTP ${res.status}, not JSON: ${text.slice(0, 200)}`); }
-  if (body.errors?.length) throw new Error(`Hardcover HTTP ${res.status}: ${body.errors.map((e) => e.message).join(' | ')}`);
-  if (!res.ok || !body.data) throw new Error(`Hardcover HTTP ${res.status}: ${JSON.stringify(body).slice(0, 200)}`);
-  return body.data;
+
+// Measured (probe-hardcover-writes.mjs TIMING_TEST, RUN 9): a call takes
+// ~100ms and a whole search ~300ms, from Actions and through Vercel alike.
+// Yet one search took ~30s on the page and the next died with "fetch
+// failed" (Node's fetch, thrown when the connection itself fails), so the
+// Vercel → Hardcover leg can stall or drop. Hence, per call:
+//   - a timeout (HARDCOVER_TIMEOUT_MS), far above the measured time, so a
+//     stall fails fast instead of holding the page for half a minute;
+//   - one retry of a QUERY after a transport failure or timeout. Never of a
+//     MUTATION: it may have landed before the connection dropped, and a
+//     repeated insert_user_book MOVES a book (RUN 6). A mutation that gets no
+//     answer says so, so the user reloads before trying again;
+//   - up to two retries of anything on HTTP 429. The token is on Hardcover's
+//     Free tier, which allows only a few calls a second ("Try again in 1
+//     seconds", RUN 9: five searches in a row tripped it); a 429 is a
+//     refusal, so nothing was done and even a mutation is safe to resend.
+export const HARDCOVER_TIMEOUT_MS = 8000;
+export const HARDCOVER_429_RETRIES = 2;
+const isMutation = (query) => /^\s*mutation\b/.test(query);
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+// "Try again in N seconds" → ms, capped at 3s; 1s when Hardcover says nothing.
+export function retryAfterMs(text) {
+  const n = Number(String(text || '').match(/try again in (\d+(?:\.\d+)?) second/i)?.[1]);
+  return Math.min(Number.isFinite(n) && n > 0 ? n * 1000 : 1000, 3000);
+}
+
+export async function hardcoverQuery(token, query, variables = {}, fetchImpl = fetch, { timeoutMs = HARDCOVER_TIMEOUT_MS, wait = pause } = {}) {
+  let transportRetried = false;
+  for (let rateRetries = 0; ; ) {
+    let res;
+    let text;
+    try {
+      res = await fetchImpl(HARDCOVER_ENDPOINT, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${String(token || '').trim().replace(/^Bearer\s+/i, '')}`, 'user-agent': 'melbostads-mybooks/1.0' },
+        body: JSON.stringify({ query, variables }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      text = await res.text();
+    } catch (err) {
+      const timedOut = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+      if (!isMutation(query) && !transportRetried) { transportRetried = true; continue; }
+      const why = timedOut ? `no answer within ${Math.round(timeoutMs / 1000)}s` : (err?.cause?.message || err?.message || 'connection failed');
+      throw new Error(isMutation(query)
+        ? `Hardcover didn't answer (${why}), so the change may or may not have been made. Reload the page to check before trying again.`
+        : `Hardcover didn't answer (${why}), twice. Try again in a moment.`);
+    }
+    if (res.status === 429 && rateRetries < HARDCOVER_429_RETRIES) {
+      rateRetries++;
+      await wait(retryAfterMs(text));
+      continue;
+    }
+    if (res.status === 429) throw new Error('Hardcover is limiting how often it can be asked (a few times a second). Wait a few seconds and try again.');
+    let body;
+    try { body = JSON.parse(text); } catch { throw new Error(`Hardcover HTTP ${res.status}, not JSON: ${text.slice(0, 200)}`); }
+    if (body.errors?.length) throw new Error(`Hardcover HTTP ${res.status}: ${body.errors.map((e) => e.message).join(' | ')}`);
+    if (!res.ok || !body.data) throw new Error(`Hardcover HTTP ${res.status}: ${JSON.stringify(body).slice(0, 200)}`);
+    return body.data;
+  }
 }
 
 export const READING_STATUS_ID = 2;
@@ -337,8 +384,11 @@ export function searchHit(doc) {
 // the page offers Add only for books not in the library.
 export async function searchBooks(token, value, fetchImpl = fetch) {
   const q = (query, variables) => hardcoverQuery(token, query, variables, fetchImpl);
-  const uid = await myId(q);
-  const found = await q('query($q: String!, $n: Int) { search(query: $q, query_type: "Book", per_page: $n) { results error } }', { q: value.query, n: SEARCH_RESULTS });
+  // `me` rides along in the search request: one call fewer against the
+  // Free tier's per-second limit (RUN 9 timed the pair at one search's cost).
+  const found = await q('query($q: String!, $n: Int) { me { id } search(query: $q, query_type: "Book", per_page: $n) { results error } }', { q: value.query, n: SEARCH_RESULTS });
+  const uid = (Array.isArray(found.me) ? found.me[0] : found.me)?.id;
+  if (!uid) throw Object.assign(new Error('Hardcover returned no user for this token.'), { status: 502 });
   if (found.search?.error) throw new Error(`Hardcover search failed: ${found.search.error}`);
   const hits = (found.search?.results?.hits || []).map((h) => searchHit(h?.document)).filter(Boolean);
   const unique = hits.filter((h, i) => hits.findIndex((x) => x.bookId === h.bookId) === i).slice(0, SEARCH_RESULTS);
