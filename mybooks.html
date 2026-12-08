@@ -185,6 +185,8 @@
 			align-self: flex-start; min-height: 32px; padding: 0 0.8rem; border-radius: 999px; border: 1px solid var(--border);
 			background: var(--card-bg); color: var(--accent); font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer;
 		}
+		.progress-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; }
+		.progress-meta .edit-btn { align-self: center; min-height: 26px; padding: 0 0.65rem; font-size: 0.72rem; }
 		.book-edit { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.7rem; border: 1px solid var(--border); border-radius: 8px; font-size: 0.85rem; }
 		.book-edit label { display: flex; flex-direction: column; gap: 0.25rem; color: var(--muted); font-size: 0.78rem; }
 		.book-edit .page-line { flex-direction: row; align-items: center; gap: 0.4rem; }
@@ -883,8 +885,12 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				titleNode(b),
 				el('span', { class: 'book-meta', text: authors(b) }),
 				pct != null ? el('div', { class: 'bar' + (paused ? ' paused' : ''), role: 'img', 'aria-label': (paused ? 'Paused at ' : 'Progress ') + pct + '%' }, [el('div', { style: 'width: ' + pct + '%' })]) : null,
-				el('span', { class: 'book-meta', text: M.progressLine(b) || (paused ? 'Paused' : 'No progress logged') }),
-				!paused && auth() && auth().loggedIn() ? editButton(b) : null,
+				// The Update button sits at the end of the progress line; its
+				// form opens below that line.
+				el('div', { class: 'progress-meta' }, [
+					el('span', { class: 'book-meta', text: M.progressLine(b) || (paused ? 'Paused' : 'No progress logged') }),
+					!paused && auth() && auth().loggedIn() ? editButton(b) : null,
+				]),
 			]),
 		]);
 	}
@@ -896,7 +902,10 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	function auth() { return window.myBooksAuth || null; }
 	function editButton(b) {
 		var btn = el('button', { type: 'button', class: 'edit-btn', text: 'Update', 'aria-label': 'Update progress or review for ' + b.title });
-		btn.addEventListener('click', function () { btn.replaceWith(editForm(b, btn)); });
+		btn.addEventListener('click', function () {
+			btn.classList.add('hidden');
+			btn.closest('.progress-meta').after(editForm(b, btn));
+		});
 		return btn;
 	}
 	function editForm(b, btn) {
@@ -933,7 +942,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			el('label', {}, ['Review', review]),
 			el('div', { class: 'edit-actions' }, [save, cancel, msg]),
 		]);
-		cancel.addEventListener('click', function () { form.replaceWith(btn); });
+		cancel.addEventListener('click', function () { form.remove(); btn.classList.remove('hidden'); btn.focus(); });
 		form.addEventListener('submit', function (e) {
 			e.preventDefault();
 			var a = auth();
