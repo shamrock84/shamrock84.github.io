@@ -40,6 +40,10 @@ on:
         description: 'Timing (read-only): how long the Add a book search calls take, and do any fail with fetch failed'
         type: boolean
         default: false
+      read_test:
+        description: 'Adds straight to Read: lag, the read made, a past finish date, a rating (three private throwaway books, deleted)'
+        type: boolean
+        default: false
       test_book_id:
         description: 'Optional Hardcover book id for the write test (must not be on a shelf)'
         type: string
@@ -78,6 +82,7 @@ jobs:
           ADD_TEST: ${{ inputs.add_test }}
           SHELF_TEST: ${{ inputs.shelf_test }}
           TIMING_TEST: ${{ inputs.timing_test }}
+          READ_TEST: ${{ inputs.read_test }}
           TEST_BOOK_ID: ${{ inputs.test_book_id }}
         run: node scripts/probe-hardcover-writes.mjs
 
