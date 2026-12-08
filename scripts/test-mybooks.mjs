@@ -54,6 +54,17 @@ const M = ctx.MyBooks;
   assert.deepEqual(JSON.parse(JSON.stringify(M.perYear([]))), { years: [], undated: 0 });
 }
 
+// ---- booksInYear: one year's Read books, in the order read ---------------
+{
+  const read = [
+    { title: 'b', finished: '2023-06-01' }, { title: 'a', finished: '2023-06-01' },
+    { title: 'c', finished: '2023-01-15T00:00:00' }, { title: 'd', finished: '2022-12-31' }, { title: 'e' },
+  ];
+  assert.deepEqual(M.booksInYear(read, 2023).map(b => b.title), ['c', 'a', 'b'], 'earliest first, title breaks ties');
+  assert.deepEqual(M.booksInYear(read, 2021), [], 'an empty year');
+  assert.equal(M.booksInYear(read, 2023).length, M.perYear(read).years.find(y => y.year === 2023).n, 'matches the bar');
+}
+
 // ---- yearPage: ten years at a time, latest first, full windows -----------
 {
   const yrs = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => ({ year: from + i, n: 1 }));

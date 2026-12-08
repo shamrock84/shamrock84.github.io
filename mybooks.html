@@ -240,6 +240,20 @@
 		.chart-bar { width: 100%; max-width: 4.5rem; background: var(--accent); border-radius: 4px 4px 0 0; min-height: 2px; }
 		.chart-labels { display: flex; gap: 0.5rem; }
 		.chart-labels span { flex: 1; text-align: center; font-size: 0.75rem; color: var(--muted); min-width: 0; }
+		/* Each year is a button that opens its books below the chart; the
+		   open year's bar is gold, a year with none is inert. */
+		button.chart-col { padding: 0; border: none; background: none; font: inherit; color: inherit; cursor: pointer; border-radius: 4px 4px 0 0; }
+		button.chart-col:disabled { cursor: default; }
+		button.chart-col:hover:not(:disabled) .chart-bar { opacity: 0.8; }
+		button.chart-col:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		.chart-col[aria-expanded="true"] .chart-bar { background: var(--gold); }
+		.chart-labels span.on { color: var(--accent); font-weight: 700; }
+		.year-books { display: flex; flex-direction: column; gap: 0.6rem; border-top: 1px solid var(--border); padding-top: 0.8rem; }
+		.year-books-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+		.year-books-head h3 { margin: 0; font-size: 0.95rem; }
+		.year-books-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: 0.9rem 0.7rem; }
+		@media (max-width: 40rem) { .year-books-grid { grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr)); } }
+		.tile-author { font-size: 0.75rem; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 		.rating-row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem; }
 		.rating-row .label { width: 2.6rem; color: var(--muted); white-space: nowrap; }
 		.rating-row .bar { flex: 1; height: 10px; }
@@ -637,6 +651,14 @@ var MyBooks = (function () {
 		return { years: out, undated: undated };
 	}
 
+	// The Read books finished in one year, for the panel a History bar
+	// opens: earliest finish first, the order they were read in, title
+	// breaking ties. Undated books are in no year.
+	function booksInYear(readBooks, year) {
+		return readBooks.filter(function (b) { return b.finished && Number(String(b.finished).slice(0, 4)) === year; })
+			.sort(function (a, b) { return a.finished < b.finished ? -1 : a.finished > b.finished ? 1 : (a.title < b.title ? -1 : a.title > b.title ? 1 : 0); });
+	}
+
 	// The Y in "X books read since Y and counting": the earliest year any Read
 	// book was finished or added. Most books have no finish date (Hardcover
 	// imports), so the added date counts too; it is never later than the
@@ -826,7 +848,7 @@ var MyBooks = (function () {
 	return {
 		editPayload: editPayload, mergeBook: mergeBook, insertBook: insertBook, searchMeta: searchMeta,
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated,
-		perYear: perYear, sortPopular: sortPopular, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
+		perYear: perYear, booksInYear: booksInYear, sortPopular: sortPopular, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
 		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine, totalPages: totalPages,
 	};
 })();
@@ -1075,6 +1097,10 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	// while every year fits. Bars are scaled to the busiest year overall, not
 	// the window, so heights compare across pages. A re-render (after a sync)
 	// returns to the latest years.
+	// Clicking a year opens its books under the chart (yearBooks); clicking
+	// it again, or ×, closes them. The open year survives a sync but closes
+	// when paging takes it off the chart.
+	var yearOpen = null;
 	function renderYears(read, pageNo) {
 		var py = M.perYear(read);
 		var box = $('years');
@@ -1096,18 +1122,47 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				next.addEventListener('click', function () { renderYears(read, page.later); });
 				pager.append(prev, el('span', { text: shown[0].year + '–' + shown[shown.length - 1].year }), next);
 			}
+			if (yearOpen != null && !shown.some(function (y) { return y.year === yearOpen && y.n; })) yearOpen = null;
 			var max = Math.max.apply(null, py.years.map(function (y) { return y.n; }));
-			var label = shown.map(function (y) { return y.year + ': ' + y.n; }).join(', ');
-			box.appendChild(el('div', { class: 'chart', role: 'img', 'aria-label': 'Books finished per year. ' + label }, shown.map(function (y) {
-				return el('div', { class: 'chart-col', 'aria-hidden': 'true' }, [
-					el('span', { class: 'chart-n', text: String(y.n) }),
+			box.appendChild(el('div', { class: 'chart', role: 'group', 'aria-label': 'Books finished per year; choose a year to see its books' }, shown.map(function (y) {
+				var col = el('button', {
+					type: 'button', class: 'chart-col', 'aria-label': y.year + ': ' + plural(y.n, 'book'),
+					'aria-expanded': y.n ? String(y.year === yearOpen) : null, 'aria-controls': y.n ? 'year-books' : null,
+				}, [
+					el('span', { class: 'chart-n', 'aria-hidden': 'true', text: String(y.n) }),
 					el('div', { class: 'chart-bar', style: 'height: ' + (max ? Math.round((y.n / max) * 85) : 0) + '%' }),
 				]);
+				col.disabled = !y.n;
+				col.addEventListener('click', function () {
+					yearOpen = yearOpen === y.year ? null : y.year;
+					renderYears(read, page.page);
+				});
+				return col;
 			})));
 			box.appendChild(el('div', { class: 'chart-labels', 'aria-hidden': 'true' }, shown.map(function (y) {
-				return el('span', { text: "'" + String(y.year).slice(2) });
+				return el('span', { class: y.year === yearOpen ? 'on' : null, text: "'" + String(y.year).slice(2) });
 			})));
+			if (yearOpen != null) box.appendChild(yearBooks(read, yearOpen, function () { yearOpen = null; renderYears(read, page.page); }));
 		}
+	}
+
+	// The panel under the chart: every book finished in the open year, cover
+	// over title over author, linked to Hardcover like the Finished tiles.
+	function yearBooks(read, year, close) {
+		var list = M.booksInYear(read, year);
+		var x = el('button', { type: 'button', class: 'pager-btn', 'aria-label': 'Close ' + year, text: '×' });
+		x.addEventListener('click', close);
+		return el('div', { class: 'year-books', id: 'year-books' }, [
+			el('div', { class: 'year-books-head' }, [el('h3', { text: year + ' · ' + plural(list.length, 'book') }), x]),
+			el('div', { class: 'year-books-grid' }, list.map(function (b) {
+				var url = M.bookUrl(b);
+				return el(url ? 'a' : 'div', { class: 'tile', href: url, target: url ? '_blank' : null, rel: url ? 'noopener' : null }, [
+					cover(b, ''),
+					el('span', { class: 'tile-title', text: b.title }),
+					el('span', { class: 'tile-author', text: authors(b) }),
+				]);
+			})),
+		]);
 	}
 
 	function renderRatings(books) {
