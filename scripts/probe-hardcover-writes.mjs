@@ -138,6 +138,17 @@
 //   activities are public UserBookActivity rows, so a public add very likely
 //   reaches the feed (not written to prove it). api/_lib/bookupdate.mjs
 //   addBook / searchBooks.
+// RUN 7 (2026-12-08, SHELF_TEST, run twice; private books, all deleted,
+//   journal entries too):
+//   - insert_user_book status 4 (Paused) and status 5 (Did Not Finish):
+//     the shelf sent, NO read made (unlike status 2, RUN 2).
+//   - update_user_book with ONLY status_id 2 on a Paused book read to page
+//     10 (as Currently Reading, then status_id 4): the SAME read is kept,
+//     page 10 and started_at intact, paused_at stays null. Pausing with
+//     ONLY status_id 4 also keeps it. On a Paused book with no read,
+//     status_id 2 opens one, started today, no page.
+//   So Resume (api/_lib/bookupdate.mjs resumeBook) sends only status_id 2.
+//   Journal: status_paused / status_stopped / user_book_read_started.
 
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');

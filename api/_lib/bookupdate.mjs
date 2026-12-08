@@ -197,9 +197,8 @@ export async function updateReadingBook(token, value, fetchImpl = fetch) {
 // Sends ONLY status_id 2 on the user's own Paused (4) row, checked on
 // Hardcover's copy (data/books.json can be hours old), then reads it back:
 // the page shows where Hardcover put the book and what its open read says.
-// Whether Hardcover keeps the paused read (and its page) or opens a new one
-// is probe-hardcover-writes.mjs SHELF_TEST's question; the read-back makes
-// the page right either way.
+// probe-hardcover-writes.mjs RUN 7: the paused read is KEPT, page and start
+// date intact; a Paused book with no read gets one opened, started today.
 
 export const PAUSED_STATUS_ID = 4;
 
@@ -242,9 +241,9 @@ export async function resumeBook(token, value, fetchImpl = fetch) {
 //     privacy sent, and creates no read.
 //   - With status_id 2 (RUN 2) it opens a read by itself, started today with
 //     an edition, so Reading's Update form works on the book at once.
-//   - Status 4 (Paused) and 5 (Did Not Finish) were NOT probed. The same
-//     insert with another status id; the read-back below shows what
-//     Hardcover made, and the existing-book refusal still comes first.
+//   - With status_id 4 (Paused) or 5 (Did Not Finish) it shelves the book
+//     and makes NO read (RUN 7), so a Paused add shows no progress until
+//     it is resumed.
 //   - insert_user_book on a book ALREADY in the library returns that same row
 //     and MOVES it to the status sent (Want to Read → Read finished the read).
 //     So the add is refused whenever the book is in the library at all,
