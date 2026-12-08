@@ -761,13 +761,13 @@ var MyBooks = (function () {
 		return { text: cut.replace(/[\s.,;:!?-]+$/, '') + '…', cut: true };
 	}
 
-	var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-	// "2026-12-04" or a timestamp → "Dec 4, 2026". Read as a calendar date,
-	// never through the viewer's time zone, which would shift it a day.
+	// "2026-12-04" or a timestamp → "12/04/26" (MM/DD/YY, zero-padded, every
+	// date on the page). Read as a calendar date, never through the viewer's
+	// time zone, which would shift it a day.
 	function shortDate(value) {
 		var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
 		if (!m) return '';
-		return MONTHS[Number(m[2]) - 1] + ' ' + Number(m[3]) + ', ' + m[1];
+		return m[2] + '/' + m[3] + '/' + m[1].slice(2);
 	}
 
 	function timeAgo(iso, now) {
