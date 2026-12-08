@@ -263,6 +263,8 @@ const M = ctx.MyBooks;
   assert.ok(html.includes("resource: 'booksearch'") && html.includes("resource: 'bookadd', bookId: hit.bookId"), 'search and add post to api/fam.js, the add with only a bookId');
   assert.ok(/if \(hit\.shelf\) action = el\('span'/.test(html), 'a result already on a shelf gets no Add button');
   assert.ok(html.includes("$('want-add-btn').classList.toggle('hidden', !canAdd)"), 'the button is for logged-in viewers only');
+  assert.ok(html.includes("class: 'search-clear hidden'") && html.includes("input.addEventListener('input', showClear)"), 'the search box has its own × while it holds text');
+  assert.ok(html.includes("$('want-add-btn').textContent = 'Close';") && html.includes("$('want-add-btn').textContent = 'Add a book';"), 'the header button says Close while the panel is open');
   assert.ok(html.includes('retryQuietSync(') && html.includes('quietPending = true'), 'a quiet sync refused by the cooldown, or arriving mid-sync, is retried');
 }
 
