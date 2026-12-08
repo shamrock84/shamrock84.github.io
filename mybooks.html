@@ -211,9 +211,19 @@
 		.head-right { display: flex; align-items: center; gap: 0.6rem; }
 		.want-add { margin: 0.5rem 0; }
 		.want-add .search-line { display: flex; gap: 0.5rem; }
-		.want-add .search-line input { flex: 1; min-width: 0; width: auto; }
-		.want-add .search-line button { min-height: 36px; padding: 0 0.9rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font: inherit; font-size: 0.85rem; cursor: pointer; }
-		.want-add .search-line button:disabled { opacity: 0.6; cursor: default; }
+		.want-add .search-box { position: relative; flex: 1; min-width: 0; display: flex; }
+		.want-add .search-box input { flex: 1; min-width: 0; width: auto; padding-right: 2.4rem; }
+		/* Our own × replaces the browser's, which only some browsers draw. */
+		.want-add .search-box input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+		.want-add .search-clear {
+			position: absolute; right: 2px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px;
+			display: flex; align-items: center; justify-content: center; border: none; border-radius: 6px;
+			background: none; color: var(--muted); font: inherit; font-size: 1.3rem; line-height: 1; cursor: pointer;
+		}
+		.want-add .search-clear:hover { color: var(--text); }
+		.want-add .search-clear:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+		.want-add .search-line > button { min-height: 36px; padding: 0 0.9rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font: inherit; font-size: 0.85rem; cursor: pointer; }
+		.want-add .search-line > button:disabled { opacity: 0.6; cursor: default; }
 		.want-add .result-msg { font-size: 0.75rem; color: var(--ir-text); }
 		.want-add .list-row .edit-btn { align-self: center; flex-shrink: 0; }
 		.want-add .list-row .when { flex-shrink: 0; }
@@ -1201,9 +1211,12 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	// already in the library, because Hardcover's add would MOVE it to Want to
 	// Read (RUN 6); results already on a shelf say which, with no Add button.
 	// The panel sits outside #want, so a re-render after an add keeps it open.
+	// The header button reads "Add a book" when the panel is shut and
+	// "Close" while it is open, since a second click shuts it.
 	function closeWantAdd() {
 		$('want-add').classList.add('hidden');
 		$('want-add-btn').setAttribute('aria-expanded', 'false');
+		$('want-add-btn').textContent = 'Add a book';
 	}
 	function postHardcover(payload) {
 		var a = auth();
@@ -1256,8 +1269,23 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		var go = el('button', { type: 'submit', text: 'Search' });
 		var msg = el('span', { class: 'edit-msg', role: 'status' });
 		var results = el('div', { class: 'want-results' });
-		var form = el('form', { class: 'book-edit want-add' }, [el('div', { class: 'search-line' }, [input, go]), msg, results]);
+		// × at the right of the box, shown while it holds text: empties the
+		// box and the results, and drops a search still on its way.
+		var clear = el('button', { type: 'button', class: 'search-clear hidden', 'aria-label': 'Clear the search', text: '×' });
+		var form = el('form', { class: 'book-edit want-add' }, [el('div', { class: 'search-line' }, [el('div', { class: 'search-box' }, [input, clear]), go]), msg, results]);
 		var seq = 0;
+		function showClear() { clear.classList.toggle('hidden', !input.value); }
+		input.addEventListener('input', showClear);
+		clear.addEventListener('click', function () {
+			seq++;
+			input.value = '';
+			results.replaceChildren();
+			msg.className = 'edit-msg';
+			msg.textContent = '';
+			go.disabled = false;
+			showClear();
+			input.focus();
+		});
 		form.addEventListener('submit', function (e) {
 			e.preventDefault();
 			var q = input.value.trim();
@@ -1292,6 +1320,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		if (!wantAddInput) wantAddInput = buildWantAdd();
 		box.classList.remove('hidden');
 		$('want-add-btn').setAttribute('aria-expanded', 'true');
+		$('want-add-btn').textContent = 'Close';
 		wantAddInput.focus();
 	});
 
