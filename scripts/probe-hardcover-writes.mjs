@@ -187,6 +187,16 @@
 //   out, retries queries once and anything on 429, never a mutation on a
 //   dropped connection; the search folds `me` into its request.
 
+// RUN 10 (2026-12-08, READ_TEST; three private books, all deleted, their
+//   journal entries too), for an Add a book on the Finished card:
+//   - insert_user_book status 3 → status 3, ONE read: started -, finished
+//     today, progress 100, the edition's pages; last_read_date today.
+//   - update_user_book_read with ONLY finished_at 2026-11-15 on that read →
+//     finished 2026-11-15, and last_read_date followed.
+//   - update_user_book with ONLY rating 4 → still status 3, rating 4.
+//   - Each row was readable on the first read-back (~1s after the insert,
+//     with the probe's 1.1s pacing).
+
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
 const WRITE_TEST = String(process.env.WRITE_TEST || '').trim().toLowerCase() === 'true';
