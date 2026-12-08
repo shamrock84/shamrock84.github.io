@@ -155,8 +155,9 @@
 //   - Did Not Finish at page 10 → ONLY status_id 2: a SECOND read is opened
 //     (no page); the page-10 read stays open beside it. myBooks' server
 //     (openRead: newest unfinished) and the sync (openReadOf: most
-//     progress) then pick different reads. Unresolved: which to follow,
-//     or delete the empty read (delete_user_book_read alone is untested).
+//     progress) then picked different reads. Resolved by making the
+//     server's openRead follow the sync's rule (most progress), so the
+//     page-10 read carries on; the empty read is left in Hardcover.
 //   - The Paused-at-page-10 case raced this run: the read made by the
 //     status 2 insert was not readable yet, so page 10 was never set and
 //     that case proves nothing. RUN 7's result stands.

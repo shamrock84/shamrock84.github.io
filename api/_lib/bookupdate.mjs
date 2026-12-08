@@ -98,9 +98,15 @@ const ROW_QUERY = `query($id: Int!, $u: Int!) {
   }
 }`;
 
-// The read still open: no finish date; the newest if there are several.
+// The read still open: no finish date; with several, the one with the most
+// progress (newest on a tie). The same rule as the sync's openReadOf in
+// scripts/lib/hardcover.mjs, so progress is written to the read the page
+// shows. Resuming a Did Not Finish book opens a second, empty read beside
+// the one with the page (probe-hardcover-writes.mjs RUN 8); this keeps
+// using the one with the page, and the empty one is left alone.
 export function openRead(row) {
-  return (row?.user_book_reads || []).filter((r) => r.finished_at == null).sort((a, b) => b.id - a.id)[0] || null;
+  return (row?.user_book_reads || []).filter((r) => r.finished_at == null)
+    .sort((a, b) => (b.progress ?? -1) - (a.progress ?? -1) || b.id - a.id)[0] || null;
 }
 
 // What the page merges into its copy of the book (the same field names as

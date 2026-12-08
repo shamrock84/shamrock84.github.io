@@ -88,7 +88,11 @@ for (const f of ['../api/_lib/bookupdate.mjs', '../api/fam.js']) {
     { id: 3, finished_at: null, progress: 6.47, progress_pages: 20 },
     { id: 2, finished_at: null, progress: 1, progress_pages: 3 },
   ] };
-  assert.equal(openRead(row).id, 3, 'the newest unfinished read');
+  assert.equal(openRead(row).id, 3, 'the unfinished read with the most progress');
+  // RUN 8: resuming from Did Not Finish leaves the page-10 read open and opens an empty one.
+  const dnfResumed = { user_book_reads: [{ id: 8140138, finished_at: null, progress: 2.58, progress_pages: 10 }, { id: 8140140, finished_at: null, progress: null, progress_pages: null }] };
+  assert.equal(openRead(dnfResumed).id, 8140138, 'the read with the page, not the newer empty one');
+  assert.equal(openRead({ user_book_reads: [{ id: 1, finished_at: null, progress: null }, { id: 2, finished_at: null, progress: null }] }).id, 2, 'a tie goes to the newest');
   assert.deepEqual(pageFields(row), { status: 'reading', progressPct: 6, progressPages: 20, review: { text: 'Nice.', date: '2026-12-07T20:13:44' } });
   assert.deepEqual(pageFields({ status_id: 3, has_review: false, review_raw: null, user_book_reads: [] }), { status: 'read', progressPct: null, progressPages: null, review: null, rating: null, finished: null, editionPages: null, popularity: null });
   assert.deepEqual(pageFields({ status_id: 3, rating: '4.5', has_review: false, user_book_reads: [{ id: 1, finished_at: '2024-01-01' }, { id: 2, finished_at: '2026-12-08' }] }),
