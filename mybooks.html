@@ -1055,7 +1055,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			el('div', { class: 'edit-actions' }, [save, cancel, msg]),
 			// Rating and review together finish the book (finishPayload).
 			el('div', { class: 'finish' }, [
-				el('span', { class: 'finish-label', text: 'Finished it? Rate and review it; that marks it Read in Hardcover, finished today.' }),
+				el('span', { class: 'finish-label', text: 'Finished it? Rate and review it.' }),
 				el('div', { class: 'finish-line' }, [el('div', { class: 'star-pick', role: 'group', 'aria-label': 'Your rating' }, starBtns), starValue]),
 				el('label', {}, ['Review', review]),
 				el('div', { class: 'finish-line' }, [finish]),
