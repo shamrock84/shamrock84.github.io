@@ -58,6 +58,16 @@ export const HARDCOVER_ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 //     refusal, so nothing was done and even a mutation is safe to resend.
 export const HARDCOVER_TIMEOUT_MS = 8000;
 export const HARDCOVER_429_RETRIES = 2;
+// One log line per call that fails, retries or takes longer than
+// HARDCOVER_SLOW_MS, so the next stall shows up in Vercel's runtime logs
+// (Hobby keeps an hour; the function logged nothing when RUN 9's ~30s
+// search happened). The line names the call (its first root field), never
+// the token or the variables (a search's text is the user's).
+export const HARDCOVER_SLOW_MS = 2000;
+export function callName(query) {
+  const m = String(query).match(/^\s*(query|mutation)?[^{]*\{\s*(\w+)/);
+  return `${m?.[1] || 'query'} ${m?.[2] || '?'}`;
+}
 const isMutation = (query) => /^\s*mutation\b/.test(query);
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 // "Try again in N seconds" → ms, capped at 3s; 1s when Hardcover says nothing.
@@ -66,11 +76,14 @@ export function retryAfterMs(text) {
   return Math.min(Number.isFinite(n) && n > 0 ? n * 1000 : 1000, 3000);
 }
 
-export async function hardcoverQuery(token, query, variables = {}, fetchImpl = fetch, { timeoutMs = HARDCOVER_TIMEOUT_MS, wait = pause } = {}) {
+export async function hardcoverQuery(token, query, variables = {}, fetchImpl = fetch, { timeoutMs = HARDCOVER_TIMEOUT_MS, wait = pause, log = console.warn } = {}) {
   let transportRetried = false;
-  for (let rateRetries = 0; ; ) {
+  const name = callName(query);
+  for (let rateRetries = 0, attempt = 1; ; attempt++) {
     let res;
     let text;
+    const t0 = Date.now();
+    const note = (outcome) => log(`[hardcover] ${name} attempt ${attempt}: ${outcome} after ${Date.now() - t0}ms`);
     try {
       res = await fetchImpl(HARDCOVER_ENDPOINT, {
         method: 'POST',
@@ -81,12 +94,17 @@ export async function hardcoverQuery(token, query, variables = {}, fetchImpl = f
       text = await res.text();
     } catch (err) {
       const timedOut = err?.name === 'TimeoutError' || err?.name === 'AbortError';
-      if (!isMutation(query) && !transportRetried) { transportRetried = true; continue; }
       const why = timedOut ? `no answer within ${Math.round(timeoutMs / 1000)}s` : (err?.cause?.message || err?.message || 'connection failed');
+      const retry = !isMutation(query) && !transportRetried;
+      note(`${timedOut ? 'timed out' : `transport error (${err?.cause?.code || err?.name || 'Error'}: ${why})`}, ${retry ? 'retrying' : 'giving up'}`);
+      if (retry) { transportRetried = true; continue; }
       throw new Error(isMutation(query)
         ? `Hardcover didn't answer (${why}), so the change may or may not have been made. Reload the page to check before trying again.`
         : `Hardcover didn't answer (${why}), twice. Try again in a moment.`);
     }
+    if (res.status === 429) note(`HTTP 429, ${rateRetries < HARDCOVER_429_RETRIES ? 'retrying' : 'giving up'}`);
+    else if (!res.ok) note(`HTTP ${res.status}`);
+    else if (Date.now() - t0 > HARDCOVER_SLOW_MS) note('slow but answered');
     if (res.status === 429 && rateRetries < HARDCOVER_429_RETRIES) {
       rateRetries++;
       await wait(retryAfterMs(text));

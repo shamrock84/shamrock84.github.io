@@ -20,7 +20,7 @@ import assert from 'node:assert/strict';
 import { validateBookUpdate, updateReadingBook, openRead, pageFields, progressPages, MAX_REVIEW_CHARS, HARDCOVER_ENDPOINT } from '../api/_lib/bookupdate.mjs';
 import { HARDCOVER_ENDPOINT as SYNC_ENDPOINT, roundedPopularity as syncPopularity, toBookRecord, STATUS_KEYS } from './lib/hardcover.mjs';
 import { validateBookResume, resumeBook, pauseBook, PAUSED_STATUS_ID, MOVABLE_TO_READING } from '../api/_lib/bookupdate.mjs';
-import { hardcoverQuery, retryAfterMs, HARDCOVER_TIMEOUT_MS } from '../api/_lib/bookupdate.mjs';
+import { hardcoverQuery, retryAfterMs, callName, HARDCOVER_TIMEOUT_MS } from '../api/_lib/bookupdate.mjs';
 import { validateBookSearch, validateBookAdd, searchHit, searchBooks, addBook, addedRecord, ADD_SHELVES, roundedPopularity, SHELF_NAMES, SEARCH_RESULTS } from '../api/_lib/bookupdate.mjs';
 import handler, { validTokenText } from '../api/fam.js';
 import { createToken } from '../api/_lib/auth.mjs';
@@ -370,7 +370,7 @@ function fakeLibrary({ library = [], books = [175280, 984550], insertError = nul
 {
   // hardcoverQuery's retries (probe RUN 9: ~100ms a call normally, yet the
   // page once saw a ~30s search and then "fetch failed").
-  const noWait = { wait: async () => {} };
+  const noWait = { wait: async () => {}, log: () => {} };
   const ok = () => new Response(JSON.stringify({ data: { me: [{ id: 1 }] } }), { status: 200 });
   const limited = () => new Response(JSON.stringify({ error: 'Too Many Requests', message: "API rate limit exceeded for tier 'Free'. Try again in 1 seconds." }), { status: 429 });
   const dropped = () => { throw new TypeError('fetch failed', { cause: new Error('other side closed') }); };
@@ -388,7 +388,7 @@ function fakeLibrary({ library = [], books = [175280, 984550], insertError = nul
 
   const waits = [];
   f = scripted(limited, limited, ok);
-  assert.ok(await hardcoverQuery('t', 'mutation { x }', {}, f.fetchImpl, { wait: async (ms) => { waits.push(ms); } }), 'a 429 is a refusal, so even a mutation is resent');
+  assert.ok(await hardcoverQuery('t', 'mutation { x }', {}, f.fetchImpl, { wait: async (ms) => { waits.push(ms); }, log: () => {} }), 'a 429 is a refusal, so even a mutation is resent');
   assert.deepEqual(waits, [1000, 1000], "waits as long as Hardcover's message says");
   f = scripted(limited, limited, limited, ok);
   await assert.rejects(hardcoverQuery('t', '{ me { id } }', {}, f.fetchImpl, noWait), /limiting how often/);
@@ -407,11 +407,29 @@ function fakeLibrary({ library = [], books = [175280, 984550], insertError = nul
     if (calls === 1) return new Promise((_, reject) => opt.signal.addEventListener('abort', () => reject(opt.signal.reason)));
     return ok();
   };
-  assert.ok(await hardcoverQuery('t', '{ me { id } }', {}, stallThenOk, { timeoutMs: 20 }));
+  assert.ok(await hardcoverQuery('t', '{ me { id } }', {}, stallThenOk, { timeoutMs: 20, log: () => {} }));
   assert.equal(calls, 2, 'a stalled call times out and is retried');
   calls = 0;
-  await assert.rejects(hardcoverQuery('t', 'mutation { x }', {}, stallThenOk, { timeoutMs: 20 }), /no answer within 0s.*may or may not/);
+  await assert.rejects(hardcoverQuery('t', 'mutation { x }', {}, stallThenOk, { timeoutMs: 20, log: () => {} }), /no answer within 0s.*may or may not/);
   clearInterval(hold);
+
+  // The log: one line per failed, retried or slow call, naming the call,
+  // never the token or the variables (a search's text is the user's).
+  const lines = [];
+  f = scripted(dropped, ok);
+  await hardcoverQuery('SECRET-TOKEN', 'query($q: String!) { me { id } search(query: $q) { results } }', { q: 'my private search' }, f.fetchImpl, { wait: async () => {}, log: (l) => lines.push(l) });
+  assert.equal(lines.length, 1, 'the retried call logs; the answered retry does not');
+  assert.match(lines[0], /^\[hardcover\] query me attempt 1: transport error \(TypeError: other side closed\), retrying after \d+ms$/);
+  assert.ok(!/SECRET|private/.test(lines.join()), 'no token, no variables');
+  lines.length = 0;
+  f = scripted(limited, ok);
+  await hardcoverQuery('t', 'mutation($o: X!) { insert_user_book(object: $o) { id } }', {}, f.fetchImpl, { wait: async () => {}, log: (l) => lines.push(l) });
+  assert.match(lines[0], /^\[hardcover\] mutation insert_user_book attempt 1: HTTP 429, retrying/);
+  lines.length = 0;
+  f = scripted(ok);
+  await hardcoverQuery('t', '{ me { id } }', {}, f.fetchImpl, { log: (l) => lines.push(l) });
+  assert.deepEqual(lines, [], 'a quick answer logs nothing');
+  assert.equal(callName('{ me { id } }'), 'query me');
   assert.ok(HARDCOVER_TIMEOUT_MS >= 5000, 'far above the ~100ms a call takes');
 }
 {
