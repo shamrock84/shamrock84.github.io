@@ -21,7 +21,8 @@
 // myBooks' Hardcover calls go through here too, all POST and login-gated
 // (api/_lib/bookupdate.mjs; HARDCOVER_TOKEN Vercel variable, 503 when unset;
 // no store involved): `resource=bookupdate` ({ userBookId, pages?|percent?,
-// review? }) sets progress and the review of a Currently Reading book;
+// review?, rating? }) sets progress and the review of a Currently Reading
+// book, or finishes it with a rating (Hardcover marks a rated book Read);
 // `resource=booksearch` ({ query }) searches Hardcover for the Add a book
 // panels; `resource=bookadd` ({ bookId, shelf? }) adds a book to Want to
 // Read, Reading, Paused or Did not finish (never Read), only if it is not

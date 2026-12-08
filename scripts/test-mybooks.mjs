@@ -190,7 +190,23 @@ const M = ctx.MyBooks;
   assert.match(body('percent', '5%', 'Old.').error, /must be a number/);
   assert.ok(!('pages' in (M.editPayload(book, 'percent', '50', '').body || {})), 'a percentage is never sent as pages');
   assert.deepEqual(JSON.parse(JSON.stringify(M.editPayload({ id: 8 }, 'pages', '5', ''))), { body: { userBookId: 8, pages: 5 } }, 'no progress or review yet');
-  assert.ok(!('rating' in (M.editPayload(book, 'pages', '25', 'x').body || {})), 'never a rating');
+  assert.ok(!('rating' in (M.editPayload(book, 'pages', '25', 'x').body || {})), 'Save never sends a rating: it would finish the book');
+}
+
+// ---- Rate & finish: its own payload, never with progress -----------------------
+{
+  const fp = (b, r, t) => JSON.parse(JSON.stringify(M.finishPayload(b, r, t)));
+  assert.deepEqual(fp({ id: 7 }, 4.5, ''), { body: { userBookId: 7, rating: 4.5 } });
+  assert.deepEqual(fp({ id: 7, review: { text: 'Old.' } }, 3, ' Old. '), { body: { userBookId: 7, rating: 3 } }, 'an unchanged review is not resent');
+  assert.deepEqual(fp({ id: 7, review: { text: 'Old.' } }, 5, 'New.'), { body: { userBookId: 7, rating: 5, review: 'New.' } });
+  assert.match(fp({ id: 7, review: { text: 'Old.' } }, 5, '').error, /delete a review/);
+  for (const bad of [null, 0, 6, 4.25, '4']) assert.match(fp({ id: 7 }, bad, '').error, /Pick a rating/, String(bad));
+  assert.equal(M.nextRating(null, 4), 4);
+  assert.equal(M.nextRating(4, 4), 3.5, 'the same star again: a half less');
+  assert.equal(M.nextRating(3.5, 4), 4, 'and back');
+  assert.equal(M.nextRating(4, 2), 2);
+  assert.equal(M.nextRating(1, 1), 0.5);
+  assert.ok(html.includes("text: 'Finish with this rating'") && html.includes('window.confirm('), 'finishing is its own button, confirmed');
 }
 
 // ---- Update form: mergeBook patches the page's copy -------------------------
@@ -213,8 +229,10 @@ const M = ctx.MyBooks;
 // ---- Update form: wired to bookupdate, never a rating -----------------------
 {
   assert.ok(html.includes("resource: 'bookupdate'"), 'the Update form posts resource=bookupdate');
-  const formSrc = html.slice(html.indexOf('function editForm'), html.indexOf('function editForm') + 4000);
-  assert.ok(!/rating/i.test(formSrc), 'the Update form has no rating (Hardcover finishes a book on a rating)');
+  // Save posts editPayload only; a rating (which finishes the book in
+  // Hardcover) goes only through the confirmed Finish button.
+  const submitSrc = html.slice(html.indexOf("form.addEventListener('submit'", html.indexOf('function editForm')), html.indexOf("finish.addEventListener('click'"));
+  assert.ok(submitSrc.includes('M.editPayload(') && !/rating/i.test(submitSrc), 'Save never sends a rating');
   assert.ok(/!paused && auth\(\) && auth\(\)\.loggedIn\(\)/.test(html), 'Update only on Reading, only logged in');
 }
 

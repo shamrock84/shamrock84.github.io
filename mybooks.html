@@ -207,6 +207,20 @@
 		.edit-actions button[type="submit"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 		.edit-actions button:disabled { opacity: 0.6; cursor: default; }
 		.edit-msg { font-size: 0.78rem; color: var(--muted); }
+		/* Rate & finish, inside the Update form. Gold stars; a half star is
+		   half gold. Rating finishes the book in Hardcover. */
+		.finish { display: flex; flex-direction: column; gap: 0.4rem; border-top: 1px solid var(--border); padding-top: 0.6rem; }
+		.finish-label { color: var(--muted); font-size: 0.78rem; }
+		.finish-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+		.star-pick { display: flex; --star-empty: color-mix(in srgb, var(--muted) 45%, transparent); }
+		.star-pick button { width: 2.1rem; height: 2.1rem; padding: 0; border: none; background: none; font-size: 1.5rem; line-height: 1; cursor: pointer; color: var(--star-empty); }
+		.star-pick button.on { color: var(--gold); }
+		/* The half colouring sits on the glyph's own box, not the button's. */
+		.star-pick button.half span { background: linear-gradient(90deg, var(--gold) 50%, var(--star-empty) 50%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+		.star-pick button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+		.star-value { font-size: 0.85rem; font-weight: 600; min-width: 2.5rem; }
+		.finish-btn { min-height: 36px; padding: 0 0.9rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--card-bg); color: var(--accent); font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
+		.finish-btn:disabled { opacity: 0.5; cursor: default; }
 		.edit-msg.error { color: var(--ir-text); }
 
 		/* Want to read's Add a book search (logged in only). */
@@ -830,6 +844,25 @@ var MyBooks = (function () {
 		return { body: body };
 	}
 
+	// The Update form's "Finish with this rating" → the bookupdate body:
+	// { userBookId, rating, review? } or { error }. Hardcover takes ANY
+	// rating on a Currently Reading book as finishing it (RUN 2/3), so this
+	// is the finish action, sent without progress; a changed review rides
+	// along in the same call. Ratings are halves, 0.5 to 5.
+	var RATINGS = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
+	function finishPayload(book, rating, reviewText) {
+		if (RATINGS.indexOf(rating) < 0) return { error: 'Pick a rating first.' };
+		var body = { userBookId: book.id, rating: rating };
+		var r = String(reviewText == null ? '' : reviewText).trim();
+		var had = book.review && book.review.text ? book.review.text.trim() : '';
+		if (!r && had) return { error: 'To delete a review, do it in Hardcover.' };
+		if (r && r !== had) body.review = r;
+		return { body: body };
+	}
+	// Clicking star n picks n; clicking it again while n is picked drops to
+	// n - ½, and once more back to n.
+	function nextRating(current, n) { return current === n ? n - 0.5 : n; }
+
 	// A saved book (bookupdate's answer) merged into the page's copy of
 	// data/books.json: null fields are removed, as the sync leaves them out,
 	// and counts follow a status change. Returns a new object.
@@ -884,6 +917,7 @@ var MyBooks = (function () {
 		editPayload: editPayload, mergeBook: mergeBook, insertBook: insertBook, searchMeta: searchMeta,
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated,
 		perYear: perYear, booksInYear: booksInYear, booksWithRating: booksWithRating, sortPopular: sortPopular, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
+		finishPayload: finishPayload, nextRating: nextRating,
 		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine, totalPages: totalPages,
 	};
 })();
@@ -958,7 +992,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	// server re-checks that the book is still Currently Reading in Hardcover.
 	function auth() { return window.myBooksAuth || null; }
 	function editButton(b) {
-		var btn = el('button', { type: 'button', class: 'edit-btn', text: 'Update', 'aria-label': 'Update progress or review for ' + b.title });
+		var btn = el('button', { type: 'button', class: 'edit-btn', text: 'Update', 'aria-label': 'Update progress, review or rating for ' + b.title });
 		btn.addEventListener('click', function () {
 			btn.classList.add('hidden');
 			btn.closest('.progress-meta').after(editForm(b, btn));
@@ -993,38 +1027,76 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		var msg = el('span', { class: 'edit-msg', role: 'status' });
 		var save = el('button', { type: 'submit', text: 'Save to Hardcover' });
 		var cancel = el('button', { type: 'button', text: 'Cancel' });
+		// Rate & finish: a rating marks the book Read in Hardcover (RUN 2/3),
+		// so it has its own button, never part of Save.
+		var rating = null;
+		var starBtns = [1, 2, 3, 4, 5].map(function (n) {
+			var sb = el('button', { type: 'button', 'aria-label': n + (n === 1 ? ' star' : ' stars') + ' (again for ' + (n - 0.5) + ')' });
+			sb.appendChild(el('span', { 'aria-hidden': 'true', text: '★' }));
+			sb.addEventListener('click', function () { rating = M.nextRating(rating, n); drawStars(); });
+			return sb;
+		});
+		var starValue = el('span', { class: 'star-value', 'aria-live': 'polite' });
+		var finish = el('button', { type: 'button', class: 'finish-btn', text: 'Finish with this rating' });
+		function drawStars() {
+			starBtns.forEach(function (sb, i) {
+				var n = i + 1;
+				sb.className = rating == null ? '' : rating >= n ? 'on' : rating === n - 0.5 ? 'half' : '';
+				sb.setAttribute('aria-pressed', String(rating === n || rating === n - 0.5));
+			});
+			starValue.textContent = rating == null ? '' : String(rating).replace('.5', '½') + '★';
+			finish.disabled = rating == null;
+		}
+		drawStars();
 		var form = el('form', { class: 'book-edit' }, [
 			el('div', { class: 'mode-toggle', role: 'group', 'aria-label': 'Progress as' }, modeBtns.map(function (m) { return m.node; })),
 			el('label', { class: 'page-line' }, [before, pages, after]),
 			el('label', {}, ['Review', review]),
 			el('div', { class: 'edit-actions' }, [save, cancel, msg]),
+			el('div', { class: 'finish' }, [
+				el('span', { class: 'finish-label', text: 'Finished it? Rating marks it Read in Hardcover, finished today.' }),
+				el('div', { class: 'finish-line' }, [el('div', { class: 'star-pick', role: 'group', 'aria-label': 'Your rating' }, starBtns), starValue, finish]),
+			]),
 		]);
-		cancel.addEventListener('click', function () { form.remove(); btn.classList.remove('hidden'); btn.focus(); });
-		form.addEventListener('submit', function (e) {
-			e.preventDefault();
+		function send(body, busyText, okText) {
 			var a = auth();
-			var built = M.editPayload(b, mode, pages.value, review.value);
-			msg.className = 'edit-msg';
-			if (built.error) { msg.className = 'edit-msg error'; msg.textContent = built.error; return; }
 			if (!a || !a.loggedIn()) { msg.className = 'edit-msg error'; msg.textContent = 'Log in again to save.'; return; }
-			save.disabled = true; cancel.disabled = true;
-			msg.textContent = 'Saving…';
+			save.disabled = true; cancel.disabled = true; finish.disabled = true;
+			msg.className = 'edit-msg';
+			msg.textContent = busyText;
 			var payload = { resource: 'bookupdate' };
-			Object.keys(built.body).forEach(function (k) { payload[k] = built.body[k]; });
+			Object.keys(body).forEach(function (k) { payload[k] = body[k]; });
 			fetch(a.apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + a.token() }, body: JSON.stringify(payload) })
 				.then(function (res) { return res.json().catch(function () { return {}; }).then(function (body) { return { res: res, body: body }; }); })
 				.then(function (r) {
 					if (r.res.status === 401) { a.expire(); return; }
 					if (!r.res.ok || !r.body.book) throw new Error(r.body.error || 'HTTP ' + r.res.status);
 					render(M.mergeBook(currentData, b.id, r.body.book));
-					a.status(r.body.book.status === 'reading' ? 'Saved to Hardcover.' : 'Saved to Hardcover. It is no longer on Currently Reading there.');
+					a.status(okText(r.body.book));
 					a.sync({ quiet: true });
 				})
 				.catch(function (err) {
-					save.disabled = false; cancel.disabled = false;
+					save.disabled = false; cancel.disabled = false; finish.disabled = rating == null;
 					msg.className = 'edit-msg error';
 					msg.textContent = err.message;
 				});
+		}
+		cancel.addEventListener('click', function () { form.remove(); btn.classList.remove('hidden'); btn.focus(); });
+		form.addEventListener('submit', function (e) {
+			e.preventDefault();
+			var built = M.editPayload(b, mode, pages.value, review.value);
+			if (built.error) { msg.className = 'edit-msg error'; msg.textContent = built.error; return; }
+			send(built.body, 'Saving…', function (book) {
+				return book.status === 'reading' ? 'Saved to Hardcover.' : 'Saved to Hardcover. It is no longer on Currently Reading there.';
+			});
+		});
+		finish.addEventListener('click', function () {
+			var built = M.finishPayload(b, rating, review.value);
+			if (built.error) { msg.className = 'edit-msg error'; msg.textContent = built.error; return; }
+			if (!window.confirm('Finish "' + b.title + '" with ' + starValue.textContent + '? Hardcover marks it Read, finished today.')) return;
+			send(built.body, 'Finishing…', function (book) {
+				return book.status === 'read' ? 'Finished and rated in Hardcover.' : 'Rating saved, but Hardcover kept it on Currently Reading. Sync to check.';
+			});
 		});
 		setTimeout(function () { pages.focus(); }, 0);
 		return form;

@@ -3,8 +3,9 @@
 // scripts/probe-hardcover-writes.mjs RUN 2/3, so these checks are about
 // keeping to it:
 //   - only progress_pages goes to update_user_book_read, only
-//     review_markdown to update_user_book (never a rating: on a Currently
-//     Reading book Hardcover takes it as "finished");
+//     review_markdown to update_user_book, except "finish with this
+//     rating": rating (+ review) in one update_user_book, never with
+//     progress, since Hardcover takes a rating as "finished" (RUN 2/3);
 //   - only Currently Reading rows of the token's own user, checked on
 //     Hardcover's copy;
 //   - login first, then HARDCOVER_TOKEN, then the body, and nothing reaches
@@ -36,6 +37,8 @@ for (const f of ['../api/_lib/bookupdate.mjs', '../api/fam.js']) {
   assert.deepEqual(validateBookUpdate({ userBookId: 5, pages: 0, review: 'x' }).value, { userBookId: 5, pages: 0, review: 'x' });
   assert.deepEqual(validateBookUpdate({ userBookId: 5, percent: 42.5 }).value, { userBookId: 5, percent: 42.5 });
   assert.deepEqual(validateBookUpdate({ userBookId: 5, percent: 0 }).value, { userBookId: 5, percent: 0 });
+  assert.deepEqual(validateBookUpdate({ userBookId: 5, rating: 4.5 }).value, { userBookId: 5, rating: 4.5 });
+  assert.deepEqual(validateBookUpdate({ userBookId: 5, rating: 0.5, review: ' Done. ' }).value, { userBookId: 5, rating: 0.5, review: 'Done.' });
   const bad = [
     [{ userBookId: 5, pages: 10, percent: 50 }, /not both/],
     [{ userBookId: 5, percent: 100 }, /under 100/],
@@ -43,7 +46,12 @@ for (const f of ['../api/_lib/bookupdate.mjs', '../api/fam.js']) {
     [{ userBookId: 5, percent: '50' }, /percent/],
     [{ userBookId: 5, percent: NaN }, /percent/],
     [{ userBookId: 5 }, /Nothing to change/],
-    [{ userBookId: 5, rating: 4 }, /Unexpected field.*rating/],
+    [{ userBookId: 5, rating: 6 }, /half stars/],
+    [{ userBookId: 5, rating: 0 }, /half stars/],
+    [{ userBookId: 5, rating: 4.25 }, /half stars/],
+    [{ userBookId: 5, rating: '4' }, /half stars/],
+    [{ userBookId: 5, rating: 4, pages: 10 }, /without progress/],
+    [{ userBookId: 5, rating: 4, percent: 50 }, /without progress/],
     [{ userBookId: 5, pages: 10, status_id: 3 }, /Unexpected field/],
     [{ userBookId: '5', pages: 1 }, /userBookId/],
     [{ userBookId: 0, pages: 1 }, /userBookId/],
@@ -81,7 +89,9 @@ for (const f of ['../api/_lib/bookupdate.mjs', '../api/fam.js']) {
   ] };
   assert.equal(openRead(row).id, 3, 'the newest unfinished read');
   assert.deepEqual(pageFields(row), { status: 'reading', progressPct: 6, progressPages: 20, review: { text: 'Nice.', date: '2026-12-07T20:13:44' } });
-  assert.deepEqual(pageFields({ status_id: 3, has_review: false, review_raw: null, user_book_reads: [] }), { status: 'read', progressPct: null, progressPages: null, review: null });
+  assert.deepEqual(pageFields({ status_id: 3, has_review: false, review_raw: null, user_book_reads: [] }), { status: 'read', progressPct: null, progressPages: null, review: null, rating: null, finished: null, editionPages: null, popularity: null });
+  assert.deepEqual(pageFields({ status_id: 3, rating: '4.5', has_review: false, user_book_reads: [{ id: 1, finished_at: '2024-01-01' }, { id: 2, finished_at: '2026-12-08' }] }),
+    { status: 'read', progressPct: null, progressPages: null, review: null, rating: 4.5, finished: '2026-12-08', editionPages: null, popularity: null }, 'Read: rating and the newest finish, Reading-only fields cleared');
 }
 
 // ---- updateReadingBook against a fake Hardcover ------------------------------
@@ -99,7 +109,12 @@ function fakeHardcover({ row, me = [{ id: 214771 }], mutationError = null } = {}
       Object.assign(read, variables.o, { progress: (variables.o.progress_pages / 309) * 100 });
       data = { update_user_book_read: mutationError ? { id: null, error: mutationError } : { id: read.id, error: null } };
     } else if (query.includes('update_user_book(')) {
-      Object.assign(current, { review_raw: variables.o.review_markdown, has_review: true, reviewed_at: '2026-12-08T10:00:00' });
+      if (variables.o.review_markdown !== undefined) Object.assign(current, { review_raw: variables.o.review_markdown, has_review: true, reviewed_at: '2026-12-08T10:00:00' });
+      // RUN 2/3: a rating moves Currently Reading to Read and finishes the read at 100%.
+      if (variables.o.rating !== undefined) {
+        Object.assign(current, { rating: variables.o.rating, status_id: 3, last_read_date: '2026-12-08' });
+        for (const r of current.user_book_reads) if (r.finished_at == null) Object.assign(r, { finished_at: '2026-12-08', progress: 100, progress_pages: 309 });
+      }
       data = { update_user_book: mutationError ? { id: null, error: mutationError } : { id: current.id, error: null } };
     } else if (query.includes('user_books(where')) {
       data = { user_books: current && variables.id === current.id && variables.u === current.user_id ? [current] : [] };
@@ -122,6 +137,19 @@ const READING = { id: 21639300, user_id: 214771, status_id: 2, has_review: false
   assert.ok(hc.calls.every((c) => c.auth === 'Bearer tok'), 'the token is sent once, prefix not doubled');
   const lookup = hc.calls.find((c) => c.query.includes('user_books(where'));
   assert.equal(lookup.variables.u, 214771, 'the row is looked up for the token\'s own user');
+}
+{
+  // Finish with this rating: rating + review in ONE update_user_book, no read mutation.
+  const hc = fakeHardcover({ row: READING });
+  const out = await updateReadingBook('t', { userBookId: READING.id, rating: 4.5, review: 'Loved it.' }, hc.fetchImpl);
+  const muts = hc.calls.filter((c) => c.query.startsWith('mutation'));
+  assert.equal(muts.length, 1);
+  assert.deepEqual(muts[0].variables, { id: READING.id, o: { rating: 4.5, review_markdown: 'Loved it.' } }, 'rating and review only, nothing else');
+  assert.deepEqual(out, { userBookId: READING.id, status: 'read', progressPct: null, progressPages: null, review: { text: 'Loved it.', date: '2026-12-08T10:00:00' }, rating: 4.5, finished: '2026-12-08', editionPages: null, popularity: null });
+  const lone = fakeHardcover({ row: READING });
+  await updateReadingBook('t', { userBookId: READING.id, rating: 3 }, lone.fetchImpl);
+  assert.deepEqual(lone.calls.find((c) => c.query.startsWith('mutation')).variables.o, { rating: 3 }, 'a rating alone sends no review');
+  await assert.rejects(updateReadingBook('t', { userBookId: READING.id, rating: 3 }, fakeHardcover({ row: { ...READING, status_id: 3 } }).fetchImpl), (err) => err.status === 409, 'only a Currently Reading book is rated here');
 }
 {
   // pages only → no review mutation; review only → no read mutation.

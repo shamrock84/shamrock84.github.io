@@ -19,6 +19,10 @@
 //     Read and finishes the read (RUN 5); last-1 does not. So pages are
 //     refused at or past the edition's count, and a percentage is capped
 //     below it: finishing a book stays a deliberate act in Hardcover.
+//   - So a RATING is offered only as "finish with this rating": it is sent
+//     with nothing but the review (as RUN 2 did), never with pages, and
+//     the read-back says where Hardcover put the book. Rating values are
+//     Hardcover's halves, 0.5 to 5.
 // Untested, so not offered: clearing a review (empty text), and a book with
 // no open read (the update is refused with a message; Hardcover's own app
 // handles that case).
@@ -53,13 +57,16 @@ export async function hardcoverQuery(token, query, variables = {}, fetchImpl = f
 export const READING_STATUS_ID = 2;
 export const MAX_PAGES = 100000;
 export const MAX_REVIEW_CHARS = 20000;
+export const RATINGS = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
 
-// { userBookId, pages?, review? } → { value } or { error }. At least one of
-// pages/review; nothing else is accepted.
+// { userBookId, pages?|percent?, review?, rating? } → { value } or
+// { error }. At least one change; a rating (which finishes the book) goes
+// with a review at most, never with progress; nothing else is accepted.
 export function validateBookUpdate(body) {
   const b = body && typeof body === 'object' ? body : {};
-  const extra = Object.keys(b).filter((k) => !['resource', 'userBookId', 'pages', 'percent', 'review'].includes(k));
-  if (extra.length) return { error: `Unexpected field(s): ${extra.join(', ')}. Only pages, percent and review can be changed here.` };
+  const extra = Object.keys(b).filter((k) => !['resource', 'userBookId', 'pages', 'percent', 'review', 'rating'].includes(k));
+  if (extra.length) return { error: `Unexpected field(s): ${extra.join(', ')}. Only pages, percent, review and rating can be changed here.` };
+  if (b.rating !== undefined && (b.pages !== undefined || b.percent !== undefined)) return { error: 'A rating finishes the book, so it is sent without progress.' };
   if (b.pages !== undefined && b.percent !== undefined) return { error: 'Send pages or percent, not both.' };
   if (!Number.isInteger(b.userBookId) || b.userBookId <= 0) return { error: 'userBookId must be a positive whole number.' };
   const value = { userBookId: b.userBookId };
@@ -76,13 +83,17 @@ export function validateBookUpdate(body) {
     if (b.review.length > MAX_REVIEW_CHARS) return { error: `review is longer than ${MAX_REVIEW_CHARS} characters.` };
     value.review = b.review.trim();
   }
-  if (value.pages === undefined && value.percent === undefined && value.review === undefined) return { error: 'Nothing to change: send pages or percent, a review, or both.' };
+  if (b.rating !== undefined) {
+    if (!RATINGS.includes(b.rating)) return { error: 'rating must be 0.5 to 5 in half stars.' };
+    value.rating = b.rating;
+  }
+  if (value.pages === undefined && value.percent === undefined && value.review === undefined && value.rating === undefined) return { error: 'Nothing to change: send pages or percent, a review, a rating, or a mix.' };
   return { value };
 }
 
 const ROW_QUERY = `query($id: Int!, $u: Int!) {
   user_books(where: {id: {_eq: $id}, user_id: {_eq: $u}}) {
-    id status_id review_raw has_review reviewed_at
+    id status_id rating review_raw has_review reviewed_at last_read_date
     user_book_reads { id finished_at progress progress_pages edition_id }
   }
 }`;
@@ -103,6 +114,14 @@ export function pageFields(row) {
     progressPct: read && read.progress != null ? Math.round(Number(read.progress)) : null,
     progressPages: read && read.progress_pages != null ? read.progress_pages : null,
     review: row.has_review && text ? { text, date: row.reviewed_at || null } : null,
+    // Once Read (a rating finished it): the rating and finish date, and the
+    // Reading-only fields dropped, as the sync's record for Read has them.
+    ...(statusKey === 'read' ? {
+      rating: row.rating != null ? Number(row.rating) : null,
+      finished: (row.user_book_reads || []).map((r) => r.finished_at).filter(Boolean).sort().pop() || row.last_read_date || null,
+      editionPages: null,
+      popularity: null,
+    } : {}),
   };
 }
 
@@ -153,9 +172,13 @@ export async function updateReadingBook(token, value, fetchImpl = fetch) {
     const r = await q('mutation($id: Int!, $o: DatesReadInput!) { update_user_book_read(id: $id, object: $o) { id error } }', { id: read.id, o: { progress_pages: target.pages } });
     checkIdResult(r.update_user_book_read, 'the progress update');
   }
-  if (value.review !== undefined) {
-    const r = await q('mutation($id: Int!, $o: UserBookUpdateInput!) { update_user_book(id: $id, object: $o) { id error } }', { id: row.id, o: { review_markdown: value.review } });
-    checkIdResult(r.update_user_book, 'the review');
+  if (value.review !== undefined || value.rating !== undefined) {
+    // One call, as RUN 2 measured: rating (finishes the book) and/or review.
+    const o = {};
+    if (value.rating !== undefined) o.rating = value.rating;
+    if (value.review !== undefined) o.review_markdown = value.review;
+    const r = await q('mutation($id: Int!, $o: UserBookUpdateInput!) { update_user_book(id: $id, object: $o) { id error } }', { id: row.id, o });
+    checkIdResult(r.update_user_book, value.rating !== undefined ? 'the rating' : 'the review');
   }
 
   const after = (await q(ROW_QUERY, { id: row.id, u: uid })).user_books?.[0];
