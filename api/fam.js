@@ -22,9 +22,10 @@
 // (api/_lib/bookupdate.mjs; HARDCOVER_TOKEN Vercel variable, 503 when unset;
 // no store involved): `resource=bookupdate` ({ userBookId, pages?|percent?,
 // review? }) sets progress and the review of a Currently Reading book;
-// `resource=booksearch` ({ query }) searches Hardcover for the Want to Read
-// card; `resource=bookadd` ({ bookId }) adds a book to Want to Read, only if
-// it is not in the library at all (adding would move it).
+// `resource=booksearch` ({ query }) searches Hardcover for the Add a book
+// panels; `resource=bookadd` ({ bookId, shelf? }) adds a book to Want to
+// Read, Reading, Paused or Did not finish (never Read), only if it is not
+// in the library at all (adding would move it).
 //
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
 // code and cache rules, but the token is the FISH_PHOTOS_ALBUM Vercel variable
@@ -64,7 +65,7 @@ import { fetchCalendar, monthWindow } from './_lib/calendarfeed.mjs';
 import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLinks } from './vikings.js';
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
-import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addWantToRead } from './_lib/bookupdate.mjs';
+import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
 // would show each page the other's tasks and toolbar.
@@ -317,12 +318,12 @@ export function validTokenText(raw) {
 // checked before anything reaches Hardcover, then the body is validated.
 // The three Hardcover resources share this gate and differ only in what they
 // validate, call and answer: bookupdate (progress/review), booksearch (the
-// Want to Read card's search; POST so the query isn't cached or logged in a
-// URL) and bookadd (adds to Want to Read).
+// Add a book search; POST so the query isn't cached or logged in a URL) and
+// bookadd (adds to the card's shelf).
 const HARDCOVER_RESOURCES = {
   bookupdate: { validate: validateBookUpdate, run: updateReadingBook, key: 'book', verb: 'save to' },
   booksearch: { validate: validateBookSearch, run: searchBooks, key: 'search', verb: 'search' },
-  bookadd: { validate: validateBookAdd, run: addWantToRead, key: 'book', verb: 'add to' },
+  bookadd: { validate: validateBookAdd, run: addBook, key: 'book', verb: 'add to' },
 };
 async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
   const spec = HARDCOVER_RESOURCES[resource];

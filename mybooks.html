@@ -565,7 +565,8 @@
 		     paused that card hides and Reading takes the row. -->
 		<div class="row row-even">
 				<section class="card half" aria-labelledby="h-reading">
-					<div class="card-head"><h2 class="card-heading" id="h-reading">Reading</h2><span class="card-note" id="reading-note"></span></div>
+					<div class="card-head"><h2 class="card-heading" id="h-reading">Reading</h2><span class="head-right"><span class="card-note" id="reading-note"></span><button type="button" class="edit-btn hidden" id="reading-add-btn" aria-expanded="false" aria-controls="reading-add">Add a book</button></span></div>
+					<div id="reading-add" class="hidden"></div>
 					<div id="reading" style="display: flex; flex-direction: column; gap: 1rem;"></div>
 					<div class="pager hidden" id="reading-pager"></div>
 				</section>
@@ -575,8 +576,9 @@
 							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/></svg>
 							Paused
 						</h2>
-						<span class="card-note" id="paused-note"></span>
+						<span class="head-right"><span class="card-note" id="paused-note"></span><button type="button" class="edit-btn hidden" id="paused-add-btn" aria-expanded="false" aria-controls="paused-add">Add a book</button></span>
 					</div>
+					<div id="paused-add" class="hidden"></div>
 					<div id="paused" style="display: flex; flex-direction: column; gap: 1rem;"></div>
 					<div class="pager hidden" id="paused-pager"></div>
 				</section>
@@ -614,7 +616,8 @@
 				<div class="pager hidden" id="want-pager"></div>
 			</section>
 			<section class="card half dnf" aria-labelledby="h-dnf">
-				<div class="card-head"><h2 class="card-heading" id="h-dnf">Did not finish</h2><span class="card-note" id="dnf-note"></span></div>
+				<div class="card-head"><h2 class="card-heading" id="h-dnf">Did not finish</h2><span class="head-right"><span class="card-note" id="dnf-note"></span><button type="button" class="edit-btn hidden" id="dnf-add-btn" aria-expanded="false" aria-controls="dnf-add">Add a book</button></span></div>
+				<div id="dnf-add" class="hidden"></div>
 				<div id="dnf"></div>
 				<div class="pager hidden" id="dnf-pager"></div>
 			</section>
@@ -850,8 +853,8 @@ var MyBooks = (function () {
 		return out;
 	}
 
-	// A book added to Want to Read (bookadd's answer, the record the sync
-	// would write) put into the page's copy of data/books.json, replacing any
+	// A book added from an Add a book panel (bookadd's answer, the record the
+	// sync would write) put into the page's copy of data/books.json, replacing any
 	// copy with the same id; counts follow. Returns a new object.
 	function insertBook(data, record) {
 		var books = (data.books || []).filter(function (b) { return b.id !== record.id; }).concat([record]);
@@ -1099,14 +1102,16 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		pagedFill('reading', M.sortPopular(g.reading), function (b) { return progressRow(b, false); }, 'Nothing on the go right now.');
 
 		$('paused-note').textContent = plural(g.paused.length, 'book');
-		$('paused-card').classList.toggle('hidden', !g.paused.length);
-		pagedFill('paused', M.sortPopular(g.paused), function (b) { return progressRow(b, true); }, '');
+		// Hidden while empty, except logged in, where its Add a book lives.
+		$('paused-card').classList.toggle('hidden', !g.paused.length && !(auth() && auth().loggedIn()));
+		pagedFill('paused', M.sortPopular(g.paused), function (b) { return progressRow(b, true); }, 'Nothing paused.');
 
 		renderYears(g.read);
 		renderRatings(books);
 		renderFinished(g.read, 'newest');
 		renderReviews(books);
 		renderWant(g.want);
+		renderAddButtons();
 
 		$('dnf-note').textContent = plural(g.dnf.length, 'book');
 		pagedFill('dnf', M.sortPopular(g.dnf), function (b) {
@@ -1301,9 +1306,6 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	function cmp(a, b) { a = a || ''; b = b || ''; return a < b ? -1 : a > b ? 1 : 0; }
 
 	function renderWant(want) {
-		var canAdd = !!(auth() && auth().loggedIn());
-		$('want-add-btn').classList.toggle('hidden', !canAdd);
-		if (!canAdd) closeWantAdd();
 		var sorted = M.sortPopular(want);
 		$('want-note').textContent = plural(want.length, 'book');
 		pagedFill('want', sorted, function (b) {
@@ -1315,18 +1317,29 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		}, 'Nothing on the list.', LIST_PAGE);
 	}
 
-	// ---- Add a book (Want to read, logged in) ---------------------------------
-	// Searches Hardcover through api/fam.js (resource=booksearch) and adds the
-	// picked book to Want to Read (resource=bookadd). The server refuses a book
-	// already in the library, because Hardcover's add would MOVE it to Want to
-	// Read (RUN 6); results already on a shelf say which, with no Add button.
-	// The panel sits outside #want, so a re-render after an add keeps it open.
-	// The header button reads "Add a book" when the panel is shut and
-	// "Close" while it is open, since a second click shuts it.
-	function closeWantAdd() {
-		$('want-add').classList.add('hidden');
-		$('want-add-btn').setAttribute('aria-expanded', 'false');
-		$('want-add-btn').textContent = 'Add a book';
+	// ---- Add a book (Want to read, Reading, Paused, Did not finish; logged in)
+	// Each of those cards has an Add a book button and its own panel
+	// (#<shelf>-add-btn, #<shelf>-add). It searches Hardcover through
+	// api/fam.js (resource=booksearch) and adds the picked book to that
+	// card's shelf (resource=bookadd, shelf; never Read). The server refuses
+	// a book already in the library, because Hardcover's add would MOVE it
+	// (RUN 6); results already on a shelf say which, with no Add button.
+	// A panel sits outside its list, so a re-render after an add keeps it
+	// open. The header button reads "Close" while its panel is open, since a
+	// second click shuts it.
+	var ADD_SHELVES = ['want', 'reading', 'paused', 'dnf'];
+	var SHELF_LABEL = { want: 'Want to read', reading: 'Reading', paused: 'Paused', dnf: 'Did not finish' };
+	function closeAdd(shelf) {
+		$(shelf + '-add').classList.add('hidden');
+		$(shelf + '-add-btn').setAttribute('aria-expanded', 'false');
+		$(shelf + '-add-btn').textContent = 'Add a book';
+	}
+	function renderAddButtons() {
+		var canAdd = !!(auth() && auth().loggedIn());
+		ADD_SHELVES.forEach(function (shelf) {
+			$(shelf + '-add-btn').classList.toggle('hidden', !canAdd);
+			if (!canAdd) closeAdd(shelf);
+		});
 	}
 	function postHardcover(payload) {
 		var a = auth();
@@ -1338,12 +1351,12 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				return r.body;
 			});
 	}
-	function resultRow(hit) {
+	function resultRow(hit, shelf) {
 		var action;
 		if (hit.shelf) action = el('span', { class: 'when', text: 'On your ' + hit.shelf + ' shelf' });
 		else {
-			action = el('button', { type: 'button', class: 'edit-btn', text: 'Add', 'aria-label': 'Add ' + hit.title + ' to Want to read' });
-			action.addEventListener('click', function () { addBook(hit, action, row); });
+			action = el('button', { type: 'button', class: 'edit-btn', text: 'Add', 'aria-label': 'Add ' + hit.title + ' to ' + SHELF_LABEL[shelf] });
+			action.addEventListener('click', function () { addBook(hit, action, row, shelf); });
 		}
 		var row = el('div', { class: 'list-row' }, [
 			cover(hit, 'cover-xs'),
@@ -1352,18 +1365,18 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		]);
 		return row;
 	}
-	function addBook(hit, btn, row) {
+	function addBook(hit, btn, row, shelf) {
 		if (!auth() || !auth().loggedIn()) return;
 		btn.disabled = true;
 		btn.textContent = 'Adding…';
 		var old = row.querySelector('.result-msg');
 		if (old) old.remove();
-		postHardcover({ resource: 'bookadd', bookId: hit.bookId })
+		postHardcover({ resource: 'bookadd', bookId: hit.bookId, shelf: shelf })
 			.then(function (body) {
 				if (!body.book) throw new Error('Hardcover sent nothing back.');
 				render(M.insertBook(currentData, body.book));
 				btn.replaceWith(el('span', { class: 'when', text: 'Added' }));
-				auth().status('Added to Want to Read in Hardcover.');
+				auth().status('Added to ' + SHELF_LABEL[shelf] + ' in Hardcover.');
 				auth().sync({ quiet: true });
 			})
 			.catch(function (err) {
@@ -1373,8 +1386,8 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				row.querySelector('.book-main').appendChild(el('span', { class: 'result-msg', role: 'status', text: err.message }));
 			});
 	}
-	function buildWantAdd() {
-		var box = $('want-add');
+	function buildAddPanel(shelf) {
+		var box = $(shelf + '-add');
 		var input = el('input', { type: 'search', autocomplete: 'off', enterkeyhint: 'search', placeholder: 'Title or author', 'aria-label': 'Search Hardcover for a book', maxlength: '120' });
 		var go = el('button', { type: 'submit', text: 'Search' });
 		var msg = el('span', { class: 'edit-msg', role: 'status' });
@@ -1409,7 +1422,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				.then(function (body) {
 					if (mine !== seq) return;
 					var hits = (body.search && body.search.results) || [];
-					results.replaceChildren.apply(results, hits.map(resultRow));
+					results.replaceChildren.apply(results, hits.map(function (h) { return resultRow(h, shelf); }));
 					msg.textContent = hits.length ? '' : 'Nothing found on Hardcover.';
 				})
 				.catch(function (err) {
@@ -1422,16 +1435,18 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		box.appendChild(form);
 		return input;
 	}
-	var wantAddInput = null;
-	$('want-add-btn').addEventListener('click', function () {
-		var box = $('want-add');
-		var open = box.classList.contains('hidden');
-		if (!open) { closeWantAdd(); return; }
-		if (!wantAddInput) wantAddInput = buildWantAdd();
-		box.classList.remove('hidden');
-		$('want-add-btn').setAttribute('aria-expanded', 'true');
-		$('want-add-btn').textContent = 'Close';
-		wantAddInput.focus();
+	var addInputs = {};
+	ADD_SHELVES.forEach(function (shelf) {
+		var btn = $(shelf + '-add-btn');
+		btn.addEventListener('click', function () {
+			var box = $(shelf + '-add');
+			if (!box.classList.contains('hidden')) { closeAdd(shelf); return; }
+			if (!addInputs[shelf]) addInputs[shelf] = buildAddPanel(shelf);
+			box.classList.remove('hidden');
+			btn.setAttribute('aria-expanded', 'true');
+			btn.textContent = 'Close';
+			addInputs[shelf].focus();
+		});
 	});
 
 	document.querySelectorAll('[data-sort]').forEach(function (btn) {

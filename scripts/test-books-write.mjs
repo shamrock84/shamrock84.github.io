@@ -9,15 +9,16 @@
 //     Hardcover's copy;
 //   - login first, then HARDCOVER_TOKEN, then the body, and nothing reaches
 //     Hardcover before all three pass;
-//   - Want to Read (RUN 6): search writes nothing; an add sends only
-//     book_id, status 1 and Public, and is refused for a book already in the
-//     library (Hardcover would move it); the record shown matches the sync's.
+//   - Add a book (RUN 6): search writes nothing; an add sends only book_id,
+//     the shelf's status (1, 2, 4 or 5, never 3 = Read) and Public, and is
+//     refused for a book already in the library (Hardcover would move it);
+//     the record shown matches the sync's.
 // Offline: Hardcover is a fake fetch.
 
 import assert from 'node:assert/strict';
 import { validateBookUpdate, updateReadingBook, openRead, pageFields, progressPages, MAX_REVIEW_CHARS, HARDCOVER_ENDPOINT } from '../api/_lib/bookupdate.mjs';
 import { HARDCOVER_ENDPOINT as SYNC_ENDPOINT, roundedPopularity as syncPopularity, toBookRecord, STATUS_KEYS } from './lib/hardcover.mjs';
-import { validateBookSearch, validateBookAdd, searchHit, searchBooks, addWantToRead, wantRecord, roundedPopularity, SHELF_NAMES, SEARCH_RESULTS } from '../api/_lib/bookupdate.mjs';
+import { validateBookSearch, validateBookAdd, searchHit, searchBooks, addBook, addedRecord, ADD_SHELVES, roundedPopularity, SHELF_NAMES, SEARCH_RESULTS } from '../api/_lib/bookupdate.mjs';
 import handler, { validTokenText } from '../api/fam.js';
 import { createToken } from '../api/_lib/auth.mjs';
 
@@ -225,17 +226,27 @@ async function refused(row, value, status, re, extra = {}) {
   for (const [body, re] of [[{ query: 'a' }, /two characters/], [{ query: 5 }, /two characters/], [{ query: 'x'.repeat(121) }, /120/], [{ query: 'ok', page: 2 }, /Unexpected/], [null, /two characters/]]) {
     assert.match(validateBookSearch(body).error || '', re);
   }
-  assert.deepEqual(validateBookAdd({ resource: 'bookadd', bookId: 175280 }).value, { bookId: 175280 });
-  for (const [body, re] of [[{ bookId: '175280' }, /bookId/], [{ bookId: 0 }, /bookId/], [{ bookId: 1, status_id: 3 }, /Unexpected.*status_id/], [{ bookId: 1, privacy_setting_id: 3 }, /Unexpected/], [{}, /bookId/]]) {
+  assert.deepEqual(validateBookAdd({ resource: 'bookadd', bookId: 175280 }).value, { bookId: 175280, shelf: 'want' }, 'no shelf is Want to Read');
+  for (const shelf of ['want', 'reading', 'paused', 'dnf']) assert.deepEqual(validateBookAdd({ bookId: 1, shelf }).value, { bookId: 1, shelf });
+  assert.deepEqual(ADD_SHELVES, { want: 1, reading: 2, paused: 4, dnf: 5 }, 'never 3 (Read)');
+  for (const [body, re] of [[{ bookId: '175280' }, /bookId/], [{ bookId: 0 }, /bookId/], [{ bookId: 1, status_id: 3 }, /Unexpected.*status_id/], [{ bookId: 1, privacy_setting_id: 3 }, /Unexpected/], [{}, /bookId/],
+    [{ bookId: 1, shelf: 'read' }, /shelf must be/], [{ bookId: 1, shelf: 3 }, /shelf must be/], [{ bookId: 1, shelf: 'toString' }, /shelf must be/], [{ bookId: 1, shelf: null }, /shelf must be/]]) {
     assert.match(validateBookAdd(body).error || '', re, JSON.stringify(body));
   }
 
   // The copy of roundedPopularity and the Want to Read record must match the sync's.
   for (const n of [null, 0, -3, 7, 99, 100, 149, 151, 9363, 20611, 123456]) assert.equal(roundedPopularity(n), syncPopularity(n), `roundedPopularity(${n})`);
   const row = { id: 21800000, status_id: 1, privacy_setting_id: 1, date_added: '2026-12-08', book: { id: 175280, title: 'Piranesi', subtitle: 'Piranesi', slug: 'piranesi', pages: 245, release_year: 2020, ratings_count: 9363, image: { url: 'https://assets.hardcover.app/x.jpg' }, contributions: [{ author: { name: 'Susanna Clarke' } }, { author: { name: 'Susanna Clarke' } }] } };
-  assert.deepEqual(wantRecord(row), toBookRecord({ ...row, user_book_reads: [] }), 'the page shows the same record the next sync writes');
+  assert.deepEqual(addedRecord({ ...row, user_book_reads: [] }), toBookRecord({ ...row, user_book_reads: [] }), 'the page shows the same record the next sync writes');
   const bare = { id: 1, status_id: 1, book: { id: 2 } };
-  assert.deepEqual(wantRecord(bare), toBookRecord({ ...bare, user_book_reads: [] }));
+  assert.deepEqual(addedRecord(bare), toBookRecord({ ...bare, user_book_reads: [] }));
+  // RUN 2: a Currently Reading add opens a read started today; Paused/DNF alike.
+  const reads = [{ started_at: '2026-12-08', finished_at: null, progress: 0, progress_pages: 0, edition_id: 77 }];
+  for (const status_id of [2, 4, 5]) {
+    const r = { ...row, status_id, last_read_date: null, user_book_reads: reads };
+    assert.deepEqual(addedRecord(r, { 77: 271 }), toBookRecord(r, { 77: 271 }), `status ${status_id} record matches the sync's`);
+  }
+  assert.equal(addedRecord({ ...row, status_id: 2, user_book_reads: reads }, { 77: 271 }).editionPages, 271);
   for (const [id, name] of Object.entries(STATUS_KEYS)) assert.ok(SHELF_NAMES[id], `a shelf name for status ${id} (${name})`);
 
   assert.deepEqual(searchHit({ id: '175280', title: 'Piranesi', author_names: ['Susanna Clarke', 'Susanna Clarke'], release_year: 2019, pages: 245, image: { url: 'u' }, users_count: 9363, slug: 'piranesi' }),
@@ -260,9 +271,10 @@ function fakeLibrary({ library = [], books = [175280, 984550], insertError = nul
         { document: { title: 'no id' } },
       ] } } };
     } else if (query.includes('book_id: {_in')) data = { user_books: rows.filter((r) => r.user_id === variables.u && variables.ids.includes(r.book_id)).map((r) => ({ book_id: r.book_id, status_id: r.status_id })) };
+    else if (query.includes('editions(where')) data = { editions: variables.id === 77 ? [{ id: 77, pages: 271 }] : [] };
     else if (query.includes('books(where: {id')) data = { books: books.includes(variables.id) ? [{ id: variables.id }] : [] };
     else if (query.includes('insert_user_book')) {
-      if (!insertError) rows.push({ id: 21800000, user_id: 214771, book_id: variables.o.book_id, status_id: variables.o.status_id, privacy_setting_id: variables.o.privacy_setting_id, date_added: '2026-12-08', book: { id: variables.o.book_id, title: 'Piranesi', slug: 'piranesi', pages: 245, ratings_count: 9363, contributions: [{ author: { name: 'Susanna Clarke' } }] } });
+      if (!insertError) rows.push({ id: 21800000, user_id: 214771, book_id: variables.o.book_id, status_id: variables.o.status_id, privacy_setting_id: variables.o.privacy_setting_id, date_added: '2026-12-08', user_book_reads: [2, 4].includes(variables.o.status_id) ? [{ started_at: '2026-12-08', finished_at: null, progress: 0, progress_pages: 0, edition_id: 77 }] : [], book: { id: variables.o.book_id, title: 'Piranesi', slug: 'piranesi', pages: 245, ratings_count: 9363, contributions: [{ author: { name: 'Susanna Clarke' } }] } });
       data = { insert_user_book: insertError ? { id: null, error: insertError } : { id: 21800000, error: null } };
     } else if (query.includes('user_books(where: {user_id: {_eq: $u}, book_id: {_eq: $b}}')) data = { user_books: rows.filter((r) => r.user_id === variables.u && r.book_id === variables.b) };
     else throw new Error(`unexpected query ${query}`);
@@ -280,7 +292,7 @@ function fakeLibrary({ library = [], books = [175280, 984550], insertError = nul
 }
 {
   const hc = fakeLibrary();
-  const book = await addWantToRead('t', { bookId: 175280 }, hc.fetchImpl);
+  const book = await addBook('t', { bookId: 175280 }, hc.fetchImpl);
   const muts = hc.calls.filter((c) => c.query.startsWith('mutation'));
   assert.equal(muts.length, 1);
   assert.deepEqual(muts[0].variables, { o: { book_id: 175280, status_id: 1, privacy_setting_id: 1 } }, 'added as Want to Read, Public, nothing else');
@@ -289,7 +301,7 @@ function fakeLibrary({ library = [], books = [175280, 984550], insertError = nul
   // RUN 6: an add on a book already in the library MOVES it. Never sent.
   for (const status of [1, 2, 3, 4, 5]) {
     const lib = fakeLibrary({ library: [{ id: 1, user_id: 214771, book_id: 175280, status_id: status }] });
-    await assert.rejects(addWantToRead('t', { bookId: 175280 }, lib.fetchImpl), (err) => {
+    await assert.rejects(addBook('t', { bookId: 175280, shelf: 'reading' }, lib.fetchImpl), (err) => {
       assert.equal(err.status, 409);
       assert.match(err.message, new RegExp(`already on your ${SHELF_NAMES[status]} shelf`));
       return true;
@@ -297,9 +309,17 @@ function fakeLibrary({ library = [], books = [175280, 984550], insertError = nul
     assert.ok(!lib.calls.some((c) => c.query.startsWith('mutation')), `a book on shelf ${status} is never re-added`);
   }
   const lib = fakeLibrary();
-  await assert.rejects(addWantToRead('t', { bookId: 5 }, lib.fetchImpl), (err) => err.status === 404 && /no book with that id/.test(err.message));
+  await assert.rejects(addBook('t', { bookId: 5 }, lib.fetchImpl), (err) => err.status === 404 && /no book with that id/.test(err.message));
   assert.ok(!lib.calls.some((c) => c.query.startsWith('mutation')));
-  await assert.rejects(addWantToRead('t', { bookId: 175280 }, fakeLibrary({ insertError: 'nope' }).fetchImpl), /refused the add: nope/);
+  await assert.rejects(addBook('t', { bookId: 175280 }, fakeLibrary({ insertError: 'nope' }).fetchImpl), /refused the add: nope/);
+  // Each card's shelf is the status sent; Reading/Paused read the edition's pages.
+  for (const [shelf, status] of Object.entries(ADD_SHELVES)) {
+    const lib = fakeLibrary();
+    const added = await addBook('t', { bookId: 175280, shelf }, lib.fetchImpl);
+    assert.deepEqual(lib.calls.find((c) => c.query.startsWith('mutation')).variables, { o: { book_id: 175280, status_id: status, privacy_setting_id: 1 } }, `${shelf}: status ${status}, Public, nothing else`);
+    assert.equal(added.status, shelf);
+    if (status === 2 || status === 4) assert.deepEqual([added.started, added.progressPages, added.editionPages], ['2026-12-08', 0, 271], `${shelf}: the opened read and its edition`);
+  }
 }
 {
   // Gating for the two new resources: login, token and body before Hardcover.
@@ -322,7 +342,8 @@ function fakeLibrary({ library = [], books = [175280, 984550], insertError = nul
       assert.equal((await call({ resource: body.resource }, null, counting, 'GET')).code, 405, `${body.resource}: GET refused`);
     }
     assert.equal((await call({ resource: 'booksearch', query: 'p' }, good, counting)).code, 400);
-    assert.equal((await call({ resource: 'bookadd', bookId: 175280, status_id: 3 }, good, counting)).code, 400, 'no status can be chosen');
+    assert.equal((await call({ resource: 'bookadd', bookId: 175280, status_id: 3 }, good, counting)).code, 400, 'no raw status id');
+    assert.equal((await call({ resource: 'bookadd', bookId: 175280, shelf: 'read' }, good, counting)).code, 400, 'never the Read shelf');
     assert.equal(hits, 0, 'nothing reached Hardcover before login and body passed');
     const found = await call({ resource: 'booksearch', query: 'piranesi' }, good, counting);
     assert.equal(found.code, 200);

@@ -169,7 +169,11 @@ export async function updateReadingBook(token, value, fetchImpl = fetch) {
   return out;
 }
 
-// ---- Want to Read: search and add (api/fam.js resource=booksearch|bookadd) ----
+// ---- Add a book: search and add (api/fam.js resource=booksearch|bookadd) ----
+//
+// The add goes to the shelf of the card it was made from (`shelf`: want,
+// reading, paused, dnf; default want), never Read: a rating, review and
+// finish date are Hardcover's own flow.
 //
 // Measured in probe-hardcover-writes.mjs RUN 6:
 //   - search(query, query_type: "Book", per_page) returns Typesense hits
@@ -179,6 +183,11 @@ export async function updateReadingBook(token, value, fetchImpl = fetch) {
 //     the page shows each hit's reader count (users_count) to tell them apart.
 //   - insert_user_book with status_id 1 adds the book to Want to Read with the
 //     privacy sent, and creates no read.
+//   - With status_id 2 (RUN 2) it opens a read by itself, started today with
+//     an edition, so Reading's Update form works on the book at once.
+//   - Status 4 (Paused) and 5 (Did Not Finish) were NOT probed. The same
+//     insert with another status id; the read-back below shows what
+//     Hardcover made, and the existing-book refusal still comes first.
 //   - insert_user_book on a book ALREADY in the library returns that same row
 //     and MOVES it to the status sent (Want to Read → Read finished the read).
 //     So the add is refused whenever the book is in the library at all,
@@ -188,7 +197,7 @@ export async function updateReadingBook(token, value, fetchImpl = fetch) {
 //     appears on the card. Hardcover then shows it in the activity feed as it
 //     does any public shelving (the account's activity privacy is Public).
 
-export const WANT_STATUS_ID = 1;
+export const ADD_SHELVES = { want: 1, reading: 2, paused: 4, dnf: 5 };
 export const PUBLIC_PRIVACY_ID = 1;
 export const SEARCH_RESULTS = 8;
 export const SHELF_NAMES = { 1: 'Want to Read', 2: 'Currently Reading', 3: 'Read', 4: 'Paused', 5: 'Did Not Finish' };
@@ -204,13 +213,16 @@ export function validateBookSearch(body) {
   return { value: { query: q } };
 }
 
-// { bookId } → { value: { bookId } } or { error }.
+// { bookId, shelf? } → { value: { bookId, shelf } } or { error }. No raw
+// status id is accepted, only a shelf name from ADD_SHELVES.
 export function validateBookAdd(body) {
   const b = body && typeof body === 'object' ? body : {};
-  const extra = Object.keys(b).filter((k) => !['resource', 'bookId'].includes(k));
-  if (extra.length) return { error: `Unexpected field(s): ${extra.join(', ')}. Only a bookId can be added.` };
+  const extra = Object.keys(b).filter((k) => !['resource', 'bookId', 'shelf'].includes(k));
+  if (extra.length) return { error: `Unexpected field(s): ${extra.join(', ')}. Only a bookId and a shelf can be sent.` };
   if (!Number.isInteger(b.bookId) || b.bookId <= 0) return { error: 'bookId must be a positive whole number.' };
-  return { value: { bookId: b.bookId } };
+  const shelf = b.shelf === undefined ? 'want' : b.shelf;
+  if (!Object.hasOwn(ADD_SHELVES, shelf)) return { error: 'shelf must be want, reading, paused or dnf. A book is marked Read in Hardcover.' };
+  return { value: { bookId: b.bookId, shelf } };
 }
 
 async function myId(q) {
@@ -269,16 +281,25 @@ export function roundedPopularity(n) {
 
 const ADDED_QUERY = `query($u: Int!, $b: Int!) {
   user_books(where: {user_id: {_eq: $u}, book_id: {_eq: $b}}) {
-    id status_id privacy_setting_id date_added
+    id status_id privacy_setting_id date_added last_read_date
+    user_book_reads { started_at finished_at progress progress_pages edition_id }
     book { id title subtitle slug pages release_year ratings_count image { url } cached_image contributions { author { name } } }
   }
 }`;
 
-// The added row as data/books.json records a Want to Read book (the fields
-// toBookRecord in scripts/lib/hardcover.mjs gives that shelf), so the page
-// can show it before the sync publishes it.
-export function wantRecord(row) {
+// The added row as data/books.json records it (toBookRecord in
+// scripts/lib/hardcover.mjs, for a row with no rating or review yet), so
+// the page can show it before the sync publishes it. editionPages is the
+// { editionId: pages } map the sync builds for Reading and Paused.
+const STATUS_KEYS = { 1: 'want', 2: 'reading', 3: 'read', 4: 'paused', 5: 'dnf' };
+const has = (v) => v !== null && v !== undefined && v !== '';
+export function addedRecord(row, editionPages = {}) {
   const book = row.book || {};
+  const reads = row.user_book_reads || [];
+  const latest = (key) => reads.filter((x) => has(x[key])).sort((a, b) => String(b[key]).localeCompare(String(a[key])))[0];
+  const open = reads.filter((r) => !has(r.finished_at)).sort((a, b) => (b.progress ?? -1) - (a.progress ?? -1))[0];
+  const status = STATUS_KEYS[row.status_id] || `status-${row.status_id}`;
+  const inProgress = status === 'reading' || status === 'paused';
   const authors = [...new Set((book.contributions || []).map((c) => c?.author?.name).filter(Boolean))];
   const record = {
     id: row.id,
@@ -290,16 +311,21 @@ export function wantRecord(row) {
     cover: book.image?.url || book.cached_image?.url || null,
     pages: book.pages || null,
     year: book.release_year || null,
-    status: 'want',
+    status,
     dateAdded: row.date_added || null,
-    popularity: roundedPopularity(book.ratings_count),
+    started: latest('started_at')?.started_at || null,
+    finished: latest('finished_at')?.finished_at || row.last_read_date || null,
+    progressPct: inProgress && has(open?.progress) ? Math.round(Number(open.progress)) : null,
+    progressPages: inProgress && has(open?.progress_pages) ? open.progress_pages : null,
+    editionPages: inProgress ? editionPages[open?.edition_id] ?? null : null,
+    popularity: status !== 'read' ? roundedPopularity(book.ratings_count) : null,
   };
   for (const k of Object.keys(record)) if (record[k] === null || (Array.isArray(record[k]) && !record[k].length)) delete record[k];
   return record;
 }
 
 // Throws an Error with `.status` on refusal.
-export async function addWantToRead(token, value, fetchImpl = fetch) {
+export async function addBook(token, value, fetchImpl = fetch) {
   const fail = (status, message) => Object.assign(new Error(message), { status });
   const q = (query, variables) => hardcoverQuery(token, query, variables, fetchImpl);
   const uid = await myId(q);
@@ -310,9 +336,19 @@ export async function addWantToRead(token, value, fetchImpl = fetch) {
   }
   const book = (await q('query($id: Int!) { books(where: {id: {_eq: $id}}) { id } }', { id: value.bookId })).books?.[0];
   if (!book) throw fail(404, 'Hardcover has no book with that id. Search again.');
-  const r = await q('mutation($o: UserBookCreateInput!) { insert_user_book(object: $o) { id error } }', { o: { book_id: value.bookId, status_id: WANT_STATUS_ID, privacy_setting_id: PUBLIC_PRIVACY_ID } });
+  const r = await q('mutation($o: UserBookCreateInput!) { insert_user_book(object: $o) { id error } }', { o: { book_id: value.bookId, status_id: ADD_SHELVES[value.shelf || 'want'], privacy_setting_id: PUBLIC_PRIVACY_ID } });
   checkIdResult(r.insert_user_book, 'the add');
   const after = (await q(ADDED_QUERY, { u: uid, b: value.bookId })).user_books?.[0];
   if (!after) throw fail(502, 'The book was sent, but it could not be read back from Hardcover.');
-  return wantRecord(after);
+  // The edition's page count, as the sync records it for Reading/Paused;
+  // a failed lookup just leaves it off (the sync fills it in).
+  const editionPages = {};
+  const open = (after.user_book_reads || []).find((r) => !has(r.finished_at));
+  if ([2, 4].includes(after.status_id) && Number.isInteger(open?.edition_id)) {
+    try {
+      const e = (await q('query($id: Int!) { editions(where: {id: {_eq: $id}}) { id pages } }', { id: open.edition_id })).editions?.[0];
+      if (Number.isInteger(e?.pages) && e.pages > 0) editionPages[e.id] = e.pages;
+    } catch { /* left off */ }
+  }
+  return addedRecord(after, editionPages);
 }

@@ -281,12 +281,14 @@ const M = ctx.MyBooks;
   assert.equal(M.searchMeta({ readers: 1 }), '1 reader');
   assert.equal(M.searchMeta({ readers: 0 }), '0 readers', 'zero readers is shown: it is what marks a summary');
   assert.equal(M.searchMeta({}), '');
-  assert.ok(html.includes('id="want-add-btn"') && html.includes('id="want-add"'), 'the Add a book button and panel');
-  assert.ok(html.includes("resource: 'booksearch'") && html.includes("resource: 'bookadd', bookId: hit.bookId"), 'search and add post to api/fam.js, the add with only a bookId');
+  for (const shelf of ['want', 'reading', 'paused', 'dnf']) assert.ok(html.includes(`id="${shelf}-add-btn"`) && html.includes(`id="${shelf}-add"`), `${shelf}: the Add a book button and panel`);
+  assert.ok(html.includes("var ADD_SHELVES = ['want', 'reading', 'paused', 'dnf'];"), 'never a Read add');
+  assert.ok(html.includes("resource: 'booksearch'") && html.includes("resource: 'bookadd', bookId: hit.bookId, shelf: shelf"), "search and add post to api/fam.js, the add with a bookId and the card's shelf");
   assert.ok(/if \(hit\.shelf\) action = el\('span'/.test(html), 'a result already on a shelf gets no Add button');
-  assert.ok(html.includes("$('want-add-btn').classList.toggle('hidden', !canAdd)"), 'the button is for logged-in viewers only');
+  assert.ok(html.includes("$(shelf + '-add-btn').classList.toggle('hidden', !canAdd)"), 'the buttons are for logged-in viewers only');
+  assert.ok(html.includes("$('paused-card').classList.toggle('hidden', !g.paused.length && !(auth() && auth().loggedIn()))"), 'an empty Paused card still shows logged in, for its button');
   assert.ok(html.includes("class: 'search-clear hidden'") && html.includes("input.addEventListener('input', showClear)"), 'the search box has its own × while it holds text');
-  assert.ok(html.includes("$('want-add-btn').textContent = 'Close';") && html.includes("$('want-add-btn').textContent = 'Add a book';"), 'the header button says Close while the panel is open');
+  assert.ok(html.includes("btn.textContent = 'Close';") && html.includes("$(shelf + '-add-btn').textContent = 'Add a book';"), 'the header button says Close while the panel is open');
   assert.ok(html.includes('retryQuietSync(') && html.includes('quietPending = true'), 'a quiet sync refused by the cooldown, or arriving mid-sync, is retried');
 }
 

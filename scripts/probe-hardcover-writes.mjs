@@ -131,7 +131,7 @@
 //   Account and activity privacy are both 1 (Public); 96 of the newest 100
 //   activities are public UserBookActivity rows, so a public add very likely
 //   reaches the feed (not written to prove it). api/_lib/bookupdate.mjs
-//   addWantToRead / searchBooks.
+//   addBook / searchBooks.
 
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
