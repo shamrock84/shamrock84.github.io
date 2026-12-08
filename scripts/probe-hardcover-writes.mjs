@@ -39,11 +39,12 @@
 //   ADD_TEST: "true" for the Want to Read add test (phaseAdd): book search,
 //     adding one private throwaway book as Want to Read, adding it again,
 //     and what the activity feed records. Deleted the same way.
-//   SHELF_TEST: "true" for the shelf test (phaseShelf): two private throwaway
-//     books. One added as Paused (status 4): is a read made? then resumed
-//     with ONLY status_id 2 (myBooks' Resume): is the same read kept, with
-//     its progress, or a new one opened? and paused again. The other added
-//     as Did Not Finish (status 5). Both deleted the same way.
+//   SHELF_TEST: "true" for the shelf test (phaseShelf): three private
+//     throwaway books. One added as Paused (status 4): is a read made? then
+//     resumed with ONLY status_id 2 (myBooks' Resume) and paused again. One
+//     read to page 10 as Currently Reading, paused, then resumed: is the
+//     same read kept, page and all? One added as Did Not Finish (status 5).
+//     All deleted the same way.
 //   TEST_BOOK_ID: optional Hardcover book id for phase B. Default: the most
 //     popular book not on any of the manager's shelves. Refused if the book
 //     is already on a shelf, so a real row is never touched.
@@ -565,9 +566,9 @@ async function phaseShelf(uid) {
   const privateId = errs(priv) ? null : priv.data.privacy_settings.find(p => /private/i.test(p.setting))?.id;
   if (!privateId) { console.log('no "private" privacy setting found; shelf test skipped.'); return; }
   const order = fieldNames(await typeInfo('books')).has('users_count') ? ', order_by: {users_count: desc}' : '';
-  const r = await gql(`query($ids: [Int!]) { books(where: {id: {_nin: $ids}, pages: {_gt: 100}}, limit: 2${order}) { id title pages } }`, { ids: [...shelved] });
+  const r = await gql(`query($ids: [Int!]) { books(where: {id: {_nin: $ids}, pages: {_gt: 100}}, limit: 3${order}) { id title pages } }`, { ids: [...shelved] });
   const books = errs(r) ? [] : r.data.books.filter(b => !shelved.has(b.id));
-  if (books.length < 2) { console.log(`picking two test books: ${errs(r) || `found ${books.length}`}`); return; }
+  if (books.length < 3) { console.log(`picking three test books: ${errs(r) || `found ${books.length}`}`); return; }
   const verdicts = [];
   const findId = async (bookId) => {
     const f = await gql('query($u: Int!, $b: Int!) { user_books(where: {user_id: {_eq: $u}, book_id: {_eq: $b}}) { id } }', { u: uid, b: bookId });
@@ -606,6 +607,39 @@ async function phaseShelf(uid) {
         ({ row } = await readBack(ubId));
         showRow('paused again', row);
         verdicts.push(`Pause again (status_id 4 only): ${back.err ? `ERROR ${back.err}` : `status ${row?.status_id}, ${readsOf(row)}`}`);
+      }
+    } finally {
+      if (ubId) await cleanup(ubId, uid, book, { quiet: true });
+    }
+  }
+  // 3. The real case: read to page 10 as Currently Reading, paused, resumed.
+  // Is the same read kept, page and all, or a new one opened?
+  {
+    const book = books[2];
+    console.log(`\n-- Reading p.10 → Paused → Resume: book ${book.id} "${book.title}"`);
+    journalsBefore = await journalIds(uid, book.id);
+    let ubId = null;
+    try {
+      const ins = await mutate('insert_user_book', { $input: { book_id: book.id, status_id: 2, privacy_setting_id: privateId } });
+      ubId = ins.out?.id ?? await findId(book.id);
+      console.log(`  insert_user_book(status 2) → ${ins.err || JSON.stringify(ins.out)}`);
+      if (!ubId) verdicts.push('Reading→Paused→Resume: FAILED (no row)');
+      else {
+        let { row } = await readBack(ubId);
+        const readId = row?.user_book_reads?.[0]?.id ?? null;
+        if (readId) {
+          const up = await mutate('update_user_book_read', { $id: readId, $input: { progress_pages: 10 } });
+          console.log(`  progress 10 → ${up.err || 'ok'}`);
+        }
+        const pause = await mutate('update_user_book', { $id: ubId, $input: { status_id: 4 } });
+        ({ row } = await readBack(ubId));
+        showRow('paused at page 10', row);
+        verdicts.push(`Pause at p.10 (status_id 4 only): ${pause.err ? `ERROR ${pause.err}` : `status ${row?.status_id}, ${readsOf(row)}`}`);
+        const res = await mutate('update_user_book', { $id: ubId, $input: { status_id: 2 } });
+        ({ row } = await readBack(ubId));
+        showRow('after Resume', row);
+        const same = (row?.user_book_reads || []).length === 1 && row.user_book_reads[0].id === readId;
+        verdicts.push(`Resume after p.10 (status_id 2 only): ${res.err ? `ERROR ${res.err}` : `status ${row?.status_id}, ${same ? 'SAME read' : 'reads changed'}: ${readsOf(row)}`}`);
       }
     } finally {
       if (ubId) await cleanup(ubId, uid, book, { quiet: true });
