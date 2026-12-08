@@ -262,6 +262,12 @@
 		.rating-row .bar { flex: 1; height: 10px; }
 		.rating-row .bar > div { background: var(--gold); }
 		.rating-row .n { width: 2rem; text-align: right; color: var(--muted); }
+		/* Each rating is a button that opens its books under the card. */
+		button.rating-row { width: 100%; padding: 0.1rem 0; border: none; background: none; font: inherit; font-size: 0.8rem; color: inherit; cursor: pointer; border-radius: 4px; text-align: left; }
+		button.rating-row:hover .label, button.rating-row:hover .n { color: var(--accent); }
+		button.rating-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		.rating-row[aria-expanded="true"] .label, .rating-row[aria-expanded="true"] .n { color: var(--accent); font-weight: 700; }
+		.rating-row[aria-expanded="true"] .bar > div { background: var(--accent); }
 		h3 { margin: 0.4rem 0 0; font-size: 0.95rem; }
 
 		.pills { display: flex; flex-wrap: wrap; gap: 0.4rem; }
@@ -536,6 +542,8 @@
 					<div id="ratings" style="display: flex; flex-direction: column; gap: 0.35rem;"></div>
 				</div>
 			</div>
+			<!-- A clicked rating's books, under both columns (renderRatings). -->
+			<div id="rating-books-slot"></div>
 		</section>
 
 		<!-- Side by side at half width each, one column on a phone. With nothing
@@ -660,6 +668,12 @@ var MyBooks = (function () {
 	function booksInYear(readBooks, year) {
 		return readBooks.filter(function (b) { return b.finished && Number(String(b.finished).slice(0, 4)) === year; })
 			.sort(function (a, b) { return a.finished < b.finished ? -1 : a.finished > b.finished ? 1 : (a.title < b.title ? -1 : a.title > b.title ? 1 : 0); });
+	}
+
+	// Every book given one rating, any shelf (ratingBuckets counts them all),
+	// for the panel a rating row opens: newest first, as in Finished.
+	function booksWithRating(books, rating) {
+		return sortNewest(books.filter(function (b) { return b.rating === rating; }));
 	}
 
 	// The Y in "X books read since Y and counting": the earliest year any Read
@@ -851,7 +865,7 @@ var MyBooks = (function () {
 	return {
 		editPayload: editPayload, mergeBook: mergeBook, insertBook: insertBook, searchMeta: searchMeta,
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated,
-		perYear: perYear, booksInYear: booksInYear, sortPopular: sortPopular, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
+		perYear: perYear, booksInYear: booksInYear, booksWithRating: booksWithRating, sortPopular: sortPopular, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
 		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine, totalPages: totalPages,
 	};
 })();
@@ -1149,15 +1163,17 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		}
 	}
 
-	// The panel under the chart: every book finished in the open year as a
-	// small cover, linked to Hardcover like the Finished tiles; title and
-	// author ride the tooltip and the accessible name, not the page.
+	// The panels a History year or rating opens: each book as a small cover,
+	// linked to Hardcover like the Finished tiles; title and author ride the
+	// tooltip and the accessible name, not the page.
 	function yearBooks(read, year, close) {
-		var list = M.booksInYear(read, year);
-		var x = el('button', { type: 'button', class: 'pager-btn', 'aria-label': 'Close ' + year, text: '×' });
+		return coverPanel('year-books', String(year), M.booksInYear(read, year), close);
+	}
+	function coverPanel(id, label, list, close) {
+		var x = el('button', { type: 'button', class: 'pager-btn', 'aria-label': 'Close ' + label, text: '×' });
 		x.addEventListener('click', close);
-		return el('div', { class: 'year-books', id: 'year-books' }, [
-			el('div', { class: 'year-books-head' }, [el('h3', { text: year + ' · ' + plural(list.length, 'book') }), x]),
+		return el('div', { class: 'year-books', id: id }, [
+			el('div', { class: 'year-books-head' }, [el('h3', { text: label + ' · ' + plural(list.length, 'book') }), x]),
 			el('div', { class: 'year-books-grid' }, list.map(function (b) {
 				var url = M.bookUrl(b);
 				var name = b.title + (authors(b) ? ' by ' + authors(b) : '');
@@ -1168,16 +1184,30 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		]);
 	}
 
+	// Clicking a rating opens its books (M.booksWithRating) full width under
+	// the History card; again, or ×, closes them. Independent of the year
+	// panel; the open rating survives a sync while any book still has it.
+	var ratingOpen = null;
 	function renderRatings(books) {
 		var buckets = M.ratingBuckets(books);
+		if (!buckets.some(function (b) { return b.rating === ratingOpen; })) ratingOpen = null;
 		var max = Math.max.apply(null, buckets.map(function (b) { return b.n; }).concat([1]));
+		var redraw = function () { renderRatings(books); };
 		fill('ratings', buckets.map(function (b) {
-			return el('div', { class: 'rating-row' }, [
+			var row = el('button', {
+				type: 'button', class: 'rating-row', 'aria-label': plural(b.n, 'book') + ' rated ' + b.rating,
+				'aria-expanded': String(b.rating === ratingOpen), 'aria-controls': 'rating-books',
+			}, [
 				el('span', { class: 'label', text: b.rating + '★' }),
-				el('div', { class: 'bar', role: 'img', 'aria-label': b.n + ' rated ' + b.rating }, [el('div', { style: 'width: ' + Math.round((b.n / max) * 100) + '%' })]),
+				el('div', { class: 'bar', 'aria-hidden': 'true' }, [el('div', { style: 'width: ' + Math.round((b.n / max) * 100) + '%' })]),
 				el('span', { class: 'n', text: String(b.n) }),
 			]);
+			row.addEventListener('click', function () { ratingOpen = ratingOpen === b.rating ? null : b.rating; redraw(); });
+			return row;
 		}), 'No ratings yet.');
+		var slot = $('rating-books-slot');
+		slot.replaceChildren();
+		if (ratingOpen != null) slot.appendChild(coverPanel('rating-books', ratingOpen + '★', M.booksWithRating(books, ratingOpen), function () { ratingOpen = null; redraw(); }));
 	}
 
 	var finishedState = { mode: 'newest', read: [] };

@@ -65,6 +65,17 @@ const M = ctx.MyBooks;
   assert.equal(M.booksInYear(read, 2023).length, M.perYear(read).years.find(y => y.year === 2023).n, 'matches the bar');
 }
 
+// ---- booksWithRating: one rating's books, any shelf, newest first --------
+{
+  const books = [
+    { title: 'a', rating: 4, finished: '2020-01-01' }, { title: 'b', rating: 4, finished: '2024-01-01' },
+    { title: 'c', rating: 4.5, finished: '2025-01-01' }, { title: 'd', rating: 4, status: 'dnf' }, { title: 'e' },
+  ];
+  assert.deepEqual(M.booksWithRating(books, 4).map(b => b.title), ['b', 'a', 'd'], 'dated newest first, undated after');
+  assert.deepEqual(M.booksWithRating(books, 3), [], 'nobody rated 3');
+  assert.equal(M.booksWithRating(books, 4).length, M.ratingBuckets(books).find(r => r.rating === 4).n, 'matches the row');
+}
+
 // ---- yearPage: ten years at a time, latest first, full windows -----------
 {
   const yrs = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => ({ year: from + i, n: 1 }));
