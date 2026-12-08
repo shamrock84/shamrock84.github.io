@@ -1000,14 +1000,14 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		});
 		return btn;
 	}
-	// Resume (Paused, Did not finish) and Read (Want to read), logged in,
+	// Resume (Paused, Did not finish) and Reading (Want to read), logged in,
 	// the same size as Update: each moves the book to Currently Reading in
 	// Hardcover (api/fam.js resource=bookresume, which re-checks the shelf
 	// there) and to the Reading card. Hardcover keeps a paused read and its
 	// page (probe-hardcover-writes.mjs RUN 7); a book with no read gets one,
 	// started today.
 	function resumeButton(b) { return moveButton(b, 'Resume', 'Resuming…', 'Resume '); }
-	function readButton(b) { return moveButton(b, 'Read', 'Moving…', 'Start reading '); }
+	function readButton(b) { return moveButton(b, 'Reading', 'Moving…', 'Start reading '); }
 	function moveButton(b, label, busy, ariaVerb) {
 		var btn = el('button', { type: 'button', class: 'edit-btn row-btn', text: label, 'aria-label': ariaVerb + b.title + ' (move it to Reading)' });
 		btn.addEventListener('click', function () {
@@ -1419,7 +1419,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			return el('div', { class: 'list-row' }, [
 				cover(b, 'cover-xs'),
 				el('div', { class: 'book-main' }, [titleNode(b), el('span', { class: 'book-meta', text: [authors(b), b.pages ? b.pages + ' pages' : ''].filter(Boolean).join(' · ') })]),
-				// No added date (room for Read); the list sorts by popularity.
+				// No added date (room for Reading); the list sorts by popularity.
 				auth() && auth().loggedIn() ? readButton(b) : null,
 			]);
 		}, 'Nothing on the list.', LIST_PAGE);
