@@ -202,6 +202,15 @@ const M = ctx.MyBooks;
   assert.ok(html.includes("resource: 'bookresume', userBookId: b.id"), 'posts only the userBookId');
 }
 
+// ---- The totals jump to their cards, below the quick links toolbar ------------
+{
+  for (const [label, id] of [['Read', 'h-years'], ['Reading', 'h-reading'], ['Paused', 'h-paused'], ['Want to read', 'h-want'], ['Rated', 'h-years']]) {
+    assert.ok(new RegExp(`'${label}', '${id}'`).test(html), `${label} jumps to #${id}'s card`);
+  }
+  assert.ok(html.includes("el('button', { type: 'button', class: 'stat'"), 'each total is a button');
+  assert.ok(html.includes("var bar = $('quicklinks');") && html.includes('- barH - JUMP_GAP'), "the toolbar's height is measured at the click and left clear");
+}
+
 // ---- Rate & finish: its own payload, never with progress -----------------------
 {
   const fp = (b, r, t) => JSON.parse(JSON.stringify(M.finishPayload(b, r, t)));
