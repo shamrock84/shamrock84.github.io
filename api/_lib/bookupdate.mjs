@@ -94,7 +94,7 @@ export function validateBookUpdate(body) {
 const ROW_QUERY = `query($id: Int!, $u: Int!) {
   user_books(where: {id: {_eq: $id}, user_id: {_eq: $u}}) {
     id status_id rating review_raw has_review reviewed_at last_read_date
-    user_book_reads { id finished_at progress progress_pages edition_id }
+    user_book_reads { id started_at finished_at progress progress_pages edition_id }
   }
 }`;
 
@@ -192,15 +192,18 @@ export async function updateReadingBook(token, value, fetchImpl = fetch) {
   return out;
 }
 
-// ---- Resume: Paused → Currently Reading (api/fam.js resource=bookresume) ----
+// ---- Resume / Read: → Currently Reading (api/fam.js resource=bookresume) ----
 //
-// Sends ONLY status_id 2 on the user's own Paused (4) row, checked on
+// The Paused and Did not finish cards' Resume and Want to read's Read.
+// Sends ONLY status_id 2 on the user's own row when it is Want to Read
+// (1), Paused (4) or Did Not Finish (5) (MOVABLE_TO_READING), checked on
 // Hardcover's copy (data/books.json can be hours old), then reads it back:
 // the page shows where Hardcover put the book and what its open read says.
 // probe-hardcover-writes.mjs RUN 7: the paused read is KEPT, page and start
 // date intact; a Paused book with no read gets one opened, started today.
 
 export const PAUSED_STATUS_ID = 4;
+export const MOVABLE_TO_READING = [1, 4, 5];
 
 // { userBookId } → { value } or { error }.
 export function validateBookResume(body) {
@@ -217,12 +220,14 @@ export async function resumeBook(token, value, fetchImpl = fetch) {
   const uid = await myId(q);
   const row = (await q(ROW_QUERY, { id: value.userBookId, u: uid })).user_books?.[0];
   if (!row) throw fail(404, 'That book is not in your Hardcover library (it may have been removed). Sync and try again.');
-  if (row.status_id !== PAUSED_STATUS_ID) throw fail(409, 'That book is no longer Paused in Hardcover. Sync to see where it is now.');
+  if (!MOVABLE_TO_READING.includes(row.status_id)) throw fail(409, 'That book is no longer on Want to Read, Paused or Did Not Finish in Hardcover. Sync to see where it is now.');
   const r = await q('mutation($id: Int!, $o: UserBookUpdateInput!) { update_user_book(id: $id, object: $o) { id error } }', { id: row.id, o: { status_id: READING_STATUS_ID } });
   checkIdResult(r.update_user_book, 'the resume');
   const after = (await q(ROW_QUERY, { id: row.id, u: uid })).user_books?.[0];
   if (!after) throw fail(502, 'The resume was sent, but the book could not be read back from Hardcover.');
-  return { userBookId: row.id, ...pageFields(after) };
+  // The open read's start date too, so "started …" shows before the sync.
+  const started = openRead(after)?.started_at;
+  return { userBookId: row.id, ...pageFields(after), ...(started ? { started } : {}) };
 }
 
 // ---- Add a book: search and add (api/fam.js resource=booksearch|bookadd) ----

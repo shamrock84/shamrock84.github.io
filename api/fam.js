@@ -27,7 +27,8 @@
 // panels; `resource=bookadd` ({ bookId, shelf? }) adds a book to Want to
 // Read, Reading, Paused or Did not finish (never Read), only if it is not
 // in the library at all (adding would move it); `resource=bookresume`
-// ({ userBookId }) moves a Paused book back to Currently Reading.
+// ({ userBookId }) moves a Want to Read, Paused or Did Not Finish book to
+// Currently Reading (the page's Read and Resume buttons).
 //
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
 // code and cache rules, but the token is the FISH_PHOTOS_ALBUM Vercel variable
@@ -321,7 +322,7 @@ export function validTokenText(raw) {
 // The four Hardcover resources share this gate and differ only in what they
 // validate, call and answer: bookupdate (progress/review), booksearch (the
 // Add a book search; POST so the query isn't cached or logged in a URL) and
-// bookadd (adds to the card's shelf) and bookresume (Paused → Reading).
+// bookadd (adds to the card's shelf) and bookresume (Want/Paused/DNF → Reading).
 const HARDCOVER_RESOURCES = {
   bookupdate: { validate: validateBookUpdate, run: updateReadingBook, key: 'book', verb: 'save to' },
   booksearch: { validate: validateBookSearch, run: searchBooks, key: 'search', verb: 'search' },

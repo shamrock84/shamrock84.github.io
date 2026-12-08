@@ -195,7 +195,10 @@ const M = ctx.MyBooks;
 // ---- Resume: Paused rows get a button the size of Update ----------------------
 {
   assert.ok(html.includes("(paused ? resumeButton(b) : editButton(b))"), 'Resume on Paused, Update on Reading, logged in only');
-  assert.ok(html.includes("class: 'edit-btn', text: 'Resume'"), 'Resume uses the Update button class, so the same size');
+  assert.ok(html.includes("class: 'edit-btn row-btn', text: label") && html.includes(".progress-meta .edit-btn, .list-row .row-btn {"), 'Resume and Read share the Update button style, so the same size');
+  assert.ok(html.includes("auth() && auth().loggedIn() ? resumeButton(b) : null,"), 'Did not finish rows get Resume, logged in');
+  assert.ok(html.includes("auth() && auth().loggedIn() ? readButton(b) : null,"), 'Want to read rows get Read, logged in');
+  assert.ok(!html.includes("'added ' + M.shortDate"), 'Want to read rows no longer show the added date');
   assert.ok(html.includes("resource: 'bookresume', userBookId: b.id"), 'posts only the userBookId');
 }
 

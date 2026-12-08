@@ -19,7 +19,7 @@
 import assert from 'node:assert/strict';
 import { validateBookUpdate, updateReadingBook, openRead, pageFields, progressPages, MAX_REVIEW_CHARS, HARDCOVER_ENDPOINT } from '../api/_lib/bookupdate.mjs';
 import { HARDCOVER_ENDPOINT as SYNC_ENDPOINT, roundedPopularity as syncPopularity, toBookRecord, STATUS_KEYS } from './lib/hardcover.mjs';
-import { validateBookResume, resumeBook, PAUSED_STATUS_ID } from '../api/_lib/bookupdate.mjs';
+import { validateBookResume, resumeBook, PAUSED_STATUS_ID, MOVABLE_TO_READING } from '../api/_lib/bookupdate.mjs';
 import { validateBookSearch, validateBookAdd, searchHit, searchBooks, addBook, addedRecord, ADD_SHELVES, roundedPopularity, SHELF_NAMES, SEARCH_RESULTS } from '../api/_lib/bookupdate.mjs';
 import handler, { validTokenText } from '../api/fam.js';
 import { createToken } from '../api/_lib/auth.mjs';
@@ -125,7 +125,7 @@ function fakeHardcover({ row, me = [{ id: 214771 }], mutationError = null } = {}
   };
   return { fetchImpl, calls, get row() { return current; } };
 }
-const READING = { id: 21639300, user_id: 214771, status_id: 2, has_review: false, review_raw: null, reviewed_at: null, user_book_reads: [{ id: 8100000, finished_at: null, progress: 3.2, progress_pages: 10 }] };
+const READING = { id: 21639300, user_id: 214771, status_id: 2, has_review: false, review_raw: null, reviewed_at: null, user_book_reads: [{ id: 8100000, started_at: '2026-12-01', finished_at: null, progress: 3.2, progress_pages: 10 }] };
 
 {
   const hc = fakeHardcover({ row: READING });
@@ -156,6 +156,7 @@ const READING = { id: 21639300, user_id: 214771, status_id: 2, has_review: false
 {
   // Resume: ONLY status_id 2 on the user's own Paused row; the open read is read back.
   assert.equal(PAUSED_STATUS_ID, 4);
+  assert.deepEqual(MOVABLE_TO_READING, [1, 4, 5], 'Want to Read, Paused, Did Not Finish; never from Read');
   assert.deepEqual(validateBookResume({ resource: 'bookresume', userBookId: 5 }).value, { userBookId: 5 });
   for (const [body, re] of [[{ userBookId: '5' }, /userBookId/], [{}, /userBookId/], [{ userBookId: 5, status_id: 3 }, /Unexpected/], [null, /userBookId/]]) assert.match(validateBookResume(body).error || '', re);
   const PAUSED = { ...READING, status_id: 4 };
@@ -164,10 +165,15 @@ const READING = { id: 21639300, user_id: 214771, status_id: 2, has_review: false
   const muts = hc.calls.filter((c) => c.query.startsWith('mutation'));
   assert.equal(muts.length, 1);
   assert.deepEqual(muts[0].variables, { id: PAUSED.id, o: { status_id: 2 } }, 'status_id 2 and nothing else');
-  assert.deepEqual(out, { userBookId: PAUSED.id, status: 'reading', progressPct: 3, progressPages: 10, review: null });
-  for (const status_id of [1, 2, 3, 5]) {
+  assert.deepEqual(out, { userBookId: PAUSED.id, status: 'reading', progressPct: 3, progressPages: 10, review: null, started: '2026-12-01' });
+  for (const status_id of [1, 5]) {
+    const hc2 = fakeHardcover({ row: { ...READING, status_id } });
+    assert.equal((await resumeBook('t', { userBookId: READING.id }, hc2.fetchImpl)).status, 'reading', `from status ${status_id}`);
+    assert.deepEqual(hc2.calls.find((c) => c.query.startsWith('mutation')).variables.o, { status_id: 2 });
+  }
+  for (const status_id of [2, 3]) {
     const other = fakeHardcover({ row: { ...READING, status_id } });
-    await assert.rejects(resumeBook('t', { userBookId: READING.id }, other.fetchImpl), (err) => err.status === 409 && /no longer Paused/.test(err.message));
+    await assert.rejects(resumeBook('t', { userBookId: READING.id }, other.fetchImpl), (err) => err.status === 409 && /no longer on Want to Read, Paused or Did Not Finish/.test(err.message));
     assert.ok(!other.calls.some((c) => c.query.startsWith('mutation')), `status ${status_id}: nothing sent`);
   }
   await assert.rejects(resumeBook('t', { userBookId: 1 }, fakeHardcover({ row: PAUSED }).fetchImpl), (err) => err.status === 404);

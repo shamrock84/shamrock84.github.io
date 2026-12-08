@@ -33,7 +33,7 @@ on:
         type: boolean
         default: false
       shelf_test:
-        description: 'Paused and Did Not Finish adds, and Resume (Paused to Reading): three private throwaway books, deleted'
+        description: 'Paused and Did Not Finish adds, and Resume (Paused to Reading): five private throwaway books, deleted; also DNF and Want to Reading'
         type: boolean
         default: false
       test_book_id:
