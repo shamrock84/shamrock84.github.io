@@ -213,6 +213,7 @@
 		.edit-msg { font-size: 0.78rem; color: var(--muted); }
 		/* Rate & finish, inside the Update form. Gold stars; a half star is
 		   half gold. Rating finishes the book in Hardcover. */
+		.edit-actions .pause-btn { color: var(--gold-chip-text); border-color: var(--gold); }
 		.finish { display: flex; flex-direction: column; gap: 0.4rem; border-top: 1px solid var(--border); padding-top: 0.6rem; }
 		.finish-label { color: var(--muted); font-size: 0.78rem; }
 		.finish-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
@@ -1063,6 +1064,10 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		var msg = el('span', { class: 'edit-msg', role: 'status' });
 		var save = el('button', { type: 'submit', text: 'Save progress' });
 		var cancel = el('button', { type: 'button', text: 'Cancel' });
+		// Pause: moves the book to Paused (api/fam.js resource=bookpause; the
+		// read and its page are kept, probe RUN 7). A changed page is saved
+		// first, so pausing never drops it.
+		var pause = el('button', { type: 'button', class: 'pause-btn', text: 'Pause' });
 		// Rate & finish: a rating marks the book Read in Hardcover (RUN 2/3),
 		// so it has its own button, never part of Save.
 		var rating = null;
@@ -1087,7 +1092,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		var form = el('form', { class: 'book-edit' }, [
 			el('div', { class: 'mode-toggle', role: 'group', 'aria-label': 'Progress as' }, modeBtns.map(function (m) { return m.node; })),
 			el('label', { class: 'page-line' }, [before, pages, after]),
-			el('div', { class: 'edit-actions' }, [save, cancel, msg]),
+			el('div', { class: 'edit-actions' }, [save, pause, cancel, msg]),
 			// Rating and review together finish the book (finishPayload).
 			el('div', { class: 'finish' }, [
 				el('span', { class: 'finish-label', text: 'Finished it? Rate and review it.' }),
@@ -1099,7 +1104,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		function send(body, busyText, okText) {
 			var a = auth();
 			if (!a || !a.loggedIn()) { msg.className = 'edit-msg error'; msg.textContent = 'Log in again to save.'; return; }
-			save.disabled = true; cancel.disabled = true; finish.disabled = true;
+			save.disabled = true; cancel.disabled = true; finish.disabled = true; pause.disabled = true;
 			msg.className = 'edit-msg';
 			msg.textContent = busyText;
 			var payload = { resource: 'bookupdate' };
@@ -1114,11 +1119,40 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 					a.sync({ quiet: true });
 				})
 				.catch(function (err) {
-					save.disabled = false; cancel.disabled = false; finish.disabled = rating == null;
+					save.disabled = false; cancel.disabled = false; finish.disabled = rating == null; pause.disabled = false;
 					msg.className = 'edit-msg error';
 					msg.textContent = err.message;
 				});
 		}
+		pause.addEventListener('click', function () {
+			var a = auth();
+			var built = M.editPayload(b, mode, pages.value);
+			if (built.error && built.error !== 'Nothing changed.') { msg.className = 'edit-msg error'; msg.textContent = built.error; return; }
+			if (!a || !a.loggedIn()) { msg.className = 'edit-msg error'; msg.textContent = 'Log in again to save.'; return; }
+			save.disabled = true; cancel.disabled = true; finish.disabled = true; pause.disabled = true;
+			msg.className = 'edit-msg';
+			msg.textContent = 'Pausing…';
+			var data = currentData;
+			var saved = built.body
+				? postHardcover(Object.assign({ resource: 'bookupdate' }, built.body)).then(function (body) { data = M.mergeBook(data, b.id, body.book); })
+				: Promise.resolve();
+			saved
+				.then(function () { return postHardcover({ resource: 'bookpause', userBookId: b.id }); })
+				.then(function (body) {
+					if (!body.book) throw new Error('Hardcover sent nothing back.');
+					render(M.mergeBook(data, b.id, body.book));
+					a.status(body.book.status === 'paused' ? 'Paused in Hardcover.' : 'Sent, but Hardcover did not pause it. Sync to check.');
+					a.sync({ quiet: true });
+				})
+				.catch(function (err) {
+					// A saved page stays saved even if the pause failed; the
+					// re-render closes this form, so the status bar says so.
+					if (data !== currentData) { render(data); a.status('Page saved, but the pause failed: ' + err.message); return; }
+					save.disabled = false; cancel.disabled = false; finish.disabled = rating == null; pause.disabled = false;
+					msg.className = 'edit-msg error';
+					msg.textContent = err.message;
+				});
+		});
 		cancel.addEventListener('click', function () { form.remove(); btn.classList.remove('hidden'); btn.focus(); });
 		form.addEventListener('submit', function (e) {
 			e.preventDefault();

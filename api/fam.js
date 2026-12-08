@@ -28,7 +28,8 @@
 // Read, Reading, Paused or Did not finish (never Read), only if it is not
 // in the library at all (adding would move it); `resource=bookresume`
 // ({ userBookId }) moves a Want to Read, Paused or Did Not Finish book to
-// Currently Reading (the page's Read and Resume buttons).
+// Currently Reading (the page's Reading and Resume buttons);
+// `resource=bookpause` ({ userBookId }) moves Currently Reading to Paused.
 //
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
 // code and cache rules, but the token is the FISH_PHOTOS_ALBUM Vercel variable
@@ -68,7 +69,7 @@ import { fetchCalendar, monthWindow } from './_lib/calendarfeed.mjs';
 import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLinks } from './vikings.js';
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
-import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook } from './_lib/bookupdate.mjs';
+import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
 // would show each page the other's tasks and toolbar.
@@ -319,15 +320,17 @@ export function validTokenText(raw) {
 
 // myBooks → Hardcover (api/_lib/bookupdate.mjs). POST only; the login is
 // checked before anything reaches Hardcover, then the body is validated.
-// The four Hardcover resources share this gate and differ only in what they
+// The five Hardcover resources share this gate and differ only in what they
 // validate, call and answer: bookupdate (progress/review), booksearch (the
 // Add a book search; POST so the query isn't cached or logged in a URL) and
-// bookadd (adds to the card's shelf) and bookresume (Want/Paused/DNF → Reading).
+// bookadd (adds to the card's shelf), bookresume (Want/Paused/DNF → Reading)
+// and bookpause (Reading → Paused).
 const HARDCOVER_RESOURCES = {
   bookupdate: { validate: validateBookUpdate, run: updateReadingBook, key: 'book', verb: 'save to' },
   booksearch: { validate: validateBookSearch, run: searchBooks, key: 'search', verb: 'search' },
   bookadd: { validate: validateBookAdd, run: addBook, key: 'book', verb: 'add to' },
   bookresume: { validate: validateBookResume, run: resumeBook, key: 'book', verb: 'resume in' },
+  bookpause: { validate: validateBookResume, run: pauseBook, key: 'book', verb: 'pause in' },
 };
 async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
   const spec = HARDCOVER_RESOURCES[resource];

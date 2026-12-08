@@ -220,20 +220,34 @@ export function validateBookResume(body) {
   return { value: { userBookId: b.userBookId } };
 }
 
-export async function resumeBook(token, value, fetchImpl = fetch) {
+// One shelf move: ONLY status_id `to`, on the user's own row when it is on
+// one of `from` (checked on Hardcover's copy), then read back.
+async function moveBook(token, value, from, to, fromText, what, fetchImpl) {
   const fail = (status, message) => Object.assign(new Error(message), { status });
   const q = (query, variables) => hardcoverQuery(token, query, variables, fetchImpl);
   const uid = await myId(q);
   const row = (await q(ROW_QUERY, { id: value.userBookId, u: uid })).user_books?.[0];
   if (!row) throw fail(404, 'That book is not in your Hardcover library (it may have been removed). Sync and try again.');
-  if (!MOVABLE_TO_READING.includes(row.status_id)) throw fail(409, 'That book is no longer on Want to Read, Paused or Did Not Finish in Hardcover. Sync to see where it is now.');
-  const r = await q('mutation($id: Int!, $o: UserBookUpdateInput!) { update_user_book(id: $id, object: $o) { id error } }', { id: row.id, o: { status_id: READING_STATUS_ID } });
-  checkIdResult(r.update_user_book, 'the resume');
+  if (!from.includes(row.status_id)) throw fail(409, `That book is no longer ${fromText} in Hardcover. Sync to see where it is now.`);
+  const r = await q('mutation($id: Int!, $o: UserBookUpdateInput!) { update_user_book(id: $id, object: $o) { id error } }', { id: row.id, o: { status_id: to } });
+  checkIdResult(r.update_user_book, `the ${what}`);
   const after = (await q(ROW_QUERY, { id: row.id, u: uid })).user_books?.[0];
-  if (!after) throw fail(502, 'The resume was sent, but the book could not be read back from Hardcover.');
+  if (!after) throw fail(502, `The ${what} was sent, but the book could not be read back from Hardcover.`);
   // The open read's start date too, so "started …" shows before the sync.
   const started = openRead(after)?.started_at;
   return { userBookId: row.id, ...pageFields(after), ...(started ? { started } : {}) };
+}
+
+export function resumeBook(token, value, fetchImpl = fetch) {
+  return moveBook(token, value, MOVABLE_TO_READING, READING_STATUS_ID, 'on Want to Read, Paused or Did Not Finish', 'resume', fetchImpl);
+}
+
+// ---- Pause: Currently Reading → Paused (api/fam.js resource=bookpause) ------
+// The Update form's Pause. ONLY status_id 4 on a Currently Reading row;
+// probe-hardcover-writes.mjs RUN 7: the read is kept, page and start date
+// intact, so Resume later carries on from it. Same body as bookresume.
+export function pauseBook(token, value, fetchImpl = fetch) {
+  return moveBook(token, value, [READING_STATUS_ID], PAUSED_STATUS_ID, 'Currently Reading', 'pause', fetchImpl);
 }
 
 // ---- Add a book: search and add (api/fam.js resource=booksearch|bookadd) ----
