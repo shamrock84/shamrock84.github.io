@@ -202,6 +202,15 @@ const M = ctx.MyBooks;
   assert.ok(html.includes("resource: 'bookresume', userBookId: b.id"), 'posts only the userBookId');
 }
 
+// ---- The totals jump to their cards, below the quick links toolbar ------------
+{
+  for (const [label, id] of [['Read', 'h-years'], ['Reading', 'h-reading'], ['Paused', 'h-paused'], ['Want to read', 'h-want'], ['Rated', 'h-years']]) {
+    assert.ok(new RegExp(`'${label}', '${id}'`).test(html), `${label} jumps to #${id}'s card`);
+  }
+  assert.ok(html.includes("el('button', { type: 'button', class: 'stat'"), 'each total is a button');
+  assert.ok(html.includes("var bar = $('quicklinks');") && html.includes('- barH - JUMP_GAP'), "the toolbar's height is measured at the click and left clear");
+}
+
 // ---- Rate & finish: its own payload, never with progress -----------------------
 {
   const fp = (b, r, t) => JSON.parse(JSON.stringify(M.finishPayload(b, r, t)));
@@ -326,7 +335,7 @@ const M = ctx.MyBooks;
   }
   assert.ok(/el\('div', \{ class: 'progress-meta' \}, \[\s*el\('span', \{ class: 'book-meta', text: M\.progressLine\(b\)[^\n]*\n\s*auth\(\) && auth\(\)\.loggedIn\(\) \? \(paused \? resumeButton\(b\) : editButton\(b\)\)/.test(html), 'Update (or Resume) sits on the progress line');
   assert.ok(html.includes("btn.closest('.progress-meta').after(editForm(b, btn))"), 'its form opens below that line, not inside it');
-  assert.ok(html.includes("[g.reading.length, 'Reading']") && !html.includes('Reading now'), "the stats row says Reading, like the card");
+  assert.ok(html.includes("[g.reading.length, 'Reading', ") && !html.includes('Reading now'), "the stats row says Reading, like the card");
   assert.ok(!html.includes("years-note") && !html.includes('have a finish date'), "History has no finish-date footnote");
 }
 
