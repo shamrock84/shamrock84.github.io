@@ -168,29 +168,28 @@ const M = ctx.MyBooks;
   assert.equal(M.totalPages({}), null);
 }
 
-// ---- Update form: editPayload sends only what changed ----------------------
+// ---- Update form: Save sends progress only, when it changed ------------------
 {
   const book = { id: 7, status: 'reading', progressPct: 4, progressPages: 10, pages: 300, review: { text: 'Old.', date: '2026-12-01' } };
-  const body = (mode, p, r) => JSON.parse(JSON.stringify(M.editPayload(book, mode, p, r)));
-  assert.deepEqual(body('pages', '25', 'Old.'), { body: { userBookId: 7, pages: 25 } }, 'pages only');
-  assert.deepEqual(body('pages', '10', ' New. '), { body: { userBookId: 7, review: 'New.' } }, 'review only, trimmed');
-  assert.deepEqual(body('pages', '0', 'New.'), { body: { userBookId: 7, pages: 0, review: 'New.' } }, 'page 0 is a value');
-  assert.deepEqual(body('pages', '', 'Old.'), { error: 'Nothing changed.' }, 'blank progress leaves it alone');
-  assert.deepEqual(body('pages', '10', 'Old.'), { error: 'Nothing changed.' });
-  assert.match(body('pages', '12a', 'Old.').error, /whole number/);
-  assert.match(body('pages', '-3', 'Old.').error, /whole number/);
-  assert.match(body('pages', '2.5', 'Old.').error, /whole number/);
-  assert.match(body('pages', '10', '  ').error, /delete a review/, 'emptying a review is refused (untested on Hardcover)');
+  const body = (mode, p) => JSON.parse(JSON.stringify(M.editPayload(book, mode, p)));
+  assert.deepEqual(body('pages', '25'), { body: { userBookId: 7, pages: 25 } }, 'pages only');
+  assert.deepEqual(body('pages', '0'), { body: { userBookId: 7, pages: 0 } }, 'page 0 is a value');
+  assert.deepEqual(body('pages', ''), { error: 'Nothing changed.' }, 'blank progress leaves it alone');
+  assert.deepEqual(body('pages', '10'), { error: 'Nothing changed.' });
+  assert.match(body('pages', '12a').error, /whole number/);
+  assert.match(body('pages', '-3').error, /whole number/);
+  assert.match(body('pages', '2.5').error, /whole number/);
   // Percent: sent as `percent` (the server converts to pages), never 100.
-  assert.deepEqual(body('percent', '50', 'Old.'), { body: { userBookId: 7, percent: 50 } });
-  assert.deepEqual(body('percent', '42.5', 'Old.'), { body: { userBookId: 7, percent: 42.5 } });
-  assert.deepEqual(body('percent', '4', 'Old.'), { error: 'Nothing changed.' }, 'same percentage as shown');
-  assert.match(body('percent', '100', 'Old.').error, /100% .*marks the book Read/);
-  assert.match(body('percent', '150', 'Old.').error, /100%/);
-  assert.match(body('percent', '5%', 'Old.').error, /must be a number/);
-  assert.ok(!('pages' in (M.editPayload(book, 'percent', '50', '').body || {})), 'a percentage is never sent as pages');
-  assert.deepEqual(JSON.parse(JSON.stringify(M.editPayload({ id: 8 }, 'pages', '5', ''))), { body: { userBookId: 8, pages: 5 } }, 'no progress or review yet');
-  assert.ok(!('rating' in (M.editPayload(book, 'pages', '25', 'x').body || {})), 'Save never sends a rating: it would finish the book');
+  assert.deepEqual(body('percent', '50'), { body: { userBookId: 7, percent: 50 } });
+  assert.deepEqual(body('percent', '42.5'), { body: { userBookId: 7, percent: 42.5 } });
+  assert.deepEqual(body('percent', '4'), { error: 'Nothing changed.' }, 'same percentage as shown');
+  assert.match(body('percent', '100').error, /100% .*marks the book Read/);
+  assert.match(body('percent', '150').error, /100%/);
+  assert.match(body('percent', '5%').error, /must be a number/);
+  assert.ok(!('pages' in (M.editPayload(book, 'percent', '50').body || {})), 'a percentage is never sent as pages');
+  assert.deepEqual(JSON.parse(JSON.stringify(M.editPayload({ id: 8 }, 'pages', '5'))), { body: { userBookId: 8, pages: 5 } }, 'no progress yet');
+  const sent = M.editPayload(book, 'pages', '25', 'New review').body;
+  assert.ok(!('rating' in sent) && !('review' in sent), 'Save never sends a rating or a review: those finish the book');
 }
 
 // ---- Rate & finish: its own payload, never with progress -----------------------
@@ -230,9 +229,9 @@ const M = ctx.MyBooks;
 {
   assert.ok(html.includes("resource: 'bookupdate'"), 'the Update form posts resource=bookupdate');
   // Save posts editPayload only; a rating (which finishes the book in
-  // Hardcover) goes only through the confirmed Finish button.
+  // Hardcover) and the review go only through the confirmed Finish button.
   const submitSrc = html.slice(html.indexOf("form.addEventListener('submit'", html.indexOf('function editForm')), html.indexOf("finish.addEventListener('click'"));
-  assert.ok(submitSrc.includes('M.editPayload(') && !/rating/i.test(submitSrc), 'Save never sends a rating');
+  assert.ok(submitSrc.includes('M.editPayload(') && !/rating|review/i.test(submitSrc), 'Save never sends a rating or a review');
   assert.ok(/!paused && auth\(\) && auth\(\)\.loggedIn\(\)/.test(html), 'Update only on Reading, only logged in');
 }
 

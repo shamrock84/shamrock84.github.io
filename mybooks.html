@@ -816,16 +816,18 @@ var MyBooks = (function () {
 		return parts.join(' · ');
 	}
 
-	// The Update form → the body for api/fam.js resource=bookupdate, holding
-	// only what changed: { body } or { error }. Progress is pages or a
+	// The Update form's Save → the body for api/fam.js resource=bookupdate:
+	// progress only, and only when it changed: { body } or { error }. The
+	// review goes with the rating (finishPayload), by the manager's choice:
+	// he never reviews without rating. Progress is pages or a
 	// percentage (`mode`, Hardcover's own Page / Percent choice); the server
 	// turns a percentage into pages of the edition being read, because
 	// Hardcover ignores a bare percentage (probe-hardcover-writes.mjs RUN 4).
 	// 100% and the last page are refused (the server knows the edition's
 	// page count): either would mark the book Read (RUN 5). A blank box means
-	// "leave it"; a review can't be emptied here (untested on Hardcover).
+	// "leave it".
 	var MAX_PAGES = 100000;
-	function editPayload(book, mode, progressText, reviewText) {
+	function editPayload(book, mode, progressText) {
 		var body = { userBookId: book.id };
 		var p = String(progressText == null ? '' : progressText).trim();
 		if (p !== '' && mode === 'percent') {
@@ -836,19 +838,18 @@ var MyBooks = (function () {
 			if (!/^\d+$/.test(p) || Number(p) > MAX_PAGES) return { error: 'Pages must be a whole number.' };
 			if (Number(p) !== book.progressPages) body.pages = Number(p);
 		}
-		var r = String(reviewText == null ? '' : reviewText).trim();
-		var had = book.review && book.review.text ? book.review.text.trim() : '';
-		if (!r && had) return { error: 'To delete a review, do it in Hardcover.' };
-		if (r && r !== had) body.review = r;
-		if (body.pages === undefined && body.percent === undefined && body.review === undefined) return { error: 'Nothing changed.' };
+		if (body.pages === undefined && body.percent === undefined) return { error: 'Nothing changed.' };
 		return { body: body };
 	}
 
 	// The Update form's "Finish with this rating" → the bookupdate body:
 	// { userBookId, rating, review? } or { error }. Hardcover takes ANY
 	// rating on a Currently Reading book as finishing it (RUN 2/3), so this
-	// is the finish action, sent without progress; a changed review rides
-	// along in the same call. Ratings are halves, 0.5 to 5.
+	// is the finish action, sent without progress. The review lives here
+	// too: on its own it would not finish the book (RUN 3), but the manager
+	// only ever reviews with a rating, so the page treats both as finishing.
+	// A changed review rides along in the same call. Ratings are halves,
+	// 0.5 to 5; a review can't be emptied here (untested on Hardcover).
 	var RATINGS = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
 	function finishPayload(book, rating, reviewText) {
 		if (RATINGS.indexOf(rating) < 0) return { error: 'Pick a rating first.' };
@@ -1022,10 +1023,10 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			after.textContent = pct ? ' % done' : (M.totalPages(b) ? ' of ' + M.totalPages(b).toLocaleString('en-US') : '');
 		}
 		setMode(mode);
-		var review = el('textarea', { maxlength: '20000', placeholder: 'Write a review (optional)' });
+		var review = el('textarea', { maxlength: '20000', placeholder: 'Write a review (optional; saved with the rating)' });
 		review.value = b.review && b.review.text ? b.review.text : '';
 		var msg = el('span', { class: 'edit-msg', role: 'status' });
-		var save = el('button', { type: 'submit', text: 'Save to Hardcover' });
+		var save = el('button', { type: 'submit', text: 'Save progress' });
 		var cancel = el('button', { type: 'button', text: 'Cancel' });
 		// Rate & finish: a rating marks the book Read in Hardcover (RUN 2/3),
 		// so it has its own button, never part of Save.
@@ -1051,11 +1052,13 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		var form = el('form', { class: 'book-edit' }, [
 			el('div', { class: 'mode-toggle', role: 'group', 'aria-label': 'Progress as' }, modeBtns.map(function (m) { return m.node; })),
 			el('label', { class: 'page-line' }, [before, pages, after]),
-			el('label', {}, ['Review', review]),
 			el('div', { class: 'edit-actions' }, [save, cancel, msg]),
+			// Rating and review together finish the book (finishPayload).
 			el('div', { class: 'finish' }, [
-				el('span', { class: 'finish-label', text: 'Finished it? Rating marks it Read in Hardcover, finished today.' }),
-				el('div', { class: 'finish-line' }, [el('div', { class: 'star-pick', role: 'group', 'aria-label': 'Your rating' }, starBtns), starValue, finish]),
+				el('span', { class: 'finish-label', text: 'Finished it? Rate and review it; that marks it Read in Hardcover, finished today.' }),
+				el('div', { class: 'finish-line' }, [el('div', { class: 'star-pick', role: 'group', 'aria-label': 'Your rating' }, starBtns), starValue]),
+				el('label', {}, ['Review', review]),
+				el('div', { class: 'finish-line' }, [finish]),
 			]),
 		]);
 		function send(body, busyText, okText) {
@@ -1084,7 +1087,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		cancel.addEventListener('click', function () { form.remove(); btn.classList.remove('hidden'); btn.focus(); });
 		form.addEventListener('submit', function (e) {
 			e.preventDefault();
-			var built = M.editPayload(b, mode, pages.value, review.value);
+			var built = M.editPayload(b, mode, pages.value);
 			if (built.error) { msg.className = 'edit-msg error'; msg.textContent = built.error; return; }
 			send(built.body, 'Saving…', function (book) {
 				return book.status === 'reading' ? 'Saved to Hardcover.' : 'Saved to Hardcover. It is no longer on Currently Reading there.';
