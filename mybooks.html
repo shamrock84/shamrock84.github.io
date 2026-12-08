@@ -24,7 +24,7 @@
 
 		Logged in, an Admin tab adds the Tasks and Quick Links cards the other
 		small sites have (the last script block; api/fam.js, keys books:*).
-		Logged in, each Now reading book also gets an Update form: progress (as
+		Logged in, each Reading book also gets an Update form: progress (as
 		a page or a percentage, like Hardcover) and a review, written straight to Hardcover (api/fam.js
 		resource=bookupdate, api/_lib/bookupdate.mjs). No rating: on a book in
 		progress Hardcover takes a rating as "finished" (probe-hardcover-
@@ -132,10 +132,10 @@
 		.row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; }
 		/* Two equal halves; under ~54rem of room they wrap to one column. */
 		.half { flex: 1 1 26rem; min-width: 0; }
-		/* Now reading / Paused: equal heights side by side, so each pager sits
+		/* Reading / Paused: equal heights side by side, so each pager sits
 		   at its card's foot (margin-top: auto). */
 		.row-even { align-items: stretch; }
-		/* Books per year: the chart takes the width, the ratings a fixed column
+		/* History: the chart takes the width, the ratings a fixed column
 		   on the right behind a divider. Below 40rem they stack, divider on top. */
 		.years-split { display: flex; gap: 1.5rem; align-items: stretch; }
 		.years-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.8rem; }
@@ -180,11 +180,13 @@
 		.bar.paused { background: var(--gold-chip-bg); }
 		.bar.paused > div { background: var(--paused-bar); }
 
-		/* Now reading's Update form (logged in only). */
+		/* Reading's Update form (logged in only). */
 		.edit-btn {
 			align-self: flex-start; min-height: 32px; padding: 0 0.8rem; border-radius: 999px; border: 1px solid var(--border);
 			background: var(--card-bg); color: var(--accent); font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer;
 		}
+		.progress-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; }
+		.progress-meta .edit-btn { align-self: center; min-height: 0; height: 20px; padding: 0 0.55rem; font-size: 0.68rem; line-height: 1; }
 		.book-edit { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.7rem; border: 1px solid var(--border); border-radius: 8px; font-size: 0.85rem; }
 		.book-edit label { display: flex; flex-direction: column; gap: 0.25rem; color: var(--muted); font-size: 0.78rem; }
 		.book-edit .page-line { flex-direction: row; align-items: center; gap: 0.4rem; }
@@ -252,7 +254,7 @@
 		}
 		.pill[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 		.pill:focus-visible, .more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-		/* Now reading / Paused pages of three: ‹ 1–3 of 4 ›, the look of
+		/* Reading / Paused pages of three: ‹ 1–3 of 4 ›, the look of
 		   fish.html's photo pager, at the card's foot. */
 		.pager { display: flex; align-items: center; justify-content: center; gap: 0.6rem; margin-top: auto; font-size: 0.8rem; color: var(--muted); }
 		.pager-btn {
@@ -267,7 +269,7 @@
 			font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer;
 		}
 
-		/* Recently finished and Reviews: one row that scrolls sideways, with
+		/* Finished and Reviews: one row that scrolls sideways, with
 		   ‹ › at the sides to move a page at a time (setupStrips). Swiping and
 		   trackpads scroll it too; each item snaps to the left edge. The
 		   arrows sit in their own columns on a wide screen and float over the
@@ -507,11 +509,10 @@
 			<div class="years-split">
 				<div class="years-main">
 					<div class="card-head">
-						<h2 class="card-heading" id="h-years">Books per year</h2>
+						<h2 class="card-heading" id="h-years">History</h2>
 						<div class="pager hidden" id="years-pager"></div>
 					</div>
 					<div id="years"></div>
-					<p class="card-note" id="years-note"></p>
 				</div>
 				<div class="years-ratings">
 					<h3>Your ratings</h3>
@@ -521,10 +522,10 @@
 		</section>
 
 		<!-- Side by side at half width each, one column on a phone. With nothing
-		     paused that card hides and Now reading takes the row. -->
+		     paused that card hides and Reading takes the row. -->
 		<div class="row row-even">
 				<section class="card half" aria-labelledby="h-reading">
-					<div class="card-head"><h2 class="card-heading" id="h-reading">Now reading</h2><span class="card-note" id="reading-note"></span></div>
+					<div class="card-head"><h2 class="card-heading" id="h-reading">Reading</h2><span class="card-note" id="reading-note"></span></div>
 					<div id="reading" style="display: flex; flex-direction: column; gap: 1rem;"></div>
 					<div class="pager hidden" id="reading-pager"></div>
 				</section>
@@ -543,7 +544,7 @@
 
 		<section class="card" aria-labelledby="h-finished">
 			<div class="card-head">
-				<h2 class="card-heading" id="h-finished">Recently finished</h2>
+				<h2 class="card-heading" id="h-finished">Finished</h2>
 				<div class="pills" role="group" aria-label="Sort finished books">
 					<button type="button" class="pill" data-sort="newest" aria-pressed="true">Newest</button>
 					<button type="button" class="pill" data-sort="top" aria-pressed="false">Top rated</button>
@@ -652,7 +653,7 @@ var MyBooks = (function () {
 		return years.length ? Math.min.apply(null, years) : null;
 	}
 
-	// Most popular first, for Now reading, Paused, Want to read and Did not
+	// Most popular first, for Reading, Paused, Want to read and Did not
 	// finish: `popularity` is how many Hardcover readers rated the book
 	// (rounded by the sync; lib/hardcover.mjs POPULARITY_SHELVES). Books
 	// without one go after those with one; ties, and a file synced before
@@ -884,20 +885,27 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				titleNode(b),
 				el('span', { class: 'book-meta', text: authors(b) }),
 				pct != null ? el('div', { class: 'bar' + (paused ? ' paused' : ''), role: 'img', 'aria-label': (paused ? 'Paused at ' : 'Progress ') + pct + '%' }, [el('div', { style: 'width: ' + pct + '%' })]) : null,
-				el('span', { class: 'book-meta', text: M.progressLine(b) || (paused ? 'Paused' : 'No progress logged') }),
-				!paused && auth() && auth().loggedIn() ? editButton(b) : null,
+				// The Update button sits at the end of the progress line; its
+				// form opens below that line.
+				el('div', { class: 'progress-meta' }, [
+					el('span', { class: 'book-meta', text: M.progressLine(b) || (paused ? 'Paused' : 'No progress logged') }),
+					!paused && auth() && auth().loggedIn() ? editButton(b) : null,
+				]),
 			]),
 		]);
 	}
 
-	// ---- Update form (Now reading, logged in) --------------------------------
+	// ---- Update form (Reading, logged in) --------------------------------
 	// The login lives in the last script block, which hands over what this
 	// needs as window.myBooksAuth. Saving POSTs only the changed fields; the
 	// server re-checks that the book is still Currently Reading in Hardcover.
 	function auth() { return window.myBooksAuth || null; }
 	function editButton(b) {
 		var btn = el('button', { type: 'button', class: 'edit-btn', text: 'Update', 'aria-label': 'Update progress or review for ' + b.title });
-		btn.addEventListener('click', function () { btn.replaceWith(editForm(b, btn)); });
+		btn.addEventListener('click', function () {
+			btn.classList.add('hidden');
+			btn.closest('.progress-meta').after(editForm(b, btn));
+		});
 		return btn;
 	}
 	function editForm(b, btn) {
@@ -934,7 +942,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			el('label', {}, ['Review', review]),
 			el('div', { class: 'edit-actions' }, [save, cancel, msg]),
 		]);
-		cancel.addEventListener('click', function () { form.replaceWith(btn); });
+		cancel.addEventListener('click', function () { form.remove(); btn.classList.remove('hidden'); btn.focus(); });
 		form.addEventListener('submit', function (e) {
 			e.preventDefault();
 			var a = auth();
@@ -987,7 +995,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 
 	// `size` books a page, with ‹ › under them (#<id>-pager) only when there
 	// is more than one page. A re-render (after a sync) starts again at page one.
-	// Now reading and Paused page at three; Want to read and Did not finish at
+	// Reading and Paused page at three; Want to read and Did not finish at
 	// LIST_PAGE.
 	var PROGRESS_PAGE = 3;
 	function pagedFill(id, items, row, emptyText, size) {
@@ -1100,7 +1108,6 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				return el('span', { text: "'" + String(y.year).slice(2) });
 			})));
 		}
-		$('years-note').textContent = (read.length - py.undated) + ' of ' + read.length + ' Read books have a finish date.';
 	}
 
 	function renderRatings(books) {
