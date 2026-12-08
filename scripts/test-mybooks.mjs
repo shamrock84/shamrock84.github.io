@@ -333,6 +333,7 @@ const M = ctx.MyBooks;
   assert.ok(html.includes("class: 'search-clear hidden'") && html.includes("input.addEventListener('input', showClear)"), 'the search box has its own × while it holds text');
   assert.ok(html.includes("btn.textContent = 'Close';") && html.includes("$(shelf + '-add-btn').textContent = 'Add a book';"), 'the header button says Close while the panel is open');
   assert.ok(html.includes('retryQuietSync(') && html.includes('quietPending = true'), 'a quiet sync refused by the cooldown, or arriving mid-sync, is retried');
+  assert.ok(html.includes("fetch(TRIGGER_SYNC_URL + (quiet ? '&after=save' : '')"), "a save's sync asks for the 10-second floor, the button for the 2-minute cooldown");
 }
 
 // ---- Card names ----------------------------------------------------------------

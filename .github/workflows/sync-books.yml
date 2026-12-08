@@ -7,7 +7,9 @@ name: Sync Hardcover Books
 # cron-job.org because GitHub delayed it 20-70 minutes). A reading log can
 # wait an hour, so the simpler trigger is fine here. Four runs a day, plus
 # those myBooks starts from its sync button and after a save or add
-# (api/trigger-sync.js?target=books, at most one per 2 minutes). Each run makes three Hardcover
+# (api/trigger-sync.js?target=books: the button at most once per 2 minutes,
+# a save's sync per 10 seconds, coalesced by the concurrency group below).
+# Each run makes three Hardcover
 # requests: the user, the library, and the page counts of the editions being
 # read or paused (skipped when there are none). The limit is 5000/day. An
 # unchanged library writes nothing, so most runs end without a commit or a
