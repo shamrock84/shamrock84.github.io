@@ -251,9 +251,12 @@
 		.year-books { display: flex; flex-direction: column; gap: 0.6rem; border-top: 1px solid var(--border); padding-top: 0.8rem; }
 		.year-books-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
 		.year-books-head h3 { margin: 0; font-size: 0.95rem; }
-		.year-books-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: 0.9rem 0.7rem; }
-		@media (max-width: 40rem) { .year-books-grid { grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr)); } }
-		.tile-author { font-size: 0.75rem; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+		/* Covers alone, small; the title and author are the hover tooltip
+		   and the link's accessible name. */
+		.year-books-grid { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+		.year-book { display: block; border-radius: 4px; text-decoration: none; }
+		a.year-book:hover .cover { outline: 2px solid var(--accent); outline-offset: 1px; }
+		a.year-book:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 		.rating-row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem; }
 		.rating-row .label { width: 2.6rem; color: var(--muted); white-space: nowrap; }
 		.rating-row .bar { flex: 1; height: 10px; }
@@ -1146,8 +1149,9 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		}
 	}
 
-	// The panel under the chart: every book finished in the open year, cover
-	// over title over author, linked to Hardcover like the Finished tiles.
+	// The panel under the chart: every book finished in the open year as a
+	// small cover, linked to Hardcover like the Finished tiles; title and
+	// author ride the tooltip and the accessible name, not the page.
 	function yearBooks(read, year, close) {
 		var list = M.booksInYear(read, year);
 		var x = el('button', { type: 'button', class: 'pager-btn', 'aria-label': 'Close ' + year, text: '×' });
@@ -1156,10 +1160,9 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			el('div', { class: 'year-books-head' }, [el('h3', { text: year + ' · ' + plural(list.length, 'book') }), x]),
 			el('div', { class: 'year-books-grid' }, list.map(function (b) {
 				var url = M.bookUrl(b);
-				return el(url ? 'a' : 'div', { class: 'tile', href: url, target: url ? '_blank' : null, rel: url ? 'noopener' : null }, [
-					cover(b, ''),
-					el('span', { class: 'tile-title', text: b.title }),
-					el('span', { class: 'tile-author', text: authors(b) }),
+				var name = b.title + (authors(b) ? ' by ' + authors(b) : '');
+				return el(url ? 'a' : 'div', { class: 'year-book', href: url, target: url ? '_blank' : null, rel: url ? 'noopener' : null, title: name, 'aria-label': name, role: url ? null : 'img' }, [
+					cover(b, 'cover-sm'),
 				]);
 			})),
 		]);
