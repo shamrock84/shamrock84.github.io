@@ -211,6 +211,13 @@ const M = ctx.MyBooks;
   assert.ok(html.includes("var bar = $('quicklinks');") && html.includes('- barH - JUMP_GAP'), "the toolbar's height is measured at the click and left clear");
 }
 
+// ---- Pause from the Update form ------------------------------------------------
+{
+  assert.ok(html.includes("[save, pause, cancel, msg]"), 'Pause sits with Save progress and Cancel');
+  assert.ok(html.includes("postHardcover({ resource: 'bookpause', userBookId: b.id })"), 'posts only the userBookId');
+  assert.ok(/var saved = built\.body\s*\? postHardcover\(Object\.assign\(\{ resource: 'bookupdate' \}, built\.body\)\)/.test(html), 'a changed page is saved before pausing');
+}
+
 // ---- Rate & finish: its own payload, never with progress -----------------------
 {
   const fp = (b, r, t) => JSON.parse(JSON.stringify(M.finishPayload(b, r, t)));
