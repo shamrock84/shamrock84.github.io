@@ -150,6 +150,16 @@
 //     status_id 2 opens one, started today, no page.
 //   So Resume (api/_lib/bookupdate.mjs resumeBook) sends only status_id 2.
 //   Journal: status_paused / status_stopped / user_book_read_started.
+// RUN 8 (2026-12-08, SHELF_TEST with five books; all deleted, nothing left):
+//   - Want to Read → ONLY status_id 2: one read opened, started today, no page.
+//   - Did Not Finish at page 10 → ONLY status_id 2: a SECOND read is opened
+//     (no page); the page-10 read stays open beside it. myBooks' server
+//     (openRead: newest unfinished) and the sync (openReadOf: most
+//     progress) then pick different reads. Unresolved: which to follow,
+//     or delete the empty read (delete_user_book_read alone is untested).
+//   - The Paused-at-page-10 case raced this run: the read made by the
+//     status 2 insert was not readable yet, so page 10 was never set and
+//     that case proves nothing. RUN 7's result stands.
 
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
