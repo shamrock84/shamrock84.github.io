@@ -108,7 +108,7 @@ const M = ctx.MyBooks;
   assert.ok(html.includes('id="books-count"') && html.includes("' and counting'"), 'the "X books read since Y and counting" line');
   assert.ok(/api\/trigger-sync\?target=books'/.test(html), 'the sync button dispatches the books target, never the rosters sync');
   assert.ok(/id="sync-btn" class="hidden"/.test(html), 'the sync button starts hidden (login-gated)');
-  assert.ok(/var PROGRESS_PAGE = 3;/.test(html), 'Now reading and Paused page at three books');
+  assert.ok(/var PROGRESS_PAGE = 3;/.test(html), 'Reading and Paused page at three books');
   assert.ok(/var LIST_PAGE = 5;/.test(html), 'Want to read and Did not finish page at five');
   for (const id of ['reading', 'paused', 'want', 'dnf']) {
     assert.ok(html.includes(`id="${id}-pager"`) && html.includes(`pagedFill('${id}'`), `${id} is paged`);
@@ -118,7 +118,7 @@ const M = ctx.MyBooks;
     assert.ok(new RegExp(`class="strip [^"]*" id="${id}"`).test(html), `${id} is a one-row strip`);
     assert.equal((html.match(new RegExp(`class="strip-btn" data-strip="${id}"`, 'g')) || []).length, 2, `${id} has a ‹ and a › arrow`);
   }
-  assert.ok(!html.includes('finished-more'), "Recently finished's Show more button is gone (the strip replaced it)");
+  assert.ok(!html.includes('finished-more'), "Finished's Show more button is gone (the strip replaced it)");
 }
 
 // ---- ratings, stars, excerpt, dates ----------------------------------------
@@ -193,7 +193,7 @@ const M = ctx.MyBooks;
   assert.ok(html.includes("resource: 'bookupdate'"), 'the Update form posts resource=bookupdate');
   const formSrc = html.slice(html.indexOf('function editForm'), html.indexOf('function editForm') + 4000);
   assert.ok(!/rating/i.test(formSrc), 'the Update form has no rating (Hardcover finishes a book on a rating)');
-  assert.ok(/!paused && auth\(\) && auth\(\)\.loggedIn\(\)/.test(html), 'Update only on Now reading, only logged in');
+  assert.ok(/!paused && auth\(\) && auth\(\)\.loggedIn\(\)/.test(html), 'Update only on Reading, only logged in');
 }
 
 // ---- the committed snapshot: every book has what the page needs -----------
@@ -266,6 +266,14 @@ const M = ctx.MyBooks;
   assert.ok(html.includes("class: 'search-clear hidden'") && html.includes("input.addEventListener('input', showClear)"), 'the search box has its own × while it holds text');
   assert.ok(html.includes("$('want-add-btn').textContent = 'Close';") && html.includes("$('want-add-btn').textContent = 'Add a book';"), 'the header button says Close while the panel is open');
   assert.ok(html.includes('retryQuietSync(') && html.includes('quietPending = true'), 'a quiet sync refused by the cooldown, or arriving mid-sync, is retried');
+}
+
+// ---- Card names ----------------------------------------------------------------
+{
+  for (const [id, name] of [['h-years', 'History'], ['h-reading', 'Reading'], ['h-finished', 'Finished']]) {
+    assert.ok(html.includes(`id="${id}">${name}</h2>`), `the ${id} card is called ${name}`);
+  }
+  assert.ok(!html.includes('years-note') && !html.includes('have a finish date'), "History has no finish-date footnote");
 }
 
 // ---- Admin: the page uses its own resources, and the task scripts know it ----
