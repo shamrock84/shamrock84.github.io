@@ -20,7 +20,7 @@ import assert from 'node:assert/strict';
 import { validateBookUpdate, updateReadingBook, openRead, pageFields, progressPages, MAX_REVIEW_CHARS, HARDCOVER_ENDPOINT } from '../api/_lib/bookupdate.mjs';
 import { HARDCOVER_ENDPOINT as SYNC_ENDPOINT, roundedPopularity as syncPopularity, toBookRecord, STATUS_KEYS } from './lib/hardcover.mjs';
 import { validateBookResume, resumeBook, pauseBook, PAUSED_STATUS_ID, MOVABLE_TO_READING } from '../api/_lib/bookupdate.mjs';
-import { hardcoverQuery, retryAfterMs, callName, HARDCOVER_TIMEOUT_MS } from '../api/_lib/bookupdate.mjs';
+import { hardcoverQuery, retryAfterMs, callName, HARDCOVER_TIMEOUT_MS, ADD_READBACK_WAITS_MS } from '../api/_lib/bookupdate.mjs';
 import { validateBookSearch, validateBookAdd, searchHit, searchBooks, addBook, addedRecord, ADD_SHELVES, roundedPopularity, SHELF_NAMES, SEARCH_RESULTS } from '../api/_lib/bookupdate.mjs';
 import handler, { validTokenText } from '../api/fam.js';
 import { createToken } from '../api/_lib/auth.mjs';
@@ -329,8 +329,9 @@ async function refused(row, value, status, re, extra = {}) {
   assert.equal(searchHit({ id: 'x' }), null);
   assert.equal(searchHit(null), null);
 }
-function fakeLibrary({ library = [], books = [175280, 984550], insertError = null, searchError = null } = {}) {
+function fakeLibrary({ library = [], books = [175280, 984550], insertError = null, searchError = null, readLag = 0 } = {}) {
   const calls = [];
+  let inserted = false;
   const rows = structuredClone(library);
   const fetchImpl = async (url, opt) => {
     const { query, variables } = JSON.parse(opt.body);
@@ -348,9 +349,14 @@ function fakeLibrary({ library = [], books = [175280, 984550], insertError = nul
     else if (query.includes('editions(where')) data = { editions: variables.id === 77 ? [{ id: 77, pages: 271 }] : [] };
     else if (query.includes('books(where: {id')) data = { books: books.includes(variables.id) ? [{ id: variables.id }] : [] };
     else if (query.includes('insert_user_book')) {
+      if (!insertError) inserted = true;
       if (!insertError) rows.push({ id: 21800000, user_id: 214771, book_id: variables.o.book_id, status_id: variables.o.status_id, privacy_setting_id: variables.o.privacy_setting_id, date_added: '2026-12-08', user_book_reads: [2, 4].includes(variables.o.status_id) ? [{ started_at: '2026-12-08', finished_at: null, progress: 0, progress_pages: 0, edition_id: 77 }] : [], book: { id: variables.o.book_id, title: 'Piranesi', slug: 'piranesi', pages: 245, ratings_count: 9363, contributions: [{ author: { name: 'Susanna Clarke' } }] } });
       data = { insert_user_book: insertError ? { id: null, error: insertError } : { id: 21800000, error: null } };
-    } else if (query.includes('user_books(where: {user_id: {_eq: $u}, book_id: {_eq: $b}}')) data = { user_books: rows.filter((r) => r.user_id === variables.u && r.book_id === variables.b) };
+    } else if (query.includes('user_books(where: {user_id: {_eq: $u}, book_id: {_eq: $b}}')) {
+      // readLag: reads right after the insert don't see it yet (Hardcover's lag).
+      const lagging = inserted && readLag > 0 && readLag--;
+      data = { user_books: lagging ? [] : rows.filter((r) => r.user_id === variables.u && r.book_id === variables.b) };
+    }
     else throw new Error(`unexpected query ${query}`);
     return new Response(JSON.stringify({ data }), { status: 200 });
   };
@@ -462,6 +468,23 @@ function fakeLibrary({ library = [], books = [175280, 984550], insertError = nul
     assert.equal(added.status, shelf);
     if (status === 2 || status === 4) assert.deepEqual([added.started, added.progressPages, added.editionPages], ['2026-12-08', 0, 271], `${shelf}: the opened read and its edition`);
   }
+}
+{
+  // Hardcover's reads lag its writes: the read-back is retried, and a row
+  // still unreadable is reported as added (pending), never as an error.
+  const waits = [];
+  const noWait = { wait: async (ms) => { waits.push(ms); } };
+  let lib = fakeLibrary({ readLag: 2 });
+  const late = await addBook('t', { bookId: 175280 }, lib.fetchImpl, noWait);
+  assert.equal(late.title, 'Piranesi', 'found on the third read');
+  assert.deepEqual(waits, ADD_READBACK_WAITS_MS.slice(0, 2));
+  waits.length = 0;
+  lib = fakeLibrary({ readLag: 99 });
+  const pending = await addBook('t', { bookId: 175280, shelf: 'paused' }, lib.fetchImpl, noWait);
+  assert.deepEqual(pending, { pending: true, bookId: 175280, userBookId: 21800000, shelf: 'paused' });
+  assert.deepEqual(waits, ADD_READBACK_WAITS_MS, 'gives up after the last wait');
+  assert.equal(lib.calls.filter((c) => c.query.startsWith('mutation')).length, 1, 'the insert is never resent');
+  assert.ok(ADD_READBACK_WAITS_MS.reduce((a, b) => a + b, 0) <= 5000, 'a few seconds at most');
 }
 {
   // Gating for the two new resources: login, token and body before Hardcover.

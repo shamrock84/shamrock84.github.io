@@ -474,7 +474,16 @@ export function addedRecord(row, editionPages = {}) {
 }
 
 // Throws an Error with `.status` on refusal.
-export async function addBook(token, value, fetchImpl = fetch) {
+// Hardcover's reads lag its writes by a moment: right after insert_user_book
+// answered with an id and no error, the read-back found no row (on the page,
+// 2026-12-08, The Strength of the Few; the next sync showed it on the shelf;
+// probe RUN 8 hit the same lag on a new read). So the read-back is retried
+// on these waits (~3s in all), and if the row is still not readable the add
+// is reported as done ({ pending: true }), never as an error: it landed, and
+// an error invites a second tap. The page then waits for the sync.
+export const ADD_READBACK_WAITS_MS = [500, 1000, 1500];
+
+export async function addBook(token, value, fetchImpl = fetch, { wait = pause } = {}) {
   const fail = (status, message) => Object.assign(new Error(message), { status });
   const q = (query, variables) => hardcoverQuery(token, query, variables, fetchImpl);
   const uid = await myId(q);
@@ -487,8 +496,13 @@ export async function addBook(token, value, fetchImpl = fetch) {
   if (!book) throw fail(404, 'Hardcover has no book with that id. Search again.');
   const r = await q('mutation($o: UserBookCreateInput!) { insert_user_book(object: $o) { id error } }', { o: { book_id: value.bookId, status_id: ADD_SHELVES[value.shelf || 'want'], privacy_setting_id: PUBLIC_PRIVACY_ID } });
   checkIdResult(r.insert_user_book, 'the add');
-  const after = (await q(ADDED_QUERY, { u: uid, b: value.bookId })).user_books?.[0];
-  if (!after) throw fail(502, 'The book was sent, but it could not be read back from Hardcover.');
+  let after = (await q(ADDED_QUERY, { u: uid, b: value.bookId })).user_books?.[0];
+  for (const ms of ADD_READBACK_WAITS_MS) {
+    if (after) break;
+    await wait(ms);
+    after = (await q(ADDED_QUERY, { u: uid, b: value.bookId })).user_books?.[0];
+  }
+  if (!after) return { pending: true, bookId: value.bookId, userBookId: r.insert_user_book.id, shelf: value.shelf || 'want' };
   // The edition's page count, as the sync records it for Reading/Paused;
   // a failed lookup just leaves it off (the sync fills it in).
   const editionPages = {};

@@ -1543,9 +1543,11 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		postHardcover({ resource: 'bookadd', bookId: hit.bookId, shelf: shelf })
 			.then(function (body) {
 				if (!body.book) throw new Error('Hardcover sent nothing back.');
-				render(M.insertBook(currentData, body.book));
+				// pending: added, but Hardcover couldn't show the row yet (its
+				// reads lag its writes); the sync below brings it onto the card.
+				if (!body.book.pending) render(M.insertBook(currentData, body.book));
 				btn.replaceWith(el('span', { class: 'when', text: 'Added' }));
-				auth().status('Added to ' + SHELF_LABEL[shelf] + ' in Hardcover.');
+				auth().status('Added to ' + SHELF_LABEL[shelf] + ' in Hardcover.' + (body.book.pending ? ' It will show here after the sync.' : ''));
 				auth().sync({ quiet: true });
 			})
 			.catch(function (err) {
