@@ -275,6 +275,7 @@ const M = ctx.MyBooks;
   }
   assert.ok(/el\('div', \{ class: 'progress-meta' \}, \[\s*el\('span', \{ class: 'book-meta', text: M\.progressLine\(b\)[^\n]*\n\s*!paused && auth\(\) && auth\(\)\.loggedIn\(\) \? editButton\(b\)/.test(html), 'Update sits on the progress line');
   assert.ok(html.includes("btn.closest('.progress-meta').after(editForm(b, btn))"), 'its form opens below that line, not inside it');
+  assert.ok(html.includes("[g.reading.length, 'Reading']") && !html.includes('Reading now'), "the stats row says Reading, like the card");
   assert.ok(!html.includes("years-note") && !html.includes('have a finish date'), "History has no finish-date footnote");
 }
 

@@ -1035,7 +1035,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 
 		var rated = books.filter(function (b) { return b.rating != null; }).length;
 		fill('stats', [
-			[g.read.length, 'Read'], [g.reading.length, 'Reading now'], [g.paused.length, 'Paused'],
+			[g.read.length, 'Read'], [g.reading.length, 'Reading'], [g.paused.length, 'Paused'],
 			[g.want.length, 'Want to read'], [rated, 'Rated'],
 		].map(function (s) {
 			return el('div', { class: 'stat' }, [el('span', { class: 'stat-n', text: String(s[0]) }), el('span', { class: 'stat-label', text: s[1] })]);
