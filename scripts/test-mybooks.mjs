@@ -327,6 +327,29 @@ const M = ctx.MyBooks;
   for (const shelf of ['want', 'reading', 'paused', 'dnf', 'read']) assert.ok(html.includes(`id="${shelf}-add-btn"`) && html.includes(`id="${shelf}-add"`), `${shelf}: the Add a book button and panel`);
   assert.ok(html.includes("var ADD_SHELVES = ['want', 'reading', 'paused', 'dnf', 'read'];"), 'Finished (read) adds too (probe RUN 10)');
   assert.ok(/if \(shelf === 'read'\) toggleFinishForm\(hit, action, row\);/.test(html), 'a Finished add asks for the date and rating first');
+  // Libby holds: ready first, then the shortest wait, then the place in line.
+  const holds = [
+    { title: 'Long', position: 9, waitDays: 60 },
+    { title: 'Unknown' },
+    { title: 'Ready', ready: true, position: 1 },
+    { title: 'Soon', position: 2, waitDays: 7 },
+    { title: 'Tie', position: 1, waitDays: 7 },
+  ];
+  assert.deepEqual(M.sortHolds(holds).map((h) => h.title), ['Ready', 'Tie', 'Soon', 'Long', 'Unknown']);
+  assert.equal(holds[0].title, 'Long', 'the list given is not reordered');
+  assert.equal(M.holdMeta({ author: 'Hugh Howey', format: 'audiobook', library: 'Hennepin' }), 'Hugh Howey · Audiobook · Hennepin');
+  assert.equal(M.holdMeta({ format: 'comic' }), 'comic', 'an unknown format is shown as sent');
+  assert.equal(M.holdStatus({ ready: true, position: 1 }), 'Ready');
+  assert.equal(M.holdStatus({ position: 3 }), '#3 in line');
+  assert.equal(M.holdStatus({}), 'On hold');
+  assert.equal(M.holdWait({ copies: 2, waitDays: 14 }), '2 copies · about 14 days');
+  assert.equal(M.holdWait({ copies: 1, waitDays: 1 }), '1 copy · about 1 day');
+  assert.equal(M.holdWait({ waitDays: 0 }), 'any day now');
+  assert.equal(M.holdWait({ ready: true, copies: 3 }), 'Ready to borrow in Libby');
+  assert.equal(M.holdWait({}), '');
+  assert.ok(html.includes('<section class="card hidden" aria-labelledby="h-holds" id="holds-card">'), 'the Holds card starts hidden: logged in only');
+  assert.ok(html.includes("resource: 'libbyholds'") && html.includes("resource: 'libbypair', code: digits"), 'holds and pairing go through api/fam.js');
+
   // The viewer's own day, not UTC's (a US evening is already tomorrow in UTC).
   assert.equal(M.localDate(new Date(2026, 11, 8, 23, 30)), '2026-12-08');
   assert.equal(M.localDate(new Date(2026, 0, 5)), '2026-01-05');
