@@ -80,3 +80,11 @@ jobs:
           TIMING_TEST: ${{ inputs.timing_test }}
           TEST_BOOK_ID: ${{ inputs.test_book_id }}
         run: node scripts/probe-hardcover-writes.mjs
+
+      # Timing only: the same search end to end through the deployed
+      # api/fam.js, to set beside phaseTiming's direct-to-Hardcover numbers.
+      - name: Time booksearch through Vercel
+        if: ${{ inputs.timing_test }}
+        env:
+          SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+        run: node scripts/probe-books-search-endpoint.mjs
