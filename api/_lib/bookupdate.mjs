@@ -192,6 +192,40 @@ export async function updateReadingBook(token, value, fetchImpl = fetch) {
   return out;
 }
 
+// ---- Resume: Paused → Currently Reading (api/fam.js resource=bookresume) ----
+//
+// Sends ONLY status_id 2 on the user's own Paused (4) row, checked on
+// Hardcover's copy (data/books.json can be hours old), then reads it back:
+// the page shows where Hardcover put the book and what its open read says.
+// Whether Hardcover keeps the paused read (and its page) or opens a new one
+// is probe-hardcover-writes.mjs SHELF_TEST's question; the read-back makes
+// the page right either way.
+
+export const PAUSED_STATUS_ID = 4;
+
+// { userBookId } → { value } or { error }.
+export function validateBookResume(body) {
+  const b = body && typeof body === 'object' ? body : {};
+  const extra = Object.keys(b).filter((k) => !['resource', 'userBookId'].includes(k));
+  if (extra.length) return { error: `Unexpected field(s): ${extra.join(', ')}. Only a userBookId can be sent.` };
+  if (!Number.isInteger(b.userBookId) || b.userBookId <= 0) return { error: 'userBookId must be a positive whole number.' };
+  return { value: { userBookId: b.userBookId } };
+}
+
+export async function resumeBook(token, value, fetchImpl = fetch) {
+  const fail = (status, message) => Object.assign(new Error(message), { status });
+  const q = (query, variables) => hardcoverQuery(token, query, variables, fetchImpl);
+  const uid = await myId(q);
+  const row = (await q(ROW_QUERY, { id: value.userBookId, u: uid })).user_books?.[0];
+  if (!row) throw fail(404, 'That book is not in your Hardcover library (it may have been removed). Sync and try again.');
+  if (row.status_id !== PAUSED_STATUS_ID) throw fail(409, 'That book is no longer Paused in Hardcover. Sync to see where it is now.');
+  const r = await q('mutation($id: Int!, $o: UserBookUpdateInput!) { update_user_book(id: $id, object: $o) { id error } }', { id: row.id, o: { status_id: READING_STATUS_ID } });
+  checkIdResult(r.update_user_book, 'the resume');
+  const after = (await q(ROW_QUERY, { id: row.id, u: uid })).user_books?.[0];
+  if (!after) throw fail(502, 'The resume was sent, but the book could not be read back from Hardcover.');
+  return { userBookId: row.id, ...pageFields(after) };
+}
+
 // ---- Add a book: search and add (api/fam.js resource=booksearch|bookadd) ----
 //
 // The add goes to the shelf of the card it was made from (`shelf`: want,

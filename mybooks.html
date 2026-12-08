@@ -186,7 +186,7 @@
 			background: var(--card-bg); color: var(--accent); font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer;
 		}
 		.progress-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; }
-		.progress-meta .edit-btn { align-self: center; min-height: 0; height: 20px; padding: 0 0.55rem; font-size: 0.68rem; line-height: 1; }
+		.progress-meta .edit-btn { align-self: center; min-height: 0; height: 20px; min-width: 4rem; padding: 0 0.55rem; font-size: 0.68rem; line-height: 1; } /* min-width: Update and Resume match */
 		.book-edit { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.7rem; border: 1px solid var(--border); border-radius: 8px; font-size: 0.85rem; }
 		.book-edit label { display: flex; flex-direction: column; gap: 0.25rem; color: var(--muted); font-size: 0.78rem; }
 		.book-edit .page-line { flex-direction: row; align-items: center; gap: 0.4rem; }
@@ -981,7 +981,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				// form opens below that line.
 				el('div', { class: 'progress-meta' }, [
 					el('span', { class: 'book-meta', text: M.progressLine(b) || (paused ? 'Paused' : 'No progress logged') }),
-					!paused && auth() && auth().loggedIn() ? editButton(b) : null,
+					auth() && auth().loggedIn() ? (paused ? resumeButton(b) : editButton(b)) : null,
 				]),
 			]),
 		]);
@@ -1000,6 +1000,32 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		});
 		return btn;
 	}
+	// Resume (Paused, logged in): the same size as Update. Moves the book to
+	// Currently Reading in Hardcover (api/fam.js resource=bookresume, which
+	// re-checks it is still Paused there) and on the page.
+	function resumeButton(b) {
+		var btn = el('button', { type: 'button', class: 'edit-btn', text: 'Resume', 'aria-label': 'Resume ' + b.title + ' (move it to Reading)' });
+		btn.addEventListener('click', function () {
+			var a = auth();
+			if (!a || !a.loggedIn()) return;
+			btn.disabled = true;
+			btn.textContent = 'Resuming…';
+			postHardcover({ resource: 'bookresume', userBookId: b.id })
+				.then(function (body) {
+					if (!body.book) throw new Error('Hardcover sent nothing back.');
+					render(M.mergeBook(currentData, b.id, body.book));
+					a.status(body.book.status === 'reading' ? 'Moved to Reading in Hardcover.' : 'Sent, but Hardcover did not move it to Reading. Sync to check.');
+					a.sync({ quiet: true });
+				})
+				.catch(function (err) {
+					btn.disabled = false;
+					btn.textContent = 'Resume';
+					a.status(err.message);
+				});
+		});
+		return btn;
+	}
+
 	function editForm(b, btn) {
 		// Page / Percent, as in Hardcover; the last choice is remembered.
 		var mode = 'pages';

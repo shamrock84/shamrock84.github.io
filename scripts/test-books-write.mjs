@@ -19,6 +19,7 @@
 import assert from 'node:assert/strict';
 import { validateBookUpdate, updateReadingBook, openRead, pageFields, progressPages, MAX_REVIEW_CHARS, HARDCOVER_ENDPOINT } from '../api/_lib/bookupdate.mjs';
 import { HARDCOVER_ENDPOINT as SYNC_ENDPOINT, roundedPopularity as syncPopularity, toBookRecord, STATUS_KEYS } from './lib/hardcover.mjs';
+import { validateBookResume, resumeBook, PAUSED_STATUS_ID } from '../api/_lib/bookupdate.mjs';
 import { validateBookSearch, validateBookAdd, searchHit, searchBooks, addBook, addedRecord, ADD_SHELVES, roundedPopularity, SHELF_NAMES, SEARCH_RESULTS } from '../api/_lib/bookupdate.mjs';
 import handler, { validTokenText } from '../api/fam.js';
 import { createToken } from '../api/_lib/auth.mjs';
@@ -109,6 +110,7 @@ function fakeHardcover({ row, me = [{ id: 214771 }], mutationError = null } = {}
       Object.assign(read, variables.o, { progress: (variables.o.progress_pages / 309) * 100 });
       data = { update_user_book_read: mutationError ? { id: null, error: mutationError } : { id: read.id, error: null } };
     } else if (query.includes('update_user_book(')) {
+      if (variables.o.status_id !== undefined) current.status_id = variables.o.status_id;
       if (variables.o.review_markdown !== undefined) Object.assign(current, { review_raw: variables.o.review_markdown, has_review: true, reviewed_at: '2026-12-08T10:00:00' });
       // RUN 2/3: a rating moves Currently Reading to Read and finishes the read at 100%.
       if (variables.o.rating !== undefined) {
@@ -150,6 +152,25 @@ const READING = { id: 21639300, user_id: 214771, status_id: 2, has_review: false
   await updateReadingBook('t', { userBookId: READING.id, rating: 3 }, lone.fetchImpl);
   assert.deepEqual(lone.calls.find((c) => c.query.startsWith('mutation')).variables.o, { rating: 3 }, 'a rating alone sends no review');
   await assert.rejects(updateReadingBook('t', { userBookId: READING.id, rating: 3 }, fakeHardcover({ row: { ...READING, status_id: 3 } }).fetchImpl), (err) => err.status === 409, 'only a Currently Reading book is rated here');
+}
+{
+  // Resume: ONLY status_id 2 on the user's own Paused row; the open read is read back.
+  assert.equal(PAUSED_STATUS_ID, 4);
+  assert.deepEqual(validateBookResume({ resource: 'bookresume', userBookId: 5 }).value, { userBookId: 5 });
+  for (const [body, re] of [[{ userBookId: '5' }, /userBookId/], [{}, /userBookId/], [{ userBookId: 5, status_id: 3 }, /Unexpected/], [null, /userBookId/]]) assert.match(validateBookResume(body).error || '', re);
+  const PAUSED = { ...READING, status_id: 4 };
+  const hc = fakeHardcover({ row: PAUSED });
+  const out = await resumeBook('t', { userBookId: PAUSED.id }, hc.fetchImpl);
+  const muts = hc.calls.filter((c) => c.query.startsWith('mutation'));
+  assert.equal(muts.length, 1);
+  assert.deepEqual(muts[0].variables, { id: PAUSED.id, o: { status_id: 2 } }, 'status_id 2 and nothing else');
+  assert.deepEqual(out, { userBookId: PAUSED.id, status: 'reading', progressPct: 3, progressPages: 10, review: null });
+  for (const status_id of [1, 2, 3, 5]) {
+    const other = fakeHardcover({ row: { ...READING, status_id } });
+    await assert.rejects(resumeBook('t', { userBookId: READING.id }, other.fetchImpl), (err) => err.status === 409 && /no longer Paused/.test(err.message));
+    assert.ok(!other.calls.some((c) => c.query.startsWith('mutation')), `status ${status_id}: nothing sent`);
+  }
+  await assert.rejects(resumeBook('t', { userBookId: 1 }, fakeHardcover({ row: PAUSED }).fetchImpl), (err) => err.status === 404);
 }
 {
   // pages only → no review mutation; review only → no read mutation.
@@ -364,7 +385,7 @@ function fakeLibrary({ library = [], books = [175280, 984550], insertError = nul
   const hc = fakeLibrary();
   const counting = async (...a) => { hits++; return hc.fetchImpl(...a); };
   try {
-    for (const body of [{ resource: 'booksearch', query: 'piranesi' }, { resource: 'bookadd', bookId: 175280 }]) {
+    for (const body of [{ resource: 'booksearch', query: 'piranesi' }, { resource: 'bookadd', bookId: 175280 }, { resource: 'bookresume', userBookId: 5 }]) {
       assert.equal((await call(body, null, counting)).code, 401, `${body.resource}: no login → 401`);
       assert.equal((await call(body, 'bogus', counting)).code, 401);
       assert.equal((await call({ resource: body.resource }, null, counting, 'GET')).code, 405, `${body.resource}: GET refused`);

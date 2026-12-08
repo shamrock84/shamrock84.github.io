@@ -39,6 +39,11 @@
 //   ADD_TEST: "true" for the Want to Read add test (phaseAdd): book search,
 //     adding one private throwaway book as Want to Read, adding it again,
 //     and what the activity feed records. Deleted the same way.
+//   SHELF_TEST: "true" for the shelf test (phaseShelf): two private throwaway
+//     books. One added as Paused (status 4): is a read made? then resumed
+//     with ONLY status_id 2 (myBooks' Resume): is the same read kept, with
+//     its progress, or a new one opened? and paused again. The other added
+//     as Did Not Finish (status 5). Both deleted the same way.
 //   TEST_BOOK_ID: optional Hardcover book id for phase B. Default: the most
 //     popular book not on any of the manager's shelves. Refused if the book
 //     is already on a shelf, so a real row is never touched.
@@ -139,6 +144,7 @@ const WRITE_TEST = String(process.env.WRITE_TEST || '').trim().toLowerCase() ===
 const SPLIT_TEST = String(process.env.SPLIT_TEST || '').trim().toLowerCase() === 'true';
 const PERCENT_TEST = String(process.env.PERCENT_TEST || '').trim().toLowerCase() === 'true';
 const ADD_TEST = String(process.env.ADD_TEST || '').trim().toLowerCase() === 'true';
+const SHELF_TEST = String(process.env.SHELF_TEST || '').trim().toLowerCase() === 'true';
 const TEST_BOOK_ID = Number(process.env.TEST_BOOK_ID) || null;
 const MIN_GAP_MS = Number(process.env.PROBE_GAP_MS ?? 1100);
 const TEST_REVIEW = 'myBooks write probe: test review, deleted by the same run.';
@@ -544,6 +550,91 @@ async function phaseSplit(uid) {
   for (const v of verdicts) console.log(v);
 }
 
+// ---------- shelf test (SHELF_TEST) ----------
+
+// Adds as Paused / Did Not Finish (myBooks' Add a book on those cards) and
+// Resume (Paused → Currently Reading with ONLY status_id 2) were never
+// measured. Two fresh private throwaway books, each deleted (journal
+// entries included) before the next starts.
+async function phaseShelf(uid) {
+  console.log('\n=== H. Paused / Did Not Finish adds, and Resume');
+  const lib = await gql('query($u: Int!) { user_books(where: {user_id: {_eq: $u}}, limit: 1000) { id book_id } }', { u: uid });
+  if (errs(lib)) { console.log(`library: ${errs(lib)}; shelf test skipped.`); return; }
+  const shelved = new Set(lib.data.user_books.map(r => r.book_id));
+  const priv = await gql('{ privacy_settings { id setting } }');
+  const privateId = errs(priv) ? null : priv.data.privacy_settings.find(p => /private/i.test(p.setting))?.id;
+  if (!privateId) { console.log('no "private" privacy setting found; shelf test skipped.'); return; }
+  const order = fieldNames(await typeInfo('books')).has('users_count') ? ', order_by: {users_count: desc}' : '';
+  const r = await gql(`query($ids: [Int!]) { books(where: {id: {_nin: $ids}, pages: {_gt: 100}}, limit: 2${order}) { id title pages } }`, { ids: [...shelved] });
+  const books = errs(r) ? [] : r.data.books.filter(b => !shelved.has(b.id));
+  if (books.length < 2) { console.log(`picking two test books: ${errs(r) || `found ${books.length}`}`); return; }
+  const verdicts = [];
+  const findId = async (bookId) => {
+    const f = await gql('query($u: Int!, $b: Int!) { user_books(where: {user_id: {_eq: $u}, book_id: {_eq: $b}}) { id } }', { u: uid, b: bookId });
+    return errs(f) ? null : f.data.user_books[0]?.id ?? null;
+  };
+  const readsOf = row => (row?.user_book_reads || []).map(x => `#${x.id} started ${x.started_at ?? '-'} finished ${x.finished_at ?? '-'} paused ${x.paused_at ?? '-'} pages ${x.progress_pages ?? '-'}`).join('; ') || 'no reads';
+
+  // 1. Paused, then Resume, then pause again.
+  {
+    const book = books[0];
+    console.log(`\n-- Paused + Resume: book ${book.id} "${book.title}"`);
+    journalsBefore = await journalIds(uid, book.id);
+    let ubId = null;
+    try {
+      const ins = await mutate('insert_user_book', { $input: { book_id: book.id, status_id: 4, privacy_setting_id: privateId } });
+      ubId = ins.out?.id ?? await findId(book.id);
+      console.log(`  insert_user_book(status 4) → ${ins.err || JSON.stringify(ins.out)}`);
+      if (!ubId) verdicts.push('Paused add: FAILED (no row)');
+      else {
+        let { row } = await readBack(ubId);
+        showRow('added as Paused', row);
+        verdicts.push(`Paused add: status ${row?.status_id}, ${readsOf(row)}`);
+        const readId = row?.user_book_reads?.[0]?.id ?? null;
+        if (readId) {
+          const up = await mutate('update_user_book_read', { $id: readId, $input: { progress_pages: 10 } });
+          console.log(`  progress 10 → ${up.err || 'ok'}`);
+          ({ row } = await readBack(ubId));
+          showRow('paused at page 10', row);
+        }
+        const res = await mutate('update_user_book', { $id: ubId, $input: { status_id: 2 } });
+        console.log(`  update_user_book({status_id: 2}) → ${res.err || JSON.stringify(res.out)}`);
+        ({ row } = await readBack(ubId));
+        showRow('after Resume', row);
+        verdicts.push(`Resume (status_id 2 only): ${res.err ? `ERROR ${res.err}` : `status ${row?.status_id}, ${readsOf(row)}`}`);
+        const back = await mutate('update_user_book', { $id: ubId, $input: { status_id: 4 } });
+        ({ row } = await readBack(ubId));
+        showRow('paused again', row);
+        verdicts.push(`Pause again (status_id 4 only): ${back.err ? `ERROR ${back.err}` : `status ${row?.status_id}, ${readsOf(row)}`}`);
+      }
+    } finally {
+      if (ubId) await cleanup(ubId, uid, book, { quiet: true });
+    }
+  }
+  // 2. Did Not Finish.
+  {
+    const book = books[1];
+    console.log(`\n-- Did Not Finish add: book ${book.id} "${book.title}"`);
+    journalsBefore = await journalIds(uid, book.id);
+    let ubId = null;
+    try {
+      const ins = await mutate('insert_user_book', { $input: { book_id: book.id, status_id: 5, privacy_setting_id: privateId } });
+      ubId = ins.out?.id ?? await findId(book.id);
+      console.log(`  insert_user_book(status 5) → ${ins.err || JSON.stringify(ins.out)}`);
+      if (!ubId) verdicts.push('DNF add: FAILED (no row)');
+      else {
+        const { row } = await readBack(ubId);
+        showRow('added as Did Not Finish', row);
+        verdicts.push(`DNF add: status ${row?.status_id}, ${readsOf(row)}`);
+      }
+    } finally {
+      if (ubId) await cleanup(ubId, uid, book, { quiet: true });
+    }
+  }
+  console.log('\n=== shelf summary');
+  for (const v of verdicts) console.log(v);
+}
+
 // ---------- percent test (PERCENT_TEST) ----------
 
 // myBooks wants Hardcover's Page / Percent choice. DatesReadInput has
@@ -823,6 +914,7 @@ async function main() {
   if (SPLIT_TEST) await phaseSplit(user.id);
   if (PERCENT_TEST) await phasePercent(user.id);
   if (ADD_TEST) await phaseAdd(user.id);
+  if (SHELF_TEST) await phaseShelf(user.id);
   if (WRITE_TEST) await phaseB(user.id);
   else console.log('\nWRITE_TEST is not "true": phase B skipped, nothing was written.');
 }
