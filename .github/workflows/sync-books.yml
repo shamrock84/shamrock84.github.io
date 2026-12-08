@@ -5,9 +5,13 @@ name: Sync Hardcover Books
 #
 # Schedule: GitHub's own scheduler, unlike the rosters sync (which moved to
 # cron-job.org because GitHub delayed it 20-70 minutes). A reading log can
-# wait an hour, so the simpler trigger is fine here. Four runs a day; each
-# makes two Hardcover requests (limit 5000/day). An unchanged library
-# writes nothing, so most runs end without a commit or a Pages deploy.
+# wait an hour, so the simpler trigger is fine here. Four runs a day, plus
+# those myBooks starts from its sync button and after a save or add
+# (api/trigger-sync.js?target=books, at most one per 2 minutes). Each run makes three Hardcover
+# requests: the user, the library, and the page counts of the editions being
+# read or paused (skipped when there are none). The limit is 5000/day. An
+# unchanged library writes nothing, so most runs end without a commit or a
+# Pages deploy.
 #
 # Fails loudly (a red run, emailed) when Hardcover can't be read, most
 # likely an expired token, and leaves the previous file in place.
