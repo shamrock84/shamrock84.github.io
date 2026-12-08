@@ -324,8 +324,12 @@ const M = ctx.MyBooks;
   assert.equal(M.searchMeta({ readers: 1 }), '1 reader');
   assert.equal(M.searchMeta({ readers: 0 }), '0 readers', 'zero readers is shown: it is what marks a summary');
   assert.equal(M.searchMeta({}), '');
-  for (const shelf of ['want', 'reading', 'paused', 'dnf']) assert.ok(html.includes(`id="${shelf}-add-btn"`) && html.includes(`id="${shelf}-add"`), `${shelf}: the Add a book button and panel`);
-  assert.ok(html.includes("var ADD_SHELVES = ['want', 'reading', 'paused', 'dnf'];"), 'never a Read add');
+  for (const shelf of ['want', 'reading', 'paused', 'dnf', 'read']) assert.ok(html.includes(`id="${shelf}-add-btn"`) && html.includes(`id="${shelf}-add"`), `${shelf}: the Add a book button and panel`);
+  assert.ok(html.includes("var ADD_SHELVES = ['want', 'reading', 'paused', 'dnf', 'read'];"), 'Finished (read) adds too (probe RUN 10)');
+  assert.ok(/if \(shelf === 'read'\) toggleFinishForm\(hit, action, row\);/.test(html), 'a Finished add asks for the date and rating first');
+  // The viewer's own day, not UTC's (a US evening is already tomorrow in UTC).
+  assert.equal(M.localDate(new Date(2026, 11, 8, 23, 30)), '2026-12-08');
+  assert.equal(M.localDate(new Date(2026, 0, 5)), '2026-01-05');
   assert.ok(html.includes("resource: 'booksearch'") && html.includes("resource: 'bookadd', bookId: hit.bookId, shelf: shelf"), "search and add post to api/fam.js, the add with a bookId and the card's shelf");
   assert.ok(/if \(hit\.shelf\) action = el\('span'/.test(html), 'a result already on a shelf gets no Add button');
   assert.ok(html.includes("$(shelf + '-add-btn').classList.toggle('hidden', !canAdd)"), 'the buttons are for logged-in viewers only');

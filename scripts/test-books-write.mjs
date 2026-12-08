@@ -301,10 +301,21 @@ async function refused(row, value, status, re, extra = {}) {
     assert.match(validateBookSearch(body).error || '', re);
   }
   assert.deepEqual(validateBookAdd({ resource: 'bookadd', bookId: 175280 }).value, { bookId: 175280, shelf: 'want' }, 'no shelf is Want to Read');
-  for (const shelf of ['want', 'reading', 'paused', 'dnf']) assert.deepEqual(validateBookAdd({ bookId: 1, shelf }).value, { bookId: 1, shelf });
-  assert.deepEqual(ADD_SHELVES, { want: 1, reading: 2, paused: 4, dnf: 5 }, 'never 3 (Read)');
+  for (const shelf of ['want', 'reading', 'paused', 'dnf', 'read']) assert.deepEqual(validateBookAdd({ bookId: 1, shelf }).value, { bookId: 1, shelf });
+  assert.deepEqual(ADD_SHELVES, { want: 1, reading: 2, paused: 4, dnf: 5, read: 3 });
+  // A Read add (the Finished card) may carry a finish date and a rating (RUN 10).
+  const now = new Date('2026-12-08T20:00:00Z');
+  assert.deepEqual(validateBookAdd({ bookId: 1, shelf: 'read', finished: '2026-11-15', rating: 4.5 }, now).value, { bookId: 1, shelf: 'read', finished: '2026-11-15', rating: 4.5 });
+  assert.deepEqual(validateBookAdd({ bookId: 1, shelf: 'read', finished: '2026-12-09' }, now).value.finished, '2026-12-09', "tomorrow in UTC is today somewhere: the page sends its own local day");
+  for (const [body, re] of [[{ finished: '2026-12-10' }, /not in the future/], [{ finished: '2026-02-30' }, /real date/], [{ finished: '11/15/2026' }, /YYYY-MM-DD/], [{ finished: '1899-12-31' }, /real date/], [{ rating: 6 }, /half stars/], [{ rating: 0 }, /half stars/], [{ rating: '4' }, /half stars/]]) {
+    assert.match(validateBookAdd({ bookId: 1, shelf: 'read', ...body }, now).error || '', re, JSON.stringify(body));
+  }
+  for (const shelf of ['want', 'reading', undefined]) {
+    assert.match(validateBookAdd({ bookId: 1, shelf, rating: 4 }, now).error || '', /only with shelf read/, `no rating on ${shelf}`);
+    assert.match(validateBookAdd({ bookId: 1, shelf, finished: '2026-11-15' }, now).error || '', /only with shelf read/, `no finish date on ${shelf}`);
+  }
   for (const [body, re] of [[{ bookId: '175280' }, /bookId/], [{ bookId: 0 }, /bookId/], [{ bookId: 1, status_id: 3 }, /Unexpected.*status_id/], [{ bookId: 1, privacy_setting_id: 3 }, /Unexpected/], [{}, /bookId/],
-    [{ bookId: 1, shelf: 'read' }, /shelf must be/], [{ bookId: 1, shelf: 3 }, /shelf must be/], [{ bookId: 1, shelf: 'toString' }, /shelf must be/], [{ bookId: 1, shelf: null }, /shelf must be/]]) {
+    [{ bookId: 1, shelf: 'Read' }, /shelf must be/], [{ bookId: 1, shelf: 3 }, /shelf must be/], [{ bookId: 1, shelf: 'toString' }, /shelf must be/], [{ bookId: 1, shelf: null }, /shelf must be/]]) {
     assert.match(validateBookAdd(body).error || '', re, JSON.stringify(body));
   }
 
@@ -329,7 +340,7 @@ async function refused(row, value, status, re, extra = {}) {
   assert.equal(searchHit({ id: 'x' }), null);
   assert.equal(searchHit(null), null);
 }
-function fakeLibrary({ library = [], books = [175280, 984550], insertError = null, searchError = null, readLag = 0 } = {}) {
+function fakeLibrary({ library = [], books = [175280, 984550], insertError = null, searchError = null, readLag = 0, failDate = false, failRating = false } = {}) {
   const calls = [];
   let inserted = false;
   const rows = structuredClone(library);
@@ -350,8 +361,17 @@ function fakeLibrary({ library = [], books = [175280, 984550], insertError = nul
     else if (query.includes('books(where: {id')) data = { books: books.includes(variables.id) ? [{ id: variables.id }] : [] };
     else if (query.includes('insert_user_book')) {
       if (!insertError) inserted = true;
-      if (!insertError) rows.push({ id: 21800000, user_id: 214771, book_id: variables.o.book_id, status_id: variables.o.status_id, privacy_setting_id: variables.o.privacy_setting_id, date_added: '2026-12-08', user_book_reads: [2, 4].includes(variables.o.status_id) ? [{ started_at: '2026-12-08', finished_at: null, progress: 0, progress_pages: 0, edition_id: 77 }] : [], book: { id: variables.o.book_id, title: 'Piranesi', slug: 'piranesi', pages: 245, ratings_count: 9363, contributions: [{ author: { name: 'Susanna Clarke' } }] } });
+      if (!insertError) rows.push({ id: 21800000, user_id: 214771, book_id: variables.o.book_id, status_id: variables.o.status_id, privacy_setting_id: variables.o.privacy_setting_id, date_added: '2026-12-08', user_book_reads: [2, 4].includes(variables.o.status_id) ? [{ id: 900, started_at: '2026-12-08', finished_at: null, progress: 0, progress_pages: 0, edition_id: 77 }] : variables.o.status_id === 3 ? [{ id: 901, started_at: null, finished_at: '2026-12-08', progress: 100, progress_pages: 245, edition_id: 77 }] : [], book: { id: variables.o.book_id, title: 'Piranesi', slug: 'piranesi', pages: 245, ratings_count: 9363, contributions: [{ author: { name: 'Susanna Clarke' } }] } });
       data = { insert_user_book: insertError ? { id: null, error: insertError } : { id: 21800000, error: null } };
+    } else if (query.includes('update_user_book_read')) {
+      // RUN 10: only finished_at, on the Read add's one finished read.
+      const read = rows.flatMap((r) => r.user_book_reads || []).find((x) => x.id === variables.id);
+      if (!failDate && read) read.finished_at = variables.o.finished_at;
+      data = { update_user_book_read: failDate ? { id: null, error: 'nope' } : { id: variables.id, error: null } };
+    } else if (query.includes('update_user_book(')) {
+      const row = rows.find((r) => r.id === variables.id);
+      if (!failRating && row) Object.assign(row, variables.o);
+      data = { update_user_book: failRating ? { id: null, error: 'nope' } : { id: variables.id, error: null } };
     } else if (query.includes('user_books(where: {user_id: {_eq: $u}, book_id: {_eq: $b}}')) {
       // readLag: reads right after the insert don't see it yet (Hardcover's lag).
       const lagging = inserted && readLag > 0 && readLag--;
@@ -467,6 +487,31 @@ function fakeLibrary({ library = [], books = [175280, 984550], insertError = nul
     assert.deepEqual(lib.calls.find((c) => c.query.startsWith('mutation')).variables, { o: { book_id: 175280, status_id: status, privacy_setting_id: 1 } }, `${shelf}: status ${status}, Public, nothing else`);
     assert.equal(added.status, shelf);
     if (status === 2 || status === 4) assert.deepEqual([added.started, added.progressPages, added.editionPages], ['2026-12-08', 0, 271], `${shelf}: the opened read and its edition`);
+    if (status === 3) assert.deepEqual([added.finished, added.rating, added.popularity], ['2026-12-08', undefined, undefined], 'read: finished today by Hardcover, unrated, no popularity (not a Read field)');
+  }
+  // A Read add with a past finish date and a rating: one insert, then ONLY
+  // finished_at on the read and ONLY rating on the book (RUN 10).
+  {
+    const lib = fakeLibrary();
+    const added = await addBook('t', { bookId: 175280, shelf: 'read', finished: '2026-11-15', rating: 4.5 }, lib.fetchImpl);
+    const muts = lib.calls.filter((c) => c.query.startsWith('mutation')).map((c) => c.variables);
+    assert.deepEqual(muts, [{ o: { book_id: 175280, status_id: 3, privacy_setting_id: 1 } }, { id: 901, o: { finished_at: '2026-11-15' } }, { id: 21800000, o: { rating: 4.5 } }]);
+    assert.deepEqual([added.status, added.finished, added.rating, added.warning], ['read', '2026-11-15', 4.5, undefined]);
+  }
+  {
+    const lib = fakeLibrary();
+    await addBook('t', { bookId: 175280, shelf: 'read', finished: '2026-12-08' }, lib.fetchImpl);
+    assert.equal(lib.calls.filter((c) => c.query.startsWith('mutation')).length, 1, "today's date is Hardcover's own: nothing more is sent");
+  }
+  {
+    // A follow-up that fails leaves the add standing, with a warning.
+    const added = await addBook('t', { bookId: 175280, shelf: 'read', finished: '2026-11-15', rating: 3 }, fakeLibrary({ failRating: true }).fetchImpl);
+    assert.deepEqual([added.status, added.finished, added.rating], ['read', '2026-11-15', undefined]);
+    assert.match(added.warning, /the rating couldn't be set\. Set it in Hardcover/);
+    const both = await addBook('t', { bookId: 175280, shelf: 'read', finished: '2026-11-15', rating: 3 }, fakeLibrary({ failRating: true, failDate: true }).fetchImpl);
+    assert.match(both.warning, /the finish date and rating couldn't be set\. Set them in Hardcover/);
+    const late = await addBook('t', { bookId: 175280, shelf: 'read', rating: 3 }, fakeLibrary({ readLag: 99 }).fetchImpl, { wait: async () => {} });
+    assert.ok(late.pending && /rating weren't set/.test(late.warning), 'not readable yet: nothing set, and the page is told');
   }
 }
 {
@@ -508,7 +553,7 @@ function fakeLibrary({ library = [], books = [175280, 984550], insertError = nul
     }
     assert.equal((await call({ resource: 'booksearch', query: 'p' }, good, counting)).code, 400);
     assert.equal((await call({ resource: 'bookadd', bookId: 175280, status_id: 3 }, good, counting)).code, 400, 'no raw status id');
-    assert.equal((await call({ resource: 'bookadd', bookId: 175280, shelf: 'read' }, good, counting)).code, 400, 'never the Read shelf');
+    assert.equal((await call({ resource: 'bookadd', bookId: 175280, shelf: 'want', rating: 4 }, good, counting)).code, 400, 'a rating only with the Read shelf');
     assert.equal(hits, 0, 'nothing reached Hardcover before login and body passed');
     const found = await call({ resource: 'booksearch', query: 'piranesi' }, good, counting);
     assert.equal(found.code, 200);

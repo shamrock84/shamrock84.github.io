@@ -318,8 +318,18 @@ export function pauseBook(token, value, fetchImpl = fetch) {
 // ---- Add a book: search and add (api/fam.js resource=booksearch|bookadd) ----
 //
 // The add goes to the shelf of the card it was made from (`shelf`: want,
-// reading, paused, dnf; default want), never Read: a rating, review and
-// finish date are Hardcover's own flow.
+// reading, paused, dnf, read; default want). A Read add (the Finished card)
+// may carry `finished` (YYYY-MM-DD) and `rating`; a review stays Hardcover's.
+// Measured in RUN 10 (three private books, deleted):
+//   - insert_user_book with status_id 3 makes ONE read, finished today
+//     (Hardcover's date), progress 100, no start date; last_read_date today.
+//   - update_user_book_read with ONLY finished_at moves that read's finish
+//     date, and last_read_date follows (2026-11-15 tested).
+//   - update_user_book with ONLY rating on the Read book keeps it on Read.
+//   - The row was readable on the first read-back, ~1s after the insert.
+// Both follow-ups are separate mutations after the insert. One that fails
+// leaves the book on Read (finished today, unrated) and the answer carries
+// a `warning` saying what to set in Hardcover; the add itself stands.
 //
 // Measured in probe-hardcover-writes.mjs RUN 6:
 //   - search(query, query_type: "Book", per_page) returns Typesense hits
@@ -343,7 +353,7 @@ export function pauseBook(token, value, fetchImpl = fetch) {
 //     appears on the card. Hardcover then shows it in the activity feed as it
 //     does any public shelving (the account's activity privacy is Public).
 
-export const ADD_SHELVES = { want: 1, reading: 2, paused: 4, dnf: 5 };
+export const ADD_SHELVES = { want: 1, reading: 2, paused: 4, dnf: 5, read: 3 };
 export const PUBLIC_PRIVACY_ID = 1;
 export const SEARCH_RESULTS = 8;
 export const SHELF_NAMES = { 1: 'Want to Read', 2: 'Currently Reading', 3: 'Read', 4: 'Paused', 5: 'Did Not Finish' };
@@ -359,16 +369,31 @@ export function validateBookSearch(body) {
   return { value: { query: q } };
 }
 
-// { bookId, shelf? } → { value: { bookId, shelf } } or { error }. No raw
-// status id is accepted, only a shelf name from ADD_SHELVES.
-export function validateBookAdd(body) {
+// { bookId, shelf?, finished?, rating? } → { value } or { error }. No raw
+// status id is accepted, only a shelf name from ADD_SHELVES. `finished`
+// (a real calendar date, 1900 to tomorrow: the page sends its own local
+// day, which can be a day ahead of UTC) and `rating` (half stars) only with
+// shelf 'read'.
+export function validateBookAdd(body, now = new Date()) {
   const b = body && typeof body === 'object' ? body : {};
-  const extra = Object.keys(b).filter((k) => !['resource', 'bookId', 'shelf'].includes(k));
-  if (extra.length) return { error: `Unexpected field(s): ${extra.join(', ')}. Only a bookId and a shelf can be sent.` };
+  const extra = Object.keys(b).filter((k) => !['resource', 'bookId', 'shelf', 'finished', 'rating'].includes(k));
+  if (extra.length) return { error: `Unexpected field(s): ${extra.join(', ')}. Only a bookId, a shelf, and for Read a finish date and rating can be sent.` };
   if (!Number.isInteger(b.bookId) || b.bookId <= 0) return { error: 'bookId must be a positive whole number.' };
   const shelf = b.shelf === undefined ? 'want' : b.shelf;
-  if (!Object.hasOwn(ADD_SHELVES, shelf)) return { error: 'shelf must be want, reading, paused or dnf. A book is marked Read in Hardcover.' };
-  return { value: { bookId: b.bookId, shelf } };
+  if (!Object.hasOwn(ADD_SHELVES, shelf)) return { error: 'shelf must be want, reading, paused, dnf or read.' };
+  const value = { bookId: b.bookId, shelf };
+  if ((b.finished !== undefined || b.rating !== undefined) && shelf !== 'read') return { error: 'A finish date and rating go only with shelf read.' };
+  if (b.finished !== undefined) {
+    const d = typeof b.finished === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.finished) ? new Date(`${b.finished}T00:00:00Z`) : null;
+    const tomorrow = new Date(now.getTime() + 86400000).toISOString().slice(0, 10);
+    if (!d || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== b.finished || b.finished < '1900-01-01' || b.finished > tomorrow) return { error: 'finished must be a real date (YYYY-MM-DD), not in the future.' };
+    value.finished = b.finished;
+  }
+  if (b.rating !== undefined) {
+    if (!RATINGS.includes(b.rating)) return { error: 'rating must be 0.5 to 5 in half stars.' };
+    value.rating = b.rating;
+  }
+  return { value };
 }
 
 async function myId(q) {
@@ -430,8 +455,8 @@ export function roundedPopularity(n) {
 
 const ADDED_QUERY = `query($u: Int!, $b: Int!) {
   user_books(where: {user_id: {_eq: $u}, book_id: {_eq: $b}}) {
-    id status_id privacy_setting_id date_added last_read_date
-    user_book_reads { started_at finished_at progress progress_pages edition_id }
+    id status_id privacy_setting_id date_added last_read_date rating
+    user_book_reads { id started_at finished_at progress progress_pages edition_id }
     book { id title subtitle slug pages release_year ratings_count image { url } cached_image contributions { author { name } } }
   }
 }`;
@@ -461,6 +486,7 @@ export function addedRecord(row, editionPages = {}) {
     pages: book.pages || null,
     year: book.release_year || null,
     status,
+    rating: has(row.rating) ? Number(row.rating) : null,
     dateAdded: row.date_added || null,
     started: latest('started_at')?.started_at || null,
     finished: latest('finished_at')?.finished_at || row.last_read_date || null,
@@ -502,7 +528,31 @@ export async function addBook(token, value, fetchImpl = fetch, { wait = pause } 
     await wait(ms);
     after = (await q(ADDED_QUERY, { u: uid, b: value.bookId })).user_books?.[0];
   }
-  if (!after) return { pending: true, bookId: value.bookId, userBookId: r.insert_user_book.id, shelf: value.shelf || 'want' };
+  const wanted = [value.finished && 'finish date', value.rating !== undefined && 'rating'].filter(Boolean);
+  if (!after) {
+    const out = { pending: true, bookId: value.bookId, userBookId: r.insert_user_book.id, shelf: value.shelf || 'want' };
+    if (wanted.length) out.warning = `Added, but Hardcover hadn't shown the book yet, so its ${wanted.join(' and ')} weren't set. Set them in Hardcover.`;
+    return out;
+  }
+  // A Read add's finish date and rating (RUN 10): each its own mutation,
+  // after the insert. A failure leaves the add standing, with a warning.
+  const missed = [];
+  if (value.finished && after.status_id === ADD_SHELVES.read) {
+    const read = (after.user_book_reads || []).filter((x) => has(x.finished_at)).sort((a, b) => String(b.finished_at).localeCompare(String(a.finished_at)))[0];
+    if (!read) missed.push('finish date');
+    else if (read.finished_at !== value.finished) {
+      try {
+        checkIdResult((await q('mutation($id: Int!, $o: DatesReadInput!) { update_user_book_read(id: $id, object: $o) { id error } }', { id: read.id, o: { finished_at: value.finished } })).update_user_book_read, 'the finish date');
+      } catch { missed.push('finish date'); }
+    }
+  }
+  if (value.rating !== undefined && after.status_id === ADD_SHELVES.read) {
+    try {
+      checkIdResult((await q('mutation($id: Int!, $o: UserBookUpdateInput!) { update_user_book(id: $id, object: $o) { id error } }', { id: after.id, o: { rating: value.rating } })).update_user_book, 'the rating');
+    } catch { missed.push('rating'); }
+  }
+  if (missed.length < wanted.length) after = (await q(ADDED_QUERY, { u: uid, b: value.bookId })).user_books?.[0] || after;
+  const warning = missed.length ? `Added to Read, but the ${missed.join(' and ')} couldn't be set. Set ${missed.length > 1 ? 'them' : 'it'} in Hardcover.` : null;
   // The edition's page count, as the sync records it for Reading/Paused;
   // a failed lookup just leaves it off (the sync fills it in).
   const editionPages = {};
@@ -513,5 +563,6 @@ export async function addBook(token, value, fetchImpl = fetch, { wait = pause } 
       if (Number.isInteger(e?.pages) && e.pages > 0) editionPages[e.id] = e.pages;
     } catch { /* left off */ }
   }
-  return addedRecord(after, editionPages);
+  const record = addedRecord(after, editionPages);
+  return warning ? { ...record, warning } : record;
 }

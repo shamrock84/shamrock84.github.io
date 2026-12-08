@@ -51,6 +51,12 @@
 //     lookup) for a few titles, each timed, then the same after a 70s idle
 //     gap (a reused keep-alive socket) to see whether a search can take
 //     ~30s or die with "fetch failed" as it did on the page.
+//   READ_TEST: "true" for the Read add test (phaseRead), for an Add a book
+//     on the Finished card: three private throwaway books inserted straight
+//     as Read (status 3). How long until the new row is readable (the read-
+//     back lag the page hit twice)? Does a Read insert make a read, finished
+//     when? Can that read's finish date be set to a past day? Does a rating
+//     on a Read book keep it on Read? All deleted the same way.
 //   TEST_BOOK_ID: optional Hardcover book id for phase B. Default: the most
 //     popular book not on any of the manager's shelves. Refused if the book
 //     is already on a shelf, so a real row is never touched.
@@ -181,6 +187,16 @@
 //   out, retries queries once and anything on 429, never a mutation on a
 //   dropped connection; the search folds `me` into its request.
 
+// RUN 10 (2026-12-08, READ_TEST; three private books, all deleted, their
+//   journal entries too), for an Add a book on the Finished card:
+//   - insert_user_book status 3 → status 3, ONE read: started -, finished
+//     today, progress 100, the edition's pages; last_read_date today.
+//   - update_user_book_read with ONLY finished_at 2026-11-15 on that read →
+//     finished 2026-11-15, and last_read_date followed.
+//   - update_user_book with ONLY rating 4 → still status 3, rating 4.
+//   - Each row was readable on the first read-back (~1s after the insert,
+//     with the probe's 1.1s pacing).
+
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
 const WRITE_TEST = String(process.env.WRITE_TEST || '').trim().toLowerCase() === 'true';
@@ -189,6 +205,7 @@ const PERCENT_TEST = String(process.env.PERCENT_TEST || '').trim().toLowerCase()
 const ADD_TEST = String(process.env.ADD_TEST || '').trim().toLowerCase() === 'true';
 const SHELF_TEST = String(process.env.SHELF_TEST || '').trim().toLowerCase() === 'true';
 const TIMING_TEST = String(process.env.TIMING_TEST || '').trim().toLowerCase() === 'true';
+const READ_TEST = String(process.env.READ_TEST || '').trim().toLowerCase() === 'true';
 const TEST_BOOK_ID = Number(process.env.TEST_BOOK_ID) || null;
 const MIN_GAP_MS = Number(process.env.PROBE_GAP_MS ?? 1100);
 const TEST_REVIEW = 'myBooks write probe: test review, deleted by the same run.';
@@ -998,6 +1015,101 @@ async function phaseTiming(uid) {
   }
 }
 
+// Inserting straight to Read (status 3), for the Finished card's Add a book.
+async function phaseRead(uid) {
+  console.log('\n=== R. Adds straight to Read (Finished card)');
+  const lib = await gql('query($u: Int!) { user_books(where: {user_id: {_eq: $u}}, limit: 1000) { id book_id } }', { u: uid });
+  if (errs(lib)) { console.log(`library: ${errs(lib)}; read test skipped.`); return; }
+  const shelved = new Set(lib.data.user_books.map(r => r.book_id));
+  const priv = await gql('{ privacy_settings { id setting } }');
+  const privateId = errs(priv) ? null : priv.data.privacy_settings.find(p => /private/i.test(p.setting))?.id;
+  if (!privateId) { console.log('no "private" privacy setting found; read test skipped.'); return; }
+  const order = fieldNames(await typeInfo('books')).has('users_count') ? ', order_by: {users_count: desc}' : '';
+  const r = await gql(`query($ids: [Int!]) { books(where: {id: {_nin: $ids}, pages: {_gt: 100}}, limit: 3${order}) { id title pages } }`, { ids: [...shelved] });
+  const books = errs(r) ? [] : r.data.books.filter(b => !shelved.has(b.id));
+  if (books.length < 3) { console.log(`picking three test books: ${errs(r) || `found ${books.length}`}`); return; }
+  const verdicts = [];
+  const readsOf = row => (row?.user_book_reads || []).map(x => `#${x.id} started ${x.started_at ?? '-'} finished ${x.finished_at ?? '-'} pages ${x.progress_pages ?? '-'} progress ${x.progress ?? '-'}`).join('; ') || 'no reads';
+  // Insert as Read, then poll the row by book (as addBook does) until it is
+  // readable: the lag, to about a second (requests are paced 1.1s apart).
+  const insertRead = async (book) => {
+    const t0 = Date.now();
+    const ins = await mutate('insert_user_book', { $input: { book_id: book.id, status_id: 3, privacy_setting_id: privateId } });
+    const answered = Date.now() - t0;
+    let ubId = ins.out?.id ?? null;
+    let row = null;
+    let tries = 0;
+    while (tries < 12) {
+      tries++;
+      const f = await gql(`query($u: Int!, $b: Int!) { user_books(where: {user_id: {_eq: $u}, book_id: {_eq: $b}}) { ${ubFields.join(' ')} user_book_reads { ${readFields.join(' ')} } } }`, { u: uid, b: book.id });
+      row = errs(f) ? null : f.data.user_books[0] || null;
+      if (row) break;
+    }
+    if (!ubId) ubId = row?.id ?? null;
+    console.log(`  insert_user_book(status 3) → ${ins.err || JSON.stringify(ins.out)} in ${answered}ms; row readable ${row ? `on read ${tries}, ${Date.now() - t0}ms after the insert started` : 'NEVER (12 reads)'}`);
+    verdicts.push(`read-back lag: ${row ? `visible on read ${tries} (${Date.now() - t0}ms)` : 'not visible after 12 reads'}`);
+    return { ubId, row };
+  };
+
+  // 1. Read, nothing else.
+  {
+    const book = books[0];
+    console.log(`\n-- Read alone: book ${book.id} "${book.title}"`);
+    journalsBefore = await journalIds(uid, book.id);
+    let ubId = null;
+    try {
+      const got = await insertRead(book);
+      ubId = got.ubId;
+      showRow('added as Read', got.row);
+      verdicts.push(`Read add: status ${got.row?.status_id}, last_read_date ${got.row?.last_read_date ?? '-'}, ${readsOf(got.row)}`);
+    } finally {
+      if (ubId) await cleanup(ubId, uid, book, { quiet: true });
+    }
+  }
+  // 2. Read, then the finish date moved to a past day.
+  {
+    const book = books[1];
+    const past = '2026-11-15';
+    console.log(`\n-- Read, finished ${past}: book ${book.id} "${book.title}"`);
+    journalsBefore = await journalIds(uid, book.id);
+    let ubId = null;
+    try {
+      const got = await insertRead(book);
+      ubId = got.ubId;
+      const readId = got.row?.user_book_reads?.[0]?.id ?? null;
+      const w = readId
+        ? await mutate('update_user_book_read', { $id: readId, $input: { finished_at: past } })
+        : await mutate('insert_user_book_read', { $id: ubId, $input: { finished_at: past } });
+      console.log(`  ${readId ? 'update_user_book_read' : 'insert_user_book_read'}({finished_at: ${past}}) → ${w.err || JSON.stringify(w.out)}`);
+      const { row } = await readBack(ubId);
+      showRow('after the past finish date', row);
+      verdicts.push(`Past finish date via ${readId ? 'update' : 'insert'}_user_book_read: ${w.err ? `ERROR ${w.err}` : `status ${row?.status_id}, last_read_date ${row?.last_read_date ?? '-'}, ${readsOf(row)}`}`);
+    } finally {
+      if (ubId) await cleanup(ubId, uid, book, { quiet: true });
+    }
+  }
+  // 3. Read, then a rating.
+  {
+    const book = books[2];
+    console.log(`\n-- Read, then rated 4: book ${book.id} "${book.title}"`);
+    journalsBefore = await journalIds(uid, book.id);
+    let ubId = null;
+    try {
+      const got = await insertRead(book);
+      ubId = got.ubId;
+      const w = await mutate('update_user_book', { $id: ubId, $input: { rating: 4 } });
+      console.log(`  update_user_book({rating: 4}) → ${w.err || JSON.stringify(w.out)}`);
+      const { row } = await readBack(ubId);
+      showRow('after rating', row);
+      verdicts.push(`Rating on a Read add: ${w.err ? `ERROR ${w.err}` : `status ${row?.status_id}, rating ${row?.rating}, ${readsOf(row)}`}`);
+    } finally {
+      if (ubId) await cleanup(ubId, uid, book, { quiet: true });
+    }
+  }
+  console.log('\n  VERDICTS (read):');
+  for (const v of verdicts) console.log(`    - ${v}`);
+}
+
 async function cleanup(ubId, uid, book, { quiet = false } = {}) {
   console.log('\n-- 7. cleanup');
   const { row } = await readBack(ubId);
@@ -1066,6 +1178,7 @@ async function main() {
   if (ADD_TEST) await phaseAdd(user.id);
   if (SHELF_TEST) await phaseShelf(user.id);
   if (TIMING_TEST) await phaseTiming(user.id);
+  if (READ_TEST) await phaseRead(user.id);
   if (WRITE_TEST) await phaseB(user.id);
   else console.log('\nWRITE_TEST is not "true": phase B skipped, nothing was written.');
 }

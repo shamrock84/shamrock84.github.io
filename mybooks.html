@@ -228,6 +228,11 @@
 		.finish-btn:disabled { opacity: 0.5; cursor: default; }
 		.edit-msg.error { color: var(--ir-text); }
 
+		/* The Finished add's date and rating, under the result's title. */
+		.read-add-form { display: flex; flex-direction: column; gap: 0.4rem; padding: 0 0 0.75rem; border-bottom: 1px solid var(--border); }
+		/* One line: .book-edit stacks a label's text over its box. */
+		.book-edit .read-add-form label { flex-direction: row; align-items: center; gap: 0.5rem; font-size: 0.85rem; }
+		.read-add-form input[type="date"] { min-height: 36px; padding: 0 0.5rem; border: 1px solid var(--border); border-radius: 6px; background: var(--card-bg); color: var(--text); font: inherit; }
 		/* Want to read's Add a book search (logged in only). */
 		.head-right { display: flex; align-items: center; gap: 0.6rem; }
 		.want-add { margin: 0.5rem 0; }
@@ -606,11 +611,15 @@
 		<section class="card" aria-labelledby="h-finished">
 			<div class="card-head">
 				<h2 class="card-heading" id="h-finished">Finished</h2>
-				<div class="pills" role="group" aria-label="Sort finished books">
-					<button type="button" class="pill" data-sort="newest" aria-pressed="true">Newest</button>
-					<button type="button" class="pill" data-sort="top" aria-pressed="false">Top rated</button>
-				</div>
+				<span class="head-right">
+					<span class="pills" role="group" aria-label="Sort finished books">
+						<button type="button" class="pill" data-sort="newest" aria-pressed="true">Newest</button>
+						<button type="button" class="pill" data-sort="top" aria-pressed="false">Top rated</button>
+					</span>
+					<button type="button" class="edit-btn hidden" id="read-add-btn" aria-expanded="false" aria-controls="read-add">Add a book</button>
+				</span>
 			</div>
+			<div id="read-add" class="hidden"></div>
 			<div class="strip-wrap">
 				<button type="button" class="strip-btn" data-strip="finished" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
 				<div class="strip strip-tiles" id="finished"></div>
@@ -869,6 +878,13 @@ var MyBooks = (function () {
 	// n - ½, and once more back to n.
 	function nextRating(current, n) { return current === n ? n - 0.5 : n; }
 
+	// The viewer's own calendar day as YYYY-MM-DD (not UTC's, which is a day
+	// ahead on a US evening): the Finished add's default and latest date.
+	function localDate(d) {
+		function two(n) { return (n < 10 ? '0' : '') + n; }
+		return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
+	}
+
 	// A saved book (bookupdate's answer) merged into the page's copy of
 	// data/books.json: null fields are removed, as the sync leaves them out,
 	// and counts follow a status change. Returns a new object.
@@ -923,7 +939,7 @@ var MyBooks = (function () {
 		editPayload: editPayload, mergeBook: mergeBook, insertBook: insertBook, searchMeta: searchMeta,
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated,
 		perYear: perYear, booksInYear: booksInYear, booksWithRating: booksWithRating, sortPopular: sortPopular, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
-		finishPayload: finishPayload, nextRating: nextRating,
+		finishPayload: finishPayload, nextRating: nextRating, localDate: localDate,
 		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine, totalPages: totalPages,
 	};
 })();
@@ -1071,24 +1087,8 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		// Rate & finish: a rating marks the book Read in Hardcover (RUN 2/3),
 		// so it has its own button, never part of Save.
 		var rating = null;
-		var starBtns = [1, 2, 3, 4, 5].map(function (n) {
-			var sb = el('button', { type: 'button', 'aria-label': n + (n === 1 ? ' star' : ' stars') + ' (again for ' + (n - 0.5) + ')' });
-			sb.appendChild(el('span', { 'aria-hidden': 'true', text: '★' }));
-			sb.addEventListener('click', function () { rating = M.nextRating(rating, n); drawStars(); });
-			return sb;
-		});
-		var starValue = el('span', { class: 'star-value', 'aria-live': 'polite' });
 		var finish = el('button', { type: 'button', class: 'finish-btn', text: 'Finish with this rating' });
-		function drawStars() {
-			starBtns.forEach(function (sb, i) {
-				var n = i + 1;
-				sb.className = rating == null ? '' : rating >= n ? 'on' : rating === n - 0.5 ? 'half' : '';
-				sb.setAttribute('aria-pressed', String(rating === n || rating === n - 0.5));
-			});
-			starValue.textContent = rating == null ? '' : String(rating).replace('.5', '½') + '★';
-			finish.disabled = rating == null;
-		}
-		drawStars();
+		var picker = starPicker(function (r) { rating = r; finish.disabled = r == null; });
 		var form = el('form', { class: 'book-edit' }, [
 			el('div', { class: 'mode-toggle', role: 'group', 'aria-label': 'Progress as' }, modeBtns.map(function (m) { return m.node; })),
 			el('label', { class: 'page-line' }, [before, pages, after]),
@@ -1096,7 +1096,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			// Rating and review together finish the book (finishPayload).
 			el('div', { class: 'finish' }, [
 				el('span', { class: 'finish-label', text: 'Finished it? Rate and review it.' }),
-				el('div', { class: 'finish-line' }, [el('div', { class: 'star-pick', role: 'group', 'aria-label': 'Your rating' }, starBtns), starValue]),
+				el('div', { class: 'finish-line' }, [picker.group, picker.value]),
 				el('label', {}, ['Review', review]),
 				el('div', { class: 'finish-line' }, [finish]),
 			]),
@@ -1165,7 +1165,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		finish.addEventListener('click', function () {
 			var built = M.finishPayload(b, rating, review.value);
 			if (built.error) { msg.className = 'edit-msg error'; msg.textContent = built.error; return; }
-			if (!window.confirm('Finish "' + b.title + '" with ' + starValue.textContent + '? Hardcover marks it Read, finished today.')) return;
+			if (!window.confirm('Finish "' + b.title + '" with ' + picker.value.textContent + '? Hardcover marks it Read, finished today.')) return;
 			send(built.body, 'Finishing…', function (book) {
 				return book.status === 'read' ? 'Finished and rated in Hardcover.' : 'Rating saved, but Hardcover kept it on Currently Reading. Sync to check.';
 			});
@@ -1486,14 +1486,42 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	// Each of those cards has an Add a book button and its own panel
 	// (#<shelf>-add-btn, #<shelf>-add). It searches Hardcover through
 	// api/fam.js (resource=booksearch) and adds the picked book to that
-	// card's shelf (resource=bookadd, shelf; never Read). The server refuses
+	// card's shelf (resource=bookadd, shelf). On Finished (shelf read), Add
+	// first opens a finish date (today by default) and an optional rating,
+	// sent with the add (probe RUN 10). The server refuses
 	// a book already in the library, because Hardcover's add would MOVE it
 	// (RUN 6); results already on a shelf say which, with no Add button.
 	// A panel sits outside its list, so a re-render after an add keeps it
 	// open. The header button reads "Close" while its panel is open, since a
 	// second click shuts it.
-	var ADD_SHELVES = ['want', 'reading', 'paused', 'dnf'];
-	var SHELF_LABEL = { want: 'Want to read', reading: 'Reading', paused: 'Paused', dnf: 'Did not finish' };
+	var ADD_SHELVES = ['want', 'reading', 'paused', 'dnf', 'read'];
+	var SHELF_LABEL = { want: 'Want to read', reading: 'Reading', paused: 'Paused', dnf: 'Did not finish', read: 'Finished' };
+	// Five gold stars; a second tap on the same star takes off half
+	// (M.nextRating). `onChange(rating)` runs on every change and once at
+	// the start. Used by the Update form's Finish and the Finished add.
+	function starPicker(onChange) {
+		var picker = { rating: null };
+		var btns = [1, 2, 3, 4, 5].map(function (n) {
+			var sb = el('button', { type: 'button', 'aria-label': n + (n === 1 ? ' star' : ' stars') + ' (again for ' + (n - 0.5) + ')' });
+			sb.appendChild(el('span', { 'aria-hidden': 'true', text: '★' }));
+			sb.addEventListener('click', function () { picker.rating = M.nextRating(picker.rating, n); draw(); });
+			return sb;
+		});
+		picker.group = el('div', { class: 'star-pick', role: 'group', 'aria-label': 'Your rating' }, btns);
+		picker.value = el('span', { class: 'star-value', 'aria-live': 'polite' });
+		function draw() {
+			var rating = picker.rating;
+			btns.forEach(function (sb, i) {
+				var n = i + 1;
+				sb.className = rating == null ? '' : rating >= n ? 'on' : rating === n - 0.5 ? 'half' : '';
+				sb.setAttribute('aria-pressed', String(rating === n || rating === n - 0.5));
+			});
+			picker.value.textContent = rating == null ? '' : String(rating).replace('.5', '½') + '★';
+			if (onChange) onChange(rating);
+		}
+		draw();
+		return picker;
+	}
 	function closeAdd(shelf) {
 		$(shelf + '-add').classList.add('hidden');
 		$(shelf + '-add-btn').setAttribute('aria-expanded', 'false');
@@ -1525,7 +1553,10 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		if (hit.shelf) action = el('span', { class: 'when', text: 'On your ' + hit.shelf + ' shelf' });
 		else {
 			action = el('button', { type: 'button', class: 'edit-btn', text: 'Add', 'aria-label': 'Add ' + hit.title + ' to ' + SHELF_LABEL[shelf] });
-			action.addEventListener('click', function () { addBook(hit, action, row, shelf); });
+			action.addEventListener('click', function () {
+				if (shelf === 'read') toggleFinishForm(hit, action, row);
+				else addBook(hit, action, row, shelf);
+			});
 		}
 		var row = el('div', { class: 'list-row' }, [
 			cover(hit, 'cover-xs'),
@@ -1534,25 +1565,72 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		]);
 		return row;
 	}
-	function addBook(hit, btn, row, shelf) {
+	// The Finished add's own step: when it was finished (today by default,
+	// never later) and an optional rating. Add toggles it; its button sends.
+	// The form sits right after its result row, at the panel's full width.
+	function finishFormOf(row) {
+		var next = row.nextElementSibling;
+		return next && next.classList.contains('read-add-form') ? next : null;
+	}
+	function toggleFinishForm(hit, btn, row) {
+		var open = finishFormOf(row);
+		if (open) { open.remove(); btn.textContent = 'Add'; return; }
+		var today = M.localDate(new Date());
+		var date = el('input', { type: 'date', value: today, max: today, min: '1900-01-01', 'aria-label': 'Date finished' });
+		// Enter in the date box would submit the panel's search form.
+		date.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
+		var picker = starPicker(null);
+		var go = el('button', { type: 'button', class: 'finish-btn', text: 'Add as finished' });
+		go.addEventListener('click', function () {
+			var extra = {};
+			if (date.value) {
+				if (date.value > today) { date.focus(); return; }
+				extra.finished = date.value;
+			}
+			if (picker.rating != null) extra.rating = picker.rating;
+			addBook(hit, btn, row, 'read', extra);
+		});
+		row.after(el('div', { class: 'read-add-form' }, [
+			el('label', { class: 'finish-line' }, ['Finished on', date]),
+			el('div', { class: 'finish-line' }, [picker.group, picker.value]),
+			el('div', { class: 'finish-line' }, [go]),
+		]));
+		btn.textContent = 'Cancel';
+		date.focus();
+	}
+	function addBook(hit, btn, row, shelf, extra) {
 		if (!auth() || !auth().loggedIn()) return;
+		var go = finishFormOf(row) && finishFormOf(row).querySelector('.finish-btn');
 		btn.disabled = true;
-		btn.textContent = 'Adding…';
+		if (go) { go.disabled = true; go.textContent = 'Adding…'; } else btn.textContent = 'Adding…';
 		var old = row.querySelector('.result-msg');
 		if (old) old.remove();
-		postHardcover({ resource: 'bookadd', bookId: hit.bookId, shelf: shelf })
+		var payload = { resource: 'bookadd', bookId: hit.bookId, shelf: shelf };
+		Object.keys(extra || {}).forEach(function (k) { payload[k] = extra[k]; });
+		postHardcover(payload)
 			.then(function (body) {
 				if (!body.book) throw new Error('Hardcover sent nothing back.');
 				// pending: added, but Hardcover couldn't show the row yet (its
 				// reads lag its writes); the sync below brings it onto the card.
-				if (!body.book.pending) render(M.insertBook(currentData, body.book));
+				var warning = body.book.warning;
+				var record = {};
+				Object.keys(body.book).forEach(function (k) { if (k !== 'warning') record[k] = body.book[k]; });
+				if (!body.book.pending) render(M.insertBook(currentData, record));
+				var form = finishFormOf(row);
+				if (form) form.remove();
 				btn.replaceWith(el('span', { class: 'when', text: 'Added' }));
-				auth().status('Added to ' + SHELF_LABEL[shelf] + ' in Hardcover.' + (body.book.pending ? ' It will show here after the sync.' : ''));
+				// warning: added, but a finish date or rating didn't take.
+				if (warning) row.querySelector('.book-main').appendChild(el('span', { class: 'result-msg', role: 'status', text: warning }));
+				auth().status(warning || 'Added to ' + SHELF_LABEL[shelf] + ' in Hardcover.' + (body.book.pending ? ' It will show here after the sync.' : ''));
 				auth().sync({ quiet: true });
 			})
 			.catch(function (err) {
 				// 409: already in the library, so trying again can't work.
-				if (err.status === 409) btn.replaceWith(el('span', { class: 'when', text: 'Not added' }));
+				if (err.status === 409) {
+					var f = finishFormOf(row);
+					if (f) f.remove();
+					btn.replaceWith(el('span', { class: 'when', text: 'Not added' }));
+				} else if (go) { btn.disabled = false; go.disabled = false; go.textContent = 'Add as finished'; }
 				else { btn.disabled = false; btn.textContent = 'Add'; }
 				row.querySelector('.book-main').appendChild(el('span', { class: 'result-msg', role: 'status', text: err.message }));
 			});
