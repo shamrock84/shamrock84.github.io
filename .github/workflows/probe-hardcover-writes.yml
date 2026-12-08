@@ -36,6 +36,10 @@ on:
         description: 'Paused and Did Not Finish adds, and Resume (Paused to Reading): five private throwaway books, deleted; also DNF and Want to Reading'
         type: boolean
         default: false
+      timing_test:
+        description: 'Timing (read-only): how long the Add a book search calls take, and do any fail with fetch failed'
+        type: boolean
+        default: false
       test_book_id:
         description: 'Optional Hardcover book id for the write test (must not be on a shelf)'
         type: string
@@ -73,5 +77,14 @@ jobs:
           PERCENT_TEST: ${{ inputs.percent_test }}
           ADD_TEST: ${{ inputs.add_test }}
           SHELF_TEST: ${{ inputs.shelf_test }}
+          TIMING_TEST: ${{ inputs.timing_test }}
           TEST_BOOK_ID: ${{ inputs.test_book_id }}
         run: node scripts/probe-hardcover-writes.mjs
+
+      # Timing only: the same search end to end through the deployed
+      # api/fam.js, to set beside phaseTiming's direct-to-Hardcover numbers.
+      - name: Time booksearch through Vercel
+        if: ${{ inputs.timing_test }}
+        env:
+          SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+        run: node scripts/probe-books-search-endpoint.mjs

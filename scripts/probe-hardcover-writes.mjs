@@ -46,6 +46,11 @@
 //     read to page 10 as Currently Reading, paused, then resumed: is the
 //     same read kept, page and all? One added as Did Not Finish (status 5).
 //     All deleted the same way.
+//   TIMING_TEST: "true" for the timing test (phaseTiming; READ-ONLY): the
+//     exact calls myBooks' Add a book search makes (me, search, user_books
+//     lookup) for a few titles, each timed, then the same after a 70s idle
+//     gap (a reused keep-alive socket) to see whether a search can take
+//     ~30s or die with "fetch failed" as it did on the page.
 //   TEST_BOOK_ID: optional Hardcover book id for phase B. Default: the most
 //     popular book not on any of the manager's shelves. Refused if the book
 //     is already on a shelf, so a real row is never touched.
@@ -162,6 +167,20 @@
 //     status 2 insert was not readable yet, so page 10 was never set and
 //     that case proves nothing. RUN 7's result stands.
 
+// RUN 9 (2026-12-08, TIMING_TEST; read-only), after a page search took
+//   ~30s and the next failed with "fetch failed":
+//   - Direct from Actions: ~100ms a call (me, search, user_books lookup),
+//     ~300ms a whole search; me + search in one request costs the same as
+//     search alone. Unchanged after 20s and 70s idle (no stale socket).
+//   - Through the deployed api/fam.js (probe-books-search-endpoint.mjs):
+//     1.8s cold, ~300ms warm (Vercel sfo1 edge, iad1 function).
+//   - Five searches back to back through Vercel got HTTP 429 on the 4th:
+//     "API rate limit exceeded for tier 'Free'. Try again in 1 seconds."
+//   So the slow/failed search was a transient Vercel → Hardcover failure,
+//   not Hardcover's normal speed. bookupdate.mjs's hardcoverQuery now times
+//   out, retries queries once and anything on 429, never a mutation on a
+//   dropped connection; the search folds `me` into its request.
+
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
 const WRITE_TEST = String(process.env.WRITE_TEST || '').trim().toLowerCase() === 'true';
@@ -169,6 +188,7 @@ const SPLIT_TEST = String(process.env.SPLIT_TEST || '').trim().toLowerCase() ===
 const PERCENT_TEST = String(process.env.PERCENT_TEST || '').trim().toLowerCase() === 'true';
 const ADD_TEST = String(process.env.ADD_TEST || '').trim().toLowerCase() === 'true';
 const SHELF_TEST = String(process.env.SHELF_TEST || '').trim().toLowerCase() === 'true';
+const TIMING_TEST = String(process.env.TIMING_TEST || '').trim().toLowerCase() === 'true';
 const TEST_BOOK_ID = Number(process.env.TEST_BOOK_ID) || null;
 const MIN_GAP_MS = Number(process.env.PROBE_GAP_MS ?? 1100);
 const TEST_REVIEW = 'myBooks write probe: test review, deleted by the same run.';
@@ -186,6 +206,8 @@ async function gql(query, variables = {}) {
   const wait = lastStart + MIN_GAP_MS - Date.now();
   if (wait > 0) await new Promise(r => setTimeout(r, wait));
   lastStart = Date.now();
+  const t0 = performance.now();
+  const ms = () => Math.round(performance.now() - t0);
   try {
     const res = await fetch(ENDPOINT, {
       method: 'POST',
@@ -193,9 +215,9 @@ async function gql(query, variables = {}) {
       body: JSON.stringify({ query, variables }),
     });
     const text = await res.text();
-    try { return { status: res.status, ...JSON.parse(text) }; } catch { return { status: res.status, nonJson: text.slice(0, 300) }; }
+    try { return { status: res.status, ms: ms(), ...JSON.parse(text) }; } catch { return { status: res.status, ms: ms(), nonJson: text.slice(0, 300) }; }
   } catch (err) {
-    return { transport: err.cause?.message || err.message };
+    return { transport: err.cause?.message || err.message, ms: ms() };
   }
 }
 const errs = r => {
@@ -954,6 +976,28 @@ async function phaseAdd(uid) {
   for (const l of lines) console.log(l);
 }
 
+// Read-only. How long each call of api/_lib/bookupdate.mjs's searchBooks
+// takes, and whether any fails at the transport level ("fetch failed").
+async function phaseTiming(uid) {
+  console.log('\n######## Timing: the Add a book search, call by call (read-only) ########');
+  const line = (label, r) => console.log(`  ${label.padEnd(34)} ${String(r.ms).padStart(6)} ms  ${errs(r) || 'ok'}`);
+  const searchOnce = async (query) => {
+    line('me', await gql('{ me { id } }'));
+    const s = await gql('query($q: String!, $n: Int) { search(query: $q, query_type: "Book", per_page: $n) { results error } }', { q: query, n: 8 });
+    line(`search "${query}"`, s);
+    const ids = (s.data?.search?.results?.hits || []).map((h) => Number(h?.document?.id)).filter(Boolean);
+    if (ids.length) line('user_books lookup', await gql('query($u: Int!, $ids: [Int!]) { user_books(where: {user_id: {_eq: $u}, book_id: {_in: $ids}}) { book_id status_id } }', { u: uid, ids }));
+    const combined = await gql('query($q: String!, $n: Int) { me { id } search(query: $q, query_type: "Book", per_page: $n) { results error } }', { q: query, n: 8 });
+    line('me + search in one request', combined);
+  };
+  for (const q of ['The Will of the Many', 'The strength', 'Piranesi', 'The Will of the Many']) await searchOnce(q);
+  for (const gap of [20, 70]) {
+    console.log(`  (idle ${gap}s, then the same calls on whatever socket is left)`);
+    await new Promise((r) => setTimeout(r, gap * 1000));
+    await searchOnce('The strength');
+  }
+}
+
 async function cleanup(ubId, uid, book, { quiet = false } = {}) {
   console.log('\n-- 7. cleanup');
   const { row } = await readBack(ubId);
@@ -1021,6 +1065,7 @@ async function main() {
   if (PERCENT_TEST) await phasePercent(user.id);
   if (ADD_TEST) await phaseAdd(user.id);
   if (SHELF_TEST) await phaseShelf(user.id);
+  if (TIMING_TEST) await phaseTiming(user.id);
   if (WRITE_TEST) await phaseB(user.id);
   else console.log('\nWRITE_TEST is not "true": phase B skipped, nothing was written.');
 }
