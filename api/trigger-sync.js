@@ -36,6 +36,15 @@
 // caps the deployment at 12 functions. Each target has its own cooldown key,
 // so a books click never blocks a rosters sync or the cron. A books run takes
 // ~30s and touches only Hardcover, so its cooldown is shorter.
+//
+// `?target=books&after=save` is the sync mybooks.html sends by itself after a
+// Hardcover save, add or move. It has its own key and only a 10-second floor
+// (a stuck loop's guard, not a rate limit): the 2-minute window refused the
+// second of two saves a minute apart, leaving the published file without it
+// until the page's retry or the next scheduled run. Back-to-back runs are fine
+// here: sync-books.yml's concurrency group keeps one run and one pending,
+// a newer dispatch replacing the pending one, and the page itself sends the
+// next one only once the last has finished. `after` means nothing to rosters.
 
 import { cronAuthorized, verifyToken } from './_lib/auth.mjs';
 import { applyCors } from './_lib/cors.mjs';
@@ -48,17 +57,25 @@ const REF = 'main';
 
 const COOLDOWN_MS = 5 * 60 * 1000; // 5 min
 const BOOKS_COOLDOWN_MS = 2 * 60 * 1000;
+const BOOKS_SAVE_COOLDOWN_MS = 10 * 1000;
 const TARGETS = {
   rosters: { workflow: 'sync-fantasy-rosters.yml', cooldownKey: 'sync:cooldown', cooldownMs: COOLDOWN_MS },
   books: { workflow: 'sync-books.yml', cooldownKey: 'sync:books:cooldown', cooldownMs: BOOKS_COOLDOWN_MS },
 };
+const BOOKS_AFTER_SAVE = { workflow: 'sync-books.yml', cooldownKey: 'sync:books:save:cooldown', cooldownMs: BOOKS_SAVE_COOLDOWN_MS };
+
+function queryParam(req, name) {
+  const v = req.query?.[name];
+  if (v != null) return v;
+  return req.url ? new URL(req.url, 'http://x').searchParams.get(name) : null;
+}
 
 // No target is rosters, so cron-job.org's call and myFFL's button are unchanged.
 function targetOf(req) {
-  let t = req.query?.target;
-  if (t == null && req.url) t = new URL(req.url, 'http://x').searchParams.get('target');
-  t = t || 'rosters';
-  return Object.hasOwn(TARGETS, t) ? TARGETS[t] : null;
+  const t = queryParam(req, 'target') || 'rosters';
+  if (!Object.hasOwn(TARGETS, t)) return null;
+  if (t === 'books' && queryParam(req, 'after') === 'save') return BOOKS_AFTER_SAVE;
+  return TARGETS[t];
 }
 
 // Fallback only — see the header. Resets on cold start. Per cooldown key.
@@ -67,7 +84,9 @@ const lastTriggeredAt = {};
 function cooldownRefusal(res, remainingMs, target) {
   const minutes = Math.max(1, Math.ceil(remainingMs / 60000));
   res.status(429).json({
-    error: `A sync was requested recently. Manual syncs are limited to one every ${target.cooldownMs / 60000} minutes — try again in ${minutes} min.`,
+    error: target.cooldownMs < 60000
+      ? 'A sync was requested a few seconds ago — try again shortly.'
+      : `A sync was requested recently. Manual syncs are limited to one every ${target.cooldownMs / 60000} minutes — try again in ${minutes} min.`,
     retryAfterSeconds: Math.ceil(remainingMs / 1000),
   });
 }
@@ -164,4 +183,4 @@ export default async function handler(req, res) {
   }
 }
 
-export { COOLDOWN_MS, BOOKS_COOLDOWN_MS };
+export { COOLDOWN_MS, BOOKS_COOLDOWN_MS, BOOKS_SAVE_COOLDOWN_MS };

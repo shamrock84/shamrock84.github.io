@@ -2400,7 +2400,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 
 	// ---- Sync button -----------------------------------------------------------
 	// Dispatches sync-books.yml through api/trigger-sync.js (?target=books, its
-	// own 2-minute cooldown; login-gated, so the button is hidden when logged
+	// own 2-minute cooldown for the button, see `quiet` below for saves; login-gated, so the button is hidden when logged
 	// out). Unlike myFFL's button it can't just wait for the data file to
 	// change: the sync writes nothing when the library hasn't changed, so that
 	// wait would always time out. It watches the run instead, and once it has
@@ -2422,13 +2422,13 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	}
 	const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
-	// `quiet` (after a Hardcover save or add): a cooldown refusal is not news.
-	// But the sync it is refused by may already have read Hardcover before this
-	// change, which would leave the published file without it until the next
-	// scheduled run (up to 6 hours), and adding several books in a row hits the
-	// 2-minute cooldown every time. So a quiet sync that is refused, or that
-	// arrives while one is running, is retried once that one is done and the
-	// cooldown has passed. Several changes share one retry.
+	// `quiet` (after a Hardcover save, add or move) sends `&after=save`, which
+	// the endpoint holds to a 10-second floor instead of the button's 2-minute
+	// cooldown: several saves in a row each need a sync that starts after them,
+	// or the published file misses the later ones until the next scheduled run
+	// (up to 6 hours). One that arrives while a sync is running waits for it to
+	// finish and then goes (several changes share that one); the rare refusal
+	// (another tab inside the floor) retries once the floor has passed.
 	let quietRetryTimer = null;
 	let quietPending = false;
 	function retryQuietSync(afterSeconds) {
@@ -2452,15 +2452,15 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			syncBtn.classList.remove('spinning');
 			updatedEl.textContent = text;
 			updatedEl.title = title || '';
-			// A change made while this sync ran: sync again (the cooldown
-			// answer below schedules the retry).
+			// A change made while this sync ran: sync again, now that this
+			// run has read Hardcover (well past the 10-second floor).
 			if (quietPending) { quietPending = false; setTimeout(() => triggerBooksSync({ quiet: true }), 0); }
 		};
 		try {
-			const res = await fetch(TRIGGER_SYNC_URL, { method: 'POST', headers: { Authorization: `Bearer ${authToken}` } });
+			const res = await fetch(TRIGGER_SYNC_URL + (quiet ? '&after=save' : ''), { method: 'POST', headers: { Authorization: `Bearer ${authToken}` } });
 			const body = await res.json().catch(() => ({}));
 			if (res.status === 401) { finish(restore); expireSession(); return; }
-			if (!res.ok && quiet && res.status === 429) { finish(restore); retryQuietSync(Number(body.retryAfterSeconds) || 120); return; }
+			if (!res.ok && quiet && res.status === 429) { finish(restore); retryQuietSync(Number(body.retryAfterSeconds) || 10); return; }
 			if (!res.ok) {
 				const short = res.status === 429 && body.retryAfterSeconds
 					? `Try again in ${Math.max(1, Math.ceil(body.retryAfterSeconds / 60))} min` : 'Sync failed';

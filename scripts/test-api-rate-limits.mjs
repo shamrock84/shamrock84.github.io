@@ -124,7 +124,7 @@ process.env.SESSION_SECRET = 'secret';
 process.env.GITHUB_DISPATCH_TOKEN = 'gh';
 
 const { LOGIN_IP_MAX_FAILURES, LOGIN_GLOBAL_MAX_FAILURES } = await import('../api/login.js');
-const { COOLDOWN_MS, BOOKS_COOLDOWN_MS } = await import('../api/trigger-sync.js');
+const { COOLDOWN_MS, BOOKS_COOLDOWN_MS, BOOKS_SAVE_COOLDOWN_MS } = await import('../api/trigger-sync.js');
 // A logged-in caller, for every trigger-sync case below except the auth ones.
 const sync = (handler) => call(handler, { token: createToken(process.env.SESSION_SECRET) });
 
@@ -350,6 +350,39 @@ const sync = (handler) => call(handler, { token: createToken(process.env.SESSION
 	assert.equal((await books()).statusCode, 200, 'books opens again after its own window');
 	assert.equal((await call(handler, { token, url: '/api/trigger-sync?target=constructor' })).statusCode, 400, 'an unknown target is refused');
 	assert.equal(githubCalls, 3);
+}
+
+{
+	// ?target=books&after=save (mybooks.html's sync after a save) has its own
+	// key and only a 10-second floor, so a second save a minute after the first
+	// still gets a sync that starts after it. It neither spends nor obeys the
+	// button's 2-minute cooldown, and `after` means nothing to rosters.
+	store = makeFakeStore();
+	withStoreEnv();
+	githubCalls = 0;
+	githubOk = true;
+	const handler = await freshHandler('../api/trigger-sync.js');
+	const token = createToken(process.env.SESSION_SECRET);
+	const save = () => call(handler, { token, url: '/api/trigger-sync?target=books&after=save' });
+	const button = () => call(handler, { token, url: '/api/trigger-sync?target=books' });
+
+	assert.equal((await call(handler, { url: '/api/trigger-sync?target=books&after=save' })).statusCode, 401, 'login-gated too');
+	assert.equal((await button()).statusCode, 200, 'a button sync');
+	assert.equal((await save()).statusCode, 200, 'does not block a save sync right after it');
+	assert.match(lastGithubUrl, /\/workflows\/sync-books\.yml\/dispatches$/, 'which goes to the books workflow');
+	const refused = await save();
+	assert.equal(refused.statusCode, 429, 'two save syncs inside the floor: the second is refused');
+	assert.ok(refused.body.retryAfterSeconds > 0 && refused.body.retryAfterSeconds <= 10, 'with a wait of seconds');
+	assert.match(refused.body.error, /few seconds/, 'and a message that says seconds, not minutes');
+	assert.ok(BOOKS_SAVE_COOLDOWN_MS <= 15 * 1000, 'the floor stays seconds: a minutes-long window is what refused the second save');
+	store.advance(BOOKS_SAVE_COOLDOWN_MS + 1);
+	assert.equal((await save()).statusCode, 200, 'a save a few seconds later dispatches again');
+	assert.equal((await button()).statusCode, 429, "save syncs never reset the button's 2-minute cooldown");
+	assert.ok(store.data.has('sync:books:save:cooldown') && store.data.has('sync:books:cooldown'), 'two separate keys');
+	assert.equal((await call(handler, { token, url: '/api/trigger-sync?after=save' })).statusCode, 200, 'after=save on rosters is a plain rosters sync');
+	assert.match(lastGithubUrl, /\/workflows\/sync-fantasy-rosters\.yml\/dispatches$/);
+	assert.equal((await call(handler, { token, url: '/api/trigger-sync?after=save' })).statusCode, 429, 'on the rosters cooldown');
+	assert.equal(githubCalls, 4);
 }
 
 {
