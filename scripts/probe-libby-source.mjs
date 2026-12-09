@@ -8,7 +8,8 @@
 // Run 1 (2026-12-09) found the pairing: after `fulfilled`, the web client
 // POSTs chip/clone { blessing }, then forgetIdentity() and a fresh sync.
 // Run 2 reads how its sentry module sends a POST and what forgetIdentity does.
-const TERMS = (process.env.TERMS || 'forgetIdentity,x-www-form-urlencoded,application/json,"chip"').split(',');
+// Run 3: how the sentry module encodes a POST body (_requestOptions, post).
+const TERMS = (process.env.TERMS || '_requestOptions=function,s.post=function,s.get=function,_defaultRequestHeaders=function').split(',');
 const SPAN = Number(process.env.SPAN) || 900;
 const MAX = Number(process.env.MAX) || 12;
 
