@@ -74,7 +74,7 @@ page.on('response', async (res) => {
     if (body && typeof body === 'object') keys = Array.isArray(body) ? [`[array ${body.length}]`] : Object.keys(body);
   }
   record(key, { status: res.status(), keys, headers });
-  if (/\/chip/.test(url)) log(`  [${((Date.now() - t0) / 1000).toFixed(1)}s ${phase}] ${key} → ${res.status()}${keys.length ? ` keys=${keys.join(',')}` : ''}${headers.length ? ` hdrs=${headers.join(',')}` : ''}`);
+  if (/\/chip|\/api\/|sentry|svc\.overdrive/.test(url)) log(`  [${((Date.now() - t0) / 1000).toFixed(1)}s ${phase}] ${key} → ${res.status()}${keys.length ? ` keys=${keys.join(',')}` : ''}${headers.length ? ` hdrs=${headers.join(',')}` : ''}`);
 });
 
 async function screen(label) {
@@ -113,8 +113,16 @@ async function codeOnScreen() {
 try {
   phase = 'load';
   await page.goto('https://libbyapp.com/', { waitUntil: 'domcontentloaded', timeout: 45000 });
-  await page.waitForTimeout(6000);
+  await page.waitForTimeout(15000);
   await screen('first');
+  // Libby's own error banner, if any: its details are Libby's words.
+  if (await clickText(/encountered a problem/i, 'problem details')) {
+    const text = await page.evaluate(() => document.body.innerText).catch(() => '');
+    const i = text.search(/problem|error/i);
+    log(`  problem text: ${text.slice(Math.max(0, i - 100), i + 600).replace(/\s+/g, ' ')}`);
+    await screen('problem');
+    await clickText(/dismiss|close|ok|back/i, 'close problem');
+  }
 
   // Towards "Display Setup Code". The words are guesses from Libby's help
   // page (help.libbyapp.com/6070) and are logged screen by screen, so a
@@ -122,10 +130,11 @@ try {
   const steps = [
     [/display setup code/i, 'the target'],
     [/copy from another device|set up from another device|another device|i already use libby|already have libby/i, 'towards copying'],
-    [/^\s*yes\s*$/i, 'a yes'],
+    [/^\s*yes\b/i, 'a yes'],
+    [/setup code|set up code|use a code|enter a code|have a code/i, 'a code option'],
     [/^\s*(next|continue|get started|start)\s*$/i, 'onward'],
   ];
-  for (let round = 1; round <= 6; round++) {
+  for (let round = 1; round <= 8; round++) {
     if (await codeOnScreen()) break;
     let clicked = false;
     phase = `step${round}`;
