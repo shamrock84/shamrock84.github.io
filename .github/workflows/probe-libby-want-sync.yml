@@ -16,11 +16,32 @@ name: Probe Libby want-to-read → Hardcover (manual, read-only)
 #
 # Read-only: one GET to Libby; up to ~210 paced GraphQL queries to
 # Hardcover (about 4 minutes), well under its 5,000/day limit.
+#
+# web_capture ticked runs a different, unrelated probe instead: it records
+# how libbyapp.com's own web client shows a setup code and waits for the
+# phone, for myBooks' Holds pairing (scripts/probe-libby-web.mjs; paths, key
+# names and header names only; no secrets, no account, a throwaway headless
+# browser). It lives here because GitHub only dispatches a workflow that
+# already exists on main.
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      web_capture:
+        description: 'Instead: record how libbyapp.com shows a setup code (myBooks Holds pairing)'
+        type: boolean
+        default: false
+      wait_seconds:
+        description: 'web_capture: seconds to keep watching once the code is on screen'
+        type: string
+        default: '60'
+      show_code:
+        description: 'web_capture: print the code (only when you will type it into Libby on your phone during the run)'
+        type: boolean
+        default: false
 
 jobs:
   probe:
+    if: ${{ !inputs.web_capture }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -48,3 +69,43 @@ jobs:
           LIBBY_WANT_TAG_URL: ${{ secrets.LIBBY_WANT_TAG_URL }}
           HARDCOVER_TOKEN: ${{ secrets.HARDCOVER_TOKEN }}
         run: node scripts/probe-libby-want-sync.mjs
+
+  web:
+    if: ${{ inputs.web_capture }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Blobless + sparse checkout, as above.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install Playwright Chromium
+        run: npm install --no-save playwright && npx playwright install --with-deps chromium
+
+      - name: Watch libbyapp.com show a setup code
+        env:
+          WAIT_SECONDS: ${{ inputs.wait_seconds }}
+          SHOW_CODE: ${{ inputs.show_code && '1' || '0' }}
+        run: node scripts/probe-libby-web.mjs
+
+      - name: Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: libby-screens
+          path: libby-*.png
+          retention-days: 3
+          if-no-files-found: ignore
