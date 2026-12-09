@@ -4,7 +4,7 @@ Guidance for Claude Code (claude.ai/code) in this repository.
 
 **This file and `.claude/rules/*.md` are an index of rules, not the reasoning behind them.** The source is 30–47% comments, and the comment at the code is the authority. Each entry states the rule, names what to read, and says how breaking it fails silently. When you change something, update the comment at the code first; touch these files only when a *rule* changes.
 
-**Keep it short.** This file is loaded in full every session; it holds only what every task needs (deployment, the data paths, config, how to verify). Subsystem invariants go in `.claude/rules/`, which load on demand. An entry is two to four sentences; history ("shipped wrong once", probe run narratives) belongs at the code or in the probe header. `syntax-check.yml` fails a PR that takes this file past 16,000 bytes or the rules files past 45,000 in total. Near either, compress an existing entry rather than raising the limit. The single-file version twice drifted past 90KB.
+**Keep it short.** This file is loaded in full every session; it holds only what every task needs (deployment, the data paths, config, how to verify). Subsystem invariants go in `.claude/rules/`, which load on demand. An entry is two to four sentences; history ("shipped wrong once", probe run narratives) belongs at the code or in the probe header. `syntax-check.yml` fails a PR that takes this file past 16,000 bytes or the rules files that reading any one file loads past 45,000 (`scripts/check-rules-size.mjs`). Near either, compress an existing entry rather than raising the limit. The single-file version twice drifted past 90KB.
 
 ## What this repo is
 
@@ -41,7 +41,7 @@ Adding, removing or reclassifying a league is a config edit, usually made in the
 
 The file's `_readme` array is the authoritative schema — read it before touching anything league-shaped, and update it with the schema. Array order is display order everywhere.
 
-- `mergeLeague` passes unknown fields through, or a field added later would be erased on the next Save. `RETIRED_KEYS` is how a field is removed for good (today `format`, `commishEmail`).
+- `mergeLeague` passes unknown fields through, or a field added later would be erased on the next Save. `RETIRED_KEYS` is how a field is removed for good.
 - `serialize` keeps one league per line so an Admin commit is a one-line diff.
 - **`type: 'bestball'` was renamed `'draftonly'`.** Best Ball is a scoring system several salary-cap leagues use, and lives in `tags`. Nothing in code records this rename.
 - `type: 'salarycap'` also drives the Salary/Yrs columns, the cap summary, and fetching cap adjustments.
