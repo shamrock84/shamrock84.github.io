@@ -1,0 +1,62 @@
+name: Probe Libby web pairing (manual, read-only)
+
+# Deliberately workflow_dispatch ONLY — never add a schedule trigger here, the
+# same rule the other manual workflows follow.
+#
+# Records how libbyapp.com's own web client shows a setup code and waits for
+# the phone, for myBooks' Holds pairing. See scripts/probe-libby-web.mjs's
+# header for what is printed (paths, key names and header names only).
+# No secrets, no account: a throwaway headless browser.
+on:
+  workflow_dispatch:
+    inputs:
+      wait_seconds:
+        description: 'Seconds to keep watching once the code is on screen'
+        type: string
+        default: '60'
+      show_code:
+        description: 'Print the code (only when you will type it into Libby on your phone during the run)'
+        type: boolean
+        default: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Blobless + sparse checkout: skips mfl/PSD and images/, which no
+      # workflow here reads. Same five directories everywhere on purpose;
+      # see sync-fantasy-rosters.yml for the reasoning and the numbers.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install Playwright Chromium
+        run: npm install --no-save playwright && npx playwright install --with-deps chromium
+
+      - name: Watch libbyapp.com show a setup code
+        env:
+          WAIT_SECONDS: ${{ inputs.wait_seconds }}
+          SHOW_CODE: ${{ inputs.show_code && '1' || '0' }}
+        run: node scripts/probe-libby-web.mjs
+
+      - name: Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: libby-screens
+          path: libby-*.png
+          retention-days: 3
+          if-no-files-found: ignore
