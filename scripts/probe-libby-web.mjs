@@ -74,6 +74,12 @@ page.on('response', async (res) => {
   if (type.includes('json')) {
     const body = await res.json().catch(() => null);
     if (body && typeof body === 'object') keys = Array.isArray(body) ? [`[array ${body.length}]`] : Object.keys(body);
+    // chip/clone/code: its `result` (a status word) and when the code
+    // expires, relative to now. Never the code or a token.
+    if (body && /chip\/clone\/code|\/chip\?/.test(url)) {
+      const exp = Number(body.expiry);
+      keys = keys.map((k) => (k === 'result' ? `result=${String(body.result).slice(0, 30)}` : k === 'expiry' && exp ? `expiry=+${Math.round((exp > 1e12 ? exp : exp * 1000) - Date.now()) / 1000}s` : k === 'syncable' || k === 'primary' ? `${k}=${body[k]}` : k));
+    }
   }
   record(key, { status: res.status(), keys, headers });
   if (/\/chip|\/api\/|sentry|svc\.overdrive/.test(url)) log(`  [${((Date.now() - t0) / 1000).toFixed(1)}s ${phase}] ${key} → ${res.status()}${keys.length ? ` keys=${keys.join(',')}` : ''}${headers.length ? ` hdrs=${headers.join(',')}` : ''}`);
