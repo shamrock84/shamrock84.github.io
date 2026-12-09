@@ -30,10 +30,18 @@
 //       { result: 'retained', code, expiry } while nothing has happened; a
 //       new code (result 'regenerated') once one expires, which the page
 //       then shows instead.
-// What the answer is once the phone has entered the code was not recorded
-// (it needs the manager's phone during a run): checkPairing treats any
-// other `result` as "something happened", logs it, then reads chip/sync,
-// renewing the chip once (POST chip, Bearer) if sync shows no card yet.
+//   4b. once the phone has entered it, the poll answers
+//       { result: 'fulfilled', blessing } (Vercel logs, 2026-12-09). What the
+//       web client then does, read from its own public main.js
+//       (scripts/probe-libby-source.mjs; interview-authenticate-transfer,
+//       Sentry#acquireChip):
+//         POST chip/clone, JSON { blessing }, Bearer identity  (the copy);
+//         forgetIdentity() and acquireChip: POST chip?c=d:22.3.0&s=0&v=<the
+//           chip id's first dash-part>, Bearer the stored identity → the new
+//           identity;
+//         then a sync (chip/sync) with it, which shows the cards.
+//       Without chip/clone the account never reaches this chip, which is why
+//       every earlier version saw cards=0.
 // Third-party tools (odmpy, the calibre plugin, libbydl, shelf) omit
 // `role=pointer` and poll chip/sync instead; that was tried here three ways
 // and the phone accepted the code but no card ever reached the site's chip
@@ -67,7 +75,7 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 
 // One request. `form` is sent as application/x-www-form-urlencoded (as
 // odmpy's `data=`). A 401/403 means the pairing is no longer accepted.
-export async function libbyRequest(path, { token, method = 'GET', form, fetchImpl = fetch, timeoutMs = LIBBY_TIMEOUT_MS } = {}) {
+export async function libbyRequest(path, { token, method = 'GET', form, json, fetchImpl = fetch, timeoutMs = LIBBY_TIMEOUT_MS } = {}) {
   // Referer as libbyapp.com's own client sends it (and shelf, which pairs).
   const headers = { 'User-Agent': USER_AGENT, Accept: 'application/json', Referer: 'https://libbyapp.com/', 'Cache-Control': 'no-cache', Pragma: 'no-cache' };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -75,6 +83,12 @@ export async function libbyRequest(path, { token, method = 'GET', form, fetchImp
   if (form) {
     headers['Content-Type'] = 'application/x-www-form-urlencoded';
     body = new URLSearchParams(form).toString();
+  }
+  if (json) {
+    // libbyapp.com's sentry module sends every POST body as JSON
+    // (_requestBody: Content-Type application/json, JSON.stringify).
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(json);
   }
   let res;
   let text;
@@ -90,13 +104,13 @@ export async function libbyRequest(path, { token, method = 'GET', form, fetchImp
     console.warn(`[libby] ${method} ${path}: HTTP ${res.status}`);
     throw fail(409, 'Libby no longer accepts this pairing. Pair again in Admin with a new code.');
   }
-  let json;
-  try { json = JSON.parse(text); } catch { json = null; }
-  if (!res.ok || !json) {
-    console.warn(`[libby] ${method} ${path}: HTTP ${res.status}${json ? '' : ', not JSON'}`);
-    throw fail(502, `Libby answered HTTP ${res.status}${json?.result ? ` (${json.result})` : ''}.`);
+  let answer;
+  try { answer = JSON.parse(text); } catch { answer = null; }
+  if (!res.ok || !answer) {
+    console.warn(`[libby] ${method} ${path}: HTTP ${res.status}${answer ? (answer.result ? ` (${String(answer.result).slice(0, 40)})` : '') : ', not JSON'}`);
+    throw fail(502, `Libby answered HTTP ${res.status}${answer?.result ? ` (${answer.result})` : ''}.`);
   }
-  return json;
+  return answer;
 }
 
 // { code } → { value: { code } } or { error }. Spaces and dashes typed
@@ -136,39 +150,55 @@ export async function startPairing(fetchImpl = fetch) {
   const chip = await libbyRequest(LIBBY_WEB_CHIP, { method: 'POST', fetchImpl });
   const identity = typeof chip.identity === 'string' && chip.identity ? chip.identity : null;
   if (!identity) throw fail(502, 'Libby gave no device token, so there is no code to show.');
+  const chipId = typeof chip.chip === 'string' ? chip.chip : null;
   const res = await libbyRequest('chip/clone/code?role=pointer', { token: identity, fetchImpl });
   const { code, expiresAt } = codeAnswer(res);
   if (!code) {
     console.warn(`[libby] chip/clone/code answered keys: ${Object.keys(res).join(', ')}`);
     throw fail(502, 'Libby gave no code to show. Try again in a moment.');
   }
-  return expiresAt ? { identity, code, expiresAt } : { identity, code };
+  return { identity, chip: chipId, code, ...(expiresAt ? { expiresAt } : {}) };
 }
 
-// 3b: has the phone entered the code yet? → { paired: false, code?,
+// Sentry#acquireChip: a fresh identity for this chip, asked with the one
+// it has. `v` is the chip id's first dash-part, as the web client sends.
+export async function acquireChip(identity, chip, fetchImpl = fetch) {
+  const v = typeof chip === 'string' && chip ? `&v=${encodeURIComponent(chip.split('-')[0])}` : '';
+  const res = await libbyRequest(`${LIBBY_WEB_CHIP}${v}`, { method: 'POST', token: identity, fetchImpl });
+  if (typeof res.identity !== 'string' || !res.identity) throw fail(502, 'Libby gave no new device token.');
+  return { identity: res.identity, chip: typeof res.chip === 'string' ? res.chip : chip };
+}
+
+// 3b/4b: has the phone entered the code yet? → { paired: false, code?,
 // expiresAt? } (code: a NEW code to show, when Libby replaced an expired
-// one) or { paired: true, identity, cards }.
-export async function checkPairing(identity, code, fetchImpl = fetch) {
+// one) or { paired: true, identity, chip, cards }.
+export async function checkPairing(identity, code, fetchImpl = fetch, chip = null) {
   const res = await libbyRequest(`chip/clone/code?code=${encodeURIComponent(code)}&role=pointer`, { token: identity, fetchImpl });
   const now = codeAnswer(res);
-  if (now.result === 'retained' || now.result === 'regenerated') {
+  if (now.result !== 'fulfilled') {
+    if (now.result !== 'retained' && now.result !== 'regenerated') console.warn(`[libby] check: chip/clone/code result=${String(now.result).slice(0, 40)} keys=${Object.keys(res).join(',')}`);
     // Waiting. A changed code (the old one expired) goes to the page.
     if (now.code && now.code !== code) return now.expiresAt ? { paired: false, code: now.code, expiresAt: now.expiresAt } : { paired: false, code: now.code };
     return { paired: false };
   }
-  // Something else: presumably the phone entered it. Libby's words (a
-  // status word and key names, never values) go to the log, then the
-  // account is read.
-  console.warn(`[libby] check: chip/clone/code result=${String(now.result).slice(0, 40)} keys=${Object.keys(res).join(',')}`);
-  const cardsOf = (sync) => (sync?.result === 'synchronized' && Array.isArray(sync.cards) ? sync.cards.length : 0);
-  const sync = await libbyRequest('chip/sync', { token: identity, fetchImpl }).catch((err) => { if (err.status === 409) return null; throw err; });
-  if (cardsOf(sync)) return { paired: true, identity, cards: cardsOf(sync) };
-  const renewed = await libbyRequest(LIBBY_WEB_CHIP, { method: 'POST', token: identity, fetchImpl }).catch(() => null);
-  const next = typeof renewed?.identity === 'string' && renewed.identity ? renewed.identity : null;
-  const again = next ? await libbyRequest('chip/sync', { token: next, fetchImpl }).catch(() => null) : null;
-  if (cardsOf(again)) return { paired: true, identity: next, cards: cardsOf(again) };
-  console.warn(`[libby] check: after result=${String(now.result).slice(0, 40)} sync shows no card (sync keys=${sync ? Object.keys(sync).join(',') : 'refused'}; renewal ${next ? (next === identity ? 'same token' : 'new token') : 'failed'}; ${again ? `cards=${Array.isArray(again.cards) ? again.cards.length : typeof again.cards}` : 'no second sync'})`);
-  return { paired: false };
+  // 4b, as libbyapp.com does it. The blessing is a credential: never logged.
+  const blessing = res.blessing;
+  if (!blessing || blessing === 'failure') throw Object.assign(fail(502, 'Libby matched the code but refused the transfer. Get a new code and try again.'), { final: true });
+  const step = async (label, fn) => {
+    try { return await fn(); } catch (err) {
+      console.warn(`[libby] pairing: ${label} failed (${err.status || ''} ${String(err.message).slice(0, 80)})`);
+      throw Object.assign(fail(502, `Libby matched the code, but ${label} failed. Get a new code and try again.`), { final: true });
+    }
+  };
+  await step('copying your account', () => libbyRequest('chip/clone', { method: 'POST', json: { blessing }, token: identity, fetchImpl }));
+  const fresh = await step('getting a new device token', () => acquireChip(identity, chip, fetchImpl));
+  const sync = await step('reading your account', () => libbyRequest('chip/sync', { token: fresh.identity, fetchImpl }));
+  const cards = sync.result === 'synchronized' && Array.isArray(sync.cards) ? sync.cards.length : 0;
+  if (!cards) {
+    console.warn(`[libby] pairing: after chip/clone the sync shows no card (result=${sync.result}, keys=${Object.keys(sync).join(',')})`);
+    throw Object.assign(fail(502, 'Libby copied your account, but it shows no library card. Get a new code and try again.'), { final: true });
+  }
+  return { paired: true, identity: fresh.identity, chip: fresh.chip, cards };
 }
 
 const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
