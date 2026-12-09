@@ -1,14 +1,18 @@
-// Prints the parts of libbyapp.com's own (public) web client that handle
-// the setup-code pairing, so myBooks' Holds pairing (api/_lib/libby.mjs)
-// can do what Libby's site does after chip/clone/code answers
-// `result: 'fulfilled'` with a `blessing` (seen in Vercel logs, 2026-12-09,
-// once the phone entered the site's code). The client is the JavaScript
-// every visitor's browser downloads; this reads it and prints the text
-// around each match. No account, nothing sent but plain GETs.
-// Run 1 (2026-12-09) found the pairing: after `fulfilled`, the web client
-// POSTs chip/clone { blessing }, then forgetIdentity() and a fresh sync.
-// Run 2 reads how its sentry module sends a POST and what forgetIdentity does.
-// Run 3: how the sentry module encodes a POST body (_requestOptions, post).
+// Prints the parts of libbyapp.com's own (public) web client that match
+// TERMS, with the text around each. The client is the JavaScript every
+// visitor's browser downloads; no account, nothing sent but plain GETs.
+// Written for the removed myBooks Holds pairing; the outcome is in
+// probe-libby-web.mjs's header. What it found (2026-12-09, build 22.3.0):
+//   Run 1 (blessing, fulfilled, clone/code, pointer): chip-code-output polls
+//     chip/clone/code {code, role} every 3s; "fulfilled" hands e.blessing to
+//     interview-authenticate-transfer, which POSTs chip/clone {blessing},
+//     then forgetIdentity() and a patron sync.
+//   Run 2 (forgetIdentity, "chip"): forgetIdentity only clears the cached
+//     identity; acquireChip POSTs chip?c=d:<version>&s=0&v=<chip prefix>
+//     with Bearer the stored identity.
+//   Run 3 (_requestOptions, s.post): sentry POST bodies are JSON
+//     (_requestBody: Content-Type application/json); requests send
+//     credentials (cookies) and Accept: application/json.
 const TERMS = (process.env.TERMS || '_requestOptions=function,s.post=function,s.get=function,_defaultRequestHeaders=function').split(',');
 const SPAN = Number(process.env.SPAN) || 900;
 const MAX = Number(process.env.MAX) || 12;
