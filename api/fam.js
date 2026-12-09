@@ -84,7 +84,7 @@ import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLi
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
-import { validatePairCode, pairLibby, fetchHolds, startPairing, checkPairing } from './_lib/libby.mjs';
+import { validatePairCode, pairLibby, fetchHolds, startPairing, checkPairing, acquireChip } from './_lib/libby.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
 // would show each page the other's tasks and toolbar.
@@ -430,8 +430,8 @@ async function handleLibby(req, res, fetchFn, resource) {
       return;
     }
     if (resource === 'libbycode') {
-      const { identity, code, expiresAt } = await startPairing(fetchFn);
-      await storeSet(store, BOOKS_LIBBY_PENDING_KEY, { identity, code, startedAt: new Date().toISOString() }, LIBBY_PENDING_SECONDS);
+      const { identity, chip, code, expiresAt } = await startPairing(fetchFn);
+      await storeSet(store, BOOKS_LIBBY_PENDING_KEY, { identity, chip, code, startedAt: new Date().toISOString() }, LIBBY_PENDING_SECONDS);
       res.status(200).json(expiresAt ? { code, expiresAt } : { code });
       return;
     }
@@ -439,7 +439,17 @@ async function handleLibby(req, res, fetchFn, resource) {
       const pending = await storeGet(store, BOOKS_LIBBY_PENDING_KEY);
       if (!pending?.identity) { res.status(410).json({ error: 'No code is waiting (they last 15 minutes here). Get a new code.' }); return; }
       if (!pending.code) { res.status(410).json({ error: 'That code is from before an update. Get a new code.' }); return; }
-      const got = await checkPairing(pending.identity, pending.code, fetchFn);
+      let got;
+      try {
+        got = await checkPairing(pending.identity, pending.code, fetchFn, pending.chip || null);
+      } catch (err) {
+        // Libby matched the code but a later step failed: the code is spent,
+        // so forget it (410 stops the page's polling and shows the reason).
+        if (!err.final) throw err;
+        await storeRelease(store, BOOKS_LIBBY_PENDING_KEY);
+        res.status(410).json({ error: err.message });
+        return;
+      }
       if (!got.paired) {
         // Libby replaces a code every minute: keep and show the new one.
         if (got.code) {
@@ -451,7 +461,7 @@ async function handleLibby(req, res, fetchFn, resource) {
         return;
       }
       const pairedAt = new Date().toISOString();
-      await storeSet(store, BOOKS_LIBBY_KEY, { identity: got.identity, pairedAt, cards: got.cards });
+      await storeSet(store, BOOKS_LIBBY_KEY, { identity: got.identity, chip: got.chip || null, pairedAt, cards: got.cards });
       await storeRelease(store, BOOKS_LIBBY_PENDING_KEY);
       libbyCache = null;
       res.status(200).json({ paired: true, pairedAt, cards: got.cards });
@@ -473,7 +483,18 @@ async function handleLibby(req, res, fetchFn, resource) {
       res.status(200).json({ paired: false });
       return;
     }
-    const got = await fetchHolds(stored.identity, fetchFn);
+    let got;
+    try {
+      got = await fetchHolds(stored.identity, fetchFn);
+    } catch (err) {
+      // A refused token: ask for a fresh one for the same chip first, as
+      // libbyapp.com does (Sentry#acquireChip on missing_chip), and keep it.
+      if (err.status !== 409 || !stored.chip) throw err;
+      const fresh = await acquireChip(stored.identity, stored.chip, fetchFn).catch(() => null);
+      if (!fresh) throw err;
+      await storeSet(store, BOOKS_LIBBY_KEY, { ...stored, identity: fresh.identity, chip: fresh.chip });
+      got = await fetchHolds(fresh.identity, fetchFn);
+    }
     const body = { paired: true, pairedAt: stored.pairedAt || null, ...got };
     libbyCache = { at: Date.now(), body };
     res.status(200).json(body);
