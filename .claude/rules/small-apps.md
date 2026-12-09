@@ -1,6 +1,7 @@
 ---
 paths:
   - "mybooks.html"
+  - "mytv.html"
   - "vikings.html"
   - "bangers.html"
   - "index.html"
@@ -23,14 +24,14 @@ paths:
   - ".github/workflows/sync-books.yml"
 ---
 
-# The small apps: myVST (`vikings.html`), myBangers (`bangers.html`), myFAM (`index.html`), myFish (`fish.html`), myBooks (`mybooks.html`)
+# The small apps: myVST (`vikings.html`), myBangers (`bangers.html`), myFAM (`index.html`), myFish (`fish.html`), myBooks (`mybooks.html`), myTV (`mytv.html`)
 
-## Shared across all five
+## Shared across all six
 
-- **Tasks and Quick Links are the same cards on every site; keep them in step.** Each site has its own Upstash keys (`vikings:*`, `bangers:*`, `fam:*`, `fish:*`, `books:*`; **never share keys**). Quick-links GET is public; tasks GET and every POST are login-gated. `BANGERS_TASKS=1` / `FAM_TASKS=1` / `FISH_TASKS=1` / `BOOKS_TASKS=1` point the task scripts at them (`test-fam.mjs`).
-- **Every site's tabs take `#<tab>` links and the address follows the tab** (`tabFromHash`/`syncHash`; myFFL's `viewFromHash`). Keep the six in step.
-- **The "Dev" Quick Links group's source is myFFL's copy in `config/leagues.json`**; edit it there, then run `sync-dev-quicklinks.yml` (`test-sync-dev-quicklinks.mjs`) to rewrite the other five.
-- **New endpoints ride `api/fam.js`** (the 12-function cap): myFish and myBooks have none of their own.
+- **Tasks and Quick Links are the same cards on every site; keep them in step.** Each site has its own Upstash keys (`vikings:*`, `bangers:*`, `fam:*`, `fish:*`, `books:*`, `tv:*`; **never share keys**). Quick-links GET is public; tasks GET and every POST are login-gated. `BANGERS_TASKS=1` / `FAM_TASKS=1` / `FISH_TASKS=1` / `BOOKS_TASKS=1` / `TV_TASKS=1` point the task scripts at them (`test-fam.mjs`, `test-mytv.mjs`).
+- **Every site's tabs take `#<tab>` links and the address follows the tab** (`tabFromHash`/`syncHash`; myFFL's `viewFromHash`). Keep the seven in step.
+- **The "Dev" Quick Links group's source is myFFL's copy in `config/leagues.json`**; edit it there, then run `sync-dev-quicklinks.yml` (`test-sync-dev-quicklinks.mjs`) to rewrite the other six.
+- **New endpoints ride `api/fam.js`** (the 12-function cap): myFish, myBooks and myTV have none of their own.
 
 ## myVST (`api/vikings.js`, `test-vikings.mjs`)
 
@@ -54,3 +55,7 @@ paths:
 - **Hardcover only** (`sync-books.yml` → `fetch-books.mjs`; `lib/hardcover.mjs`). Only `privacy_setting_id` 1 is written (the file is public); never `created_at`. **`popularity` is rounded** (`roundedPopularity`), or every sync rewrites the file. Unlike the rosters sync it **fails loudly**, keeping the old file. Read `probe-hardcover.mjs` before changing the query.
 - **Writes go through `api/fam.js` `resource=bookupdate|bookadd`** (`_lib/bookupdate.mjs`, `test-books-write.mjs`, `probe-hardcover-writes` RUNs). **A rating, 100% or the last page marks a book Read**, so Save sends none. `bookadd` refuses a book already in the library (Hardcover's add moves it). **Never retry an unanswered mutation.**
 - **Its sync button POSTs `api/trigger-sync.js?target=books`** (own cooldown), then reads the commit's file from GitHub, not Pages.
+
+## myTV (`test-mytv.mjs`)
+
+- **A skeleton**: an empty Shows tab and myBooks' Admin tab (`?resource=tvtasks|tvquicklinks`). No data source yet; likely Trakt (posters from TMDB), committed like myBooks' file. `TV_TASKS=1` wins over the other task flags.

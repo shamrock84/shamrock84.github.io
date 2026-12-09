@@ -32,6 +32,10 @@
 // Currently Reading (the page's Reading and Resume buttons);
 // `resource=bookpause` ({ userBookId }) moves Currently Reading to Paused.
 //
+// mytv.html (myTV) rides here as well: its Admin tab's Tasks and Quick Links
+// are `?resource=tvtasks` / `?resource=tvquicklinks`, keys `tv:*`, same gating.
+// Its shows data is not here either (none yet: the Shows tab is a skeleton).
+//
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
 // code and cache rules, but the token is the FISH_PHOTOS_ALBUM Vercel variable
 // and the cache entry is separate from myFAM's.
@@ -93,13 +97,16 @@ const lurePhotoKey = (id) => `fish:lurephoto:${id}`;
 // mybooks.html (myBooks): its own Tasks and Quick Links, never shared.
 const BOOKS_TASKS_KEY = 'books:tasks';
 const BOOKS_QUICKLINKS_KEY = 'books:quicklinks';
+// mytv.html (myTV): its own Tasks and Quick Links, never shared.
+const TV_TASKS_KEY = 'tv:tasks';
+const TV_QUICKLINKS_KEY = 'tv:quicklinks';
 
-export { TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY, FISH_TRIPS_KEY, FISH_LURES_KEY, BOOKS_TASKS_KEY, BOOKS_QUICKLINKS_KEY };
+export { TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY, FISH_TRIPS_KEY, FISH_LURES_KEY, BOOKS_TASKS_KEY, BOOKS_QUICKLINKS_KEY, TV_TASKS_KEY, TV_QUICKLINKS_KEY };
 
 // Which Tasks / Quick Links pair a resource name addresses: one entry per site
 // on this endpoint. Quick-links reads are public; task reads need the login.
-const TASK_RESOURCES = { tasks: TASKS_KEY, fishtasks: FISH_TASKS_KEY, bookstasks: BOOKS_TASKS_KEY };
-const QUICKLINK_RESOURCES = { quicklinks: QUICKLINKS_KEY, fishquicklinks: FISH_QUICKLINKS_KEY, booksquicklinks: BOOKS_QUICKLINKS_KEY };
+const TASK_RESOURCES = { tasks: TASKS_KEY, fishtasks: FISH_TASKS_KEY, bookstasks: BOOKS_TASKS_KEY, tvtasks: TV_TASKS_KEY };
+const QUICKLINK_RESOURCES = { quicklinks: QUICKLINKS_KEY, fishquicklinks: FISH_QUICKLINKS_KEY, booksquicklinks: BOOKS_QUICKLINKS_KEY, tvquicklinks: TV_QUICKLINKS_KEY };
 
 // Public, store-less feeds share one cached path (Calendar), and Photos has its
 // own below. Module-level: resets on a cold start, which is fine.

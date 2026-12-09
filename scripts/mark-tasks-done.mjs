@@ -33,15 +33,17 @@
 // (api/bangers.js, same shape); FAM_TASKS=1 index.html's (api/fam.js). That store takes per-task patches, so
 // only the matched tasks are posted — no whole-document replace needed.
 // FISH_TASKS=1 is fish.html's (api/fam.js `?resource=fishtasks`).
-// BOOKS_TASKS=1 is mybooks.html's (api/fam.js `?resource=bookstasks`) and wins over every other.
-const BOOKS = process.env.BOOKS_TASKS === '1';
+// BOOKS_TASKS=1 is mybooks.html's (api/fam.js `?resource=bookstasks`).
+// TV_TASKS=1 is mytv.html's (api/fam.js `?resource=tvtasks`) and wins over every other.
+const TV = process.env.TV_TASKS === '1';
+const BOOKS = !TV && process.env.BOOKS_TASKS === '1';
 const FISH = !BOOKS && process.env.FISH_TASKS === '1';
 const FAM = !BOOKS && !FISH && process.env.FAM_TASKS === '1';
 const BANGERS = !BOOKS && !FISH && !FAM && process.env.BANGERS_TASKS === '1';
-const VIKINGS = BOOKS || FISH || FAM || BANGERS || process.env.VIKINGS_TASKS === '1';
+const VIKINGS = TV || BOOKS || FISH || FAM || BANGERS || process.env.VIKINGS_TASKS === '1';
 // The small pages keep their own task lists behind their own endpoints.
-const OWN_API = BOOKS || FISH || FAM ? 'fam' : BANGERS ? 'bangers' : 'vikings';
-const TASKS_RESOURCE = BOOKS ? 'bookstasks' : FISH ? 'fishtasks' : 'tasks';
+const OWN_API = TV || BOOKS || FISH || FAM ? 'fam' : BANGERS ? 'bangers' : 'vikings';
+const TASKS_RESOURCE = TV ? 'tvtasks' : BOOKS ? 'bookstasks' : FISH ? 'fishtasks' : 'tasks';
 
 const API_BASE = process.env.MYFFL_API_BASE || 'https://shamrock84-github-io.vercel.app';
 
