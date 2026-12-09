@@ -92,6 +92,9 @@ jobs:
         with:
           node-version: '24'
 
+      - name: Read libbyapp.com's own pairing code (public JavaScript)
+        run: node scripts/probe-libby-source.mjs
+
       - name: Install Playwright Chromium
         run: npm install --no-save playwright && npx playwright install --with-deps chromium
 
