@@ -19,15 +19,25 @@
 // Libby's phone app now runs the clone the other way round (seen on the
 // manager's phone, 2026-12-09): Copy To Another Device ASKS for a code,
 // "If the device where you are setting up Libby is displaying a code, enter
-// it here to transfer your data to that device." So the site must show one:
-//   1b. POST chip?client=dewey → { identity } (a fresh chip, as in 1);
-//   2b. GET {base}chip/clone/code, Bearer identity → the code for this chip
-//       (the libby-calibre-plugin's generate_clone_code: a plain GET);
-//   3b. the manager types it into Libby on the phone, which links the
-//       account to this chip. Each check reads chip/sync with that same
-//       token, never a renewed one (checkPairing).
-// Which of 3b's two answers Libby gives is not known until it is tried;
-// startPairing/checkPairing log the key names of what came back.
+// it here to transfer your data to that device." So the site shows one, the
+// way libbyapp.com's own "Display Setup Code" does. Recorded from that page
+// (scripts/probe-libby-web.mjs, 2026-12-09):
+//   1b. POST {base}chip?c=d:22.3.0&s=0, no auth → { chip, identity,
+//       syncable: false, primary: true }. (`c` is the web client's version.)
+//   2b. GET {base}chip/clone/code?role=pointer, Bearer identity →
+//       { result: 'regenerated', code, expiry } (expiry: epoch, +60s).
+//   3b. every 3s: GET chip/clone/code?code=<code>&role=pointer →
+//       { result: 'retained', code, expiry } while nothing has happened; a
+//       new code (result 'regenerated') once one expires, which the page
+//       then shows instead.
+// What the answer is once the phone has entered the code was not recorded
+// (it needs the manager's phone during a run): checkPairing treats any
+// other `result` as "something happened", logs it, then reads chip/sync,
+// renewing the chip once (POST chip, Bearer) if sync shows no card yet.
+// Third-party tools (odmpy, the calibre plugin, libbydl, shelf) omit
+// `role=pointer` and poll chip/sync instead; that was tried here three ways
+// and the phone accepted the code but no card ever reached the site's chip
+// (Vercel logs, 2026-12-09).
 // UNDOCUMENTED and can change without notice. The pairing is as powerful
 // as the manager's phone (it could borrow, return, cancel): this code only
 // ever reads (chip/sync), and the identity lives in Upstash (`books:libby`),
@@ -48,6 +58,8 @@
 // client uses); paths are unchanged. Never turn off TLS checks instead.
 export const LIBBY_BASE = 'https://sentry.libbyapp.com/';
 export const LIBBY_TIMEOUT_MS = 10000;
+// libbyapp.com's own chip request (probe-libby-web.mjs): its client version.
+export const LIBBY_WEB_CHIP = 'chip?c=d%3A22.3.0&s=0';
 // odmpy's own User-Agent (a Safari on macOS), sent as it is.
 const USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 11_1) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/14.0.2 Safari/605.1.15';
 
@@ -114,44 +126,48 @@ export async function pairLibby(code, fetchImpl = fetch) {
 // 1b-2b: a fresh chip and the code Libby shows for it. Returns { identity,
 // code, expiresAt? }; the identity is kept by the caller (pending), never
 // sent to the page.
+function codeAnswer(res) {
+  const code = String(res.code ?? '').replace(/\D/g, '');
+  const exp = Number(res.expiry ?? res.expires ?? res.expiresAt);
+  const expiresAt = exp > 0 ? new Date(exp > 1e12 ? exp : exp * 1000).toISOString() : null;
+  return { code: code.length >= 6 ? code : null, expiresAt, result: typeof res.result === 'string' ? res.result : null };
+}
 export async function startPairing(fetchImpl = fetch) {
-  const chip = await libbyRequest('chip?client=dewey', { method: 'POST', fetchImpl });
+  const chip = await libbyRequest(LIBBY_WEB_CHIP, { method: 'POST', fetchImpl });
   const identity = typeof chip.identity === 'string' && chip.identity ? chip.identity : null;
   if (!identity) throw fail(502, 'Libby gave no device token, so there is no code to show.');
-  const res = await libbyRequest('chip/clone/code', { token: identity, fetchImpl });
-  const code = String(res.code ?? '').replace(/\D/g, '');
-  if (code.length < 6) {
+  const res = await libbyRequest('chip/clone/code?role=pointer', { token: identity, fetchImpl });
+  const { code, expiresAt } = codeAnswer(res);
+  if (!code) {
     console.warn(`[libby] chip/clone/code answered keys: ${Object.keys(res).join(', ')}`);
     throw fail(502, 'Libby gave no code to show. Try again in a moment.');
   }
-  const exp = res.expiry ?? res.expires ?? res.expiresAt ?? res.expiration;
-  const expiresAt = typeof exp === 'number' ? new Date(exp > 1e12 ? exp : exp * 1000).toISOString() : (typeof exp === 'string' && !Number.isNaN(Date.parse(exp)) ? new Date(exp).toISOString() : null);
   return expiresAt ? { identity, code, expiresAt } : { identity, code };
 }
 
-// 3b: has the phone linked the account to this chip yet? → { paired: false }
-// or { paired: true, identity, cards }, identity unchanged.
-export async function checkPairing(identity, fetchImpl = fetch) {
-  // Read chip/sync with the SAME token the code was shown for, and nothing
-  // else: no renewal. That is libbydl's pairing (notmarek/libbydl issue #8,
-  // reported working by two users, Sep/Oct 2026): poll sync, done when
-  // `cards` is non-empty. Two earlier versions renewed the chip on every
-  // check (POST chip, Bearer); each renewal answered a NEW token, and with
-  // the phone having accepted the code, sync never showed a card on any of
-  // them (Vercel logs, 2026-12-09: result=synchronized, cards=0, 13 checks).
-  // Don't add a renewal back here. A 401/403 on sync means not yet.
-  let sync;
-  try {
-    sync = await libbyRequest('chip/sync', { token: identity, fetchImpl });
-  } catch (err) {
-    if (err.status !== 409) throw err;
-    console.warn('[libby] check: not linked yet (sync refused)');
+// 3b: has the phone entered the code yet? → { paired: false, code?,
+// expiresAt? } (code: a NEW code to show, when Libby replaced an expired
+// one) or { paired: true, identity, cards }.
+export async function checkPairing(identity, code, fetchImpl = fetch) {
+  const res = await libbyRequest(`chip/clone/code?code=${encodeURIComponent(code)}&role=pointer`, { token: identity, fetchImpl });
+  const now = codeAnswer(res);
+  if (now.result === 'retained' || now.result === 'regenerated') {
+    // Waiting. A changed code (the old one expired) goes to the page.
+    if (now.code && now.code !== code) return now.expiresAt ? { paired: false, code: now.code, expiresAt: now.expiresAt } : { paired: false, code: now.code };
     return { paired: false };
   }
-  const cards = sync.result === 'synchronized' && Array.isArray(sync.cards) ? sync.cards.length : 0;
-  if (cards) return { paired: true, identity, cards };
-  // Names and counts only, never values: what Libby said instead.
-  console.warn(`[libby] check: not linked yet (result=${sync.result}, cards=${Array.isArray(sync.cards) ? sync.cards.length : typeof sync.cards}, keys=${Object.keys(sync).join(',')})`);
+  // Something else: presumably the phone entered it. Libby's words (a
+  // status word and key names, never values) go to the log, then the
+  // account is read.
+  console.warn(`[libby] check: chip/clone/code result=${String(now.result).slice(0, 40)} keys=${Object.keys(res).join(',')}`);
+  const cardsOf = (sync) => (sync?.result === 'synchronized' && Array.isArray(sync.cards) ? sync.cards.length : 0);
+  const sync = await libbyRequest('chip/sync', { token: identity, fetchImpl }).catch((err) => { if (err.status === 409) return null; throw err; });
+  if (cardsOf(sync)) return { paired: true, identity, cards: cardsOf(sync) };
+  const renewed = await libbyRequest(LIBBY_WEB_CHIP, { method: 'POST', token: identity, fetchImpl }).catch(() => null);
+  const next = typeof renewed?.identity === 'string' && renewed.identity ? renewed.identity : null;
+  const again = next ? await libbyRequest('chip/sync', { token: next, fetchImpl }).catch(() => null) : null;
+  if (cardsOf(again)) return { paired: true, identity: next, cards: cardsOf(again) };
+  console.warn(`[libby] check: after result=${String(now.result).slice(0, 40)} sync shows no card (sync keys=${sync ? Object.keys(sync).join(',') : 'refused'}; renewal ${next ? (next === identity ? 'same token' : 'new token') : 'failed'}; ${again ? `cards=${Array.isArray(again.cards) ? again.cards.length : typeof again.cards}` : 'no second sync'})`);
   return { paired: false };
 }
 

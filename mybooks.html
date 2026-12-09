@@ -2566,14 +2566,21 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			setStatus('Asking Libby for a code…');
 			try {
 				const body = await libbyPost({ resource: 'libbycode' });
-				const digits = String(body.code);
-				const pretty = digits.length === 8 ? `${digits.slice(0, 4)} ${digits.slice(4)}` : digits;
+				const codeEl = el('p', { class: 'libby-code' });
+				// Libby replaces the code every minute; libbycheck hands back the
+				// new one, shown in place.
+				const showCode = (c) => {
+					const digits = String(c);
+					codeEl.textContent = digits.length === 8 ? `${digits.slice(0, 4)} ${digits.slice(4)}` : digits;
+					codeEl.setAttribute('aria-label', `Code ${digits.split('').join(' ')}`);
+				};
+				showCode(body.code);
 				const waiting = el('p', { class: 'libby-help', text: 'Waiting for Libby…' });
 				const cancel = el('button', { type: 'button', class: 'task-add-btn', text: 'Cancel' });
 				cancel.addEventListener('click', () => { stopPolling(); shown.classList.add('hidden'); getCode.disabled = false; setStatus(''); });
 				shown.replaceChildren(
-					el('p', { class: 'libby-code', 'aria-label': `Code ${digits.split('').join(' ')}`, text: pretty }),
-					el('p', { class: 'libby-help', text: 'On your phone: Libby → Menu → Copy To Another Device, then type this code.' }),
+					codeEl,
+					el('p', { class: 'libby-help', text: 'On your phone: Libby → Menu → Copy To Another Device, then type this code. Libby changes it every minute; type the one showing now.' }),
 					waiting, cancel,
 				);
 				shown.classList.remove('hidden');
@@ -2595,13 +2602,14 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 							if (window.myBooksReloadHolds) window.myBooksReloadHolds();
 							return;
 						}
+						if (r.code) showCode(r.code);
 					} catch (err) {
 						if (err.status === 410) { waiting.textContent = err.message; getCode.disabled = false; return; }
 						waiting.textContent = `Still waiting (last check failed: ${err.message})`;
 					}
-					polling = setTimeout(tick, 4000);
+					polling = setTimeout(tick, 3000);
 				};
-				polling = setTimeout(tick, 4000);
+				polling = setTimeout(tick, 3000);
 			} catch (err) {
 				setStatus(`No code: ${err.message}`, 'error');
 				getCode.disabled = false;
