@@ -116,7 +116,7 @@ try {
   await page.waitForTimeout(15000);
   await screen('first');
   // Libby's own error banner, if any: its details are Libby's words.
-  if (await clickText(/encountered a problem/i, 'problem details')) {
+  if (false && await clickText(/encountered a problem/i, 'problem details')) {
     const text = await page.evaluate(() => document.body.innerText).catch(() => '');
     const i = text.search(/problem|error/i);
     log(`  problem text: ${text.slice(Math.max(0, i - 100), i + 600).replace(/\s+/g, ' ')}`);
@@ -129,7 +129,7 @@ try {
   // miss shows what to click next time.
   const steps = [
     [/display setup code/i, 'the target'],
-    [/copy from another device|set up from another device|another device|i already use libby|already have libby/i, 'towards copying'],
+    [/recover your data|copy from another device|set up from another device|another device|i already use libby|already have libby/i, 'towards copying'],
     [/^\s*yes\b/i, 'a yes'],
     [/setup code|set up code|use a code|enter a code|have a code/i, 'a code option'],
     [/^\s*(next|continue|get started|start)\s*$/i, 'onward'],
