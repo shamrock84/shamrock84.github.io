@@ -10,7 +10,12 @@ const SPAN = Number(process.env.SPAN) || 700;
 const MAX = Number(process.env.MAX) || 12;
 
 const html = await (await fetch('https://libbyapp.com/')).text();
-const scripts = [...html.matchAll(/src="([^"]+\.js)"/g)].map((m) => new URL(m[1], 'https://libbyapp.com/').href);
+// Any .js the page names (quoted any way), plus the build's main.js, which
+// the capture saw loaded as /dewey-<version>/src/main.js.
+const named = [...html.matchAll(/["'`]([^"'`\s]+\.js)["'`]/g)].map((m) => m[1]);
+const build = html.match(/dewey-[\d.]+/)?.[0] || 'dewey-22.3.0';
+const scripts = [...new Set([...named, `/${build}/src/main.js`])].map((p) => new URL(p, 'https://libbyapp.com/').href);
+console.log('page html head:', html.slice(0, 600).replace(/\s+/g, ' '));
 console.log('scripts:', scripts.join(' '));
 const seen = new Set();
 const queue = [...scripts];
