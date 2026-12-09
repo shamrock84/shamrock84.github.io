@@ -439,12 +439,7 @@ async function handleLibby(req, res, fetchFn, resource) {
       const pending = await storeGet(store, BOOKS_LIBBY_PENDING_KEY);
       if (!pending?.identity) { res.status(410).json({ error: 'No code is waiting (they last 15 minutes here). Get a new code.' }); return; }
       const got = await checkPairing(pending.identity, fetchFn);
-      if (!got.paired) {
-        // Keep the renewed token for the next check (a renewal can rotate it).
-        if (got.identity && got.identity !== pending.identity) await storeSet(store, BOOKS_LIBBY_PENDING_KEY, { ...pending, identity: got.identity }, LIBBY_PENDING_SECONDS);
-        res.status(200).json({ paired: false, waiting: true });
-        return;
-      }
+      if (!got.paired) { res.status(200).json({ paired: false, waiting: true }); return; }
       const pairedAt = new Date().toISOString();
       await storeSet(store, BOOKS_LIBBY_KEY, { identity: got.identity, pairedAt, cards: got.cards });
       await storeRelease(store, BOOKS_LIBBY_PENDING_KEY);

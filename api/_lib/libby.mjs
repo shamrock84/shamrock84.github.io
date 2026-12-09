@@ -24,8 +24,8 @@
 //   2b. GET {base}chip/clone/code, Bearer identity → the code for this chip
 //       (the libby-calibre-plugin's generate_clone_code: a plain GET);
 //   3b. the manager types it into Libby on the phone, which links the
-//       account to this chip. Each check renews the chip (POST chip, Bearer)
-//       and then reads chip/sync with the token that gave (checkPairing).
+//       account to this chip. Each check reads chip/sync with that same
+//       token, never a renewed one (checkPairing).
 // Which of 3b's two answers Libby gives is not known until it is tried;
 // startPairing/checkPairing log the key names of what came back.
 // UNDOCUMENTED and can change without notice. The pairing is as powerful
@@ -130,41 +130,29 @@ export async function startPairing(fetchImpl = fetch) {
 }
 
 // 3b: has the phone linked the account to this chip yet? → { paired: false }
-// or { paired: true, identity, cards } (identity: the one that saw the
-// cards, which may be a renewed token).
+// or { paired: true, identity, cards }, identity unchanged.
 export async function checkPairing(identity, fetchImpl = fetch) {
-  // Every check renews the chip first (POST chip, Bearer the pending token)
-  // and then ALWAYS reads chip/sync with whatever token that gave, as the
-  // shelf project's working pairing does (matthewcarberry/shelf PR #15,
-  // server/libby.js checkLink). The first version read sync first and
-  // re-read only when the renewal returned a DIFFERENT token; with Libby
-  // accepting the code on the phone it still never saw the account
-  // (2026-12-09), so the renewal itself may be what picks up the link.
-  // A failed renewal keeps the old token; a 401/403 on sync means not yet.
-  let token = identity;
-  let renewed = 'failed';
-  try {
-    const r = await libbyRequest('chip?client=dewey', { method: 'POST', token: identity, fetchImpl });
-    if (typeof r.identity === 'string' && r.identity) {
-      renewed = r.identity === identity ? 'same token' : 'new token';
-      token = r.identity;
-    } else renewed = 'no token';
-  } catch (err) {
-    if (err.status === 502 && /didn't answer/.test(err.message)) throw err;
-  }
+  // Read chip/sync with the SAME token the code was shown for, and nothing
+  // else: no renewal. That is libbydl's pairing (notmarek/libbydl issue #8,
+  // reported working by two users, Sep/Oct 2026): poll sync, done when
+  // `cards` is non-empty. Two earlier versions renewed the chip on every
+  // check (POST chip, Bearer); each renewal answered a NEW token, and with
+  // the phone having accepted the code, sync never showed a card on any of
+  // them (Vercel logs, 2026-12-09: result=synchronized, cards=0, 13 checks).
+  // Don't add a renewal back here. A 401/403 on sync means not yet.
   let sync;
   try {
-    sync = await libbyRequest('chip/sync', { token, fetchImpl });
+    sync = await libbyRequest('chip/sync', { token: identity, fetchImpl });
   } catch (err) {
     if (err.status !== 409) throw err;
-    console.warn(`[libby] check: not linked yet (sync refused; renewal: ${renewed})`);
-    return { paired: false, identity: token };
+    console.warn('[libby] check: not linked yet (sync refused)');
+    return { paired: false };
   }
   const cards = sync.result === 'synchronized' && Array.isArray(sync.cards) ? sync.cards.length : 0;
-  if (cards) return { paired: true, identity: token, cards };
+  if (cards) return { paired: true, identity, cards };
   // Names and counts only, never values: what Libby said instead.
-  console.warn(`[libby] check: not linked yet (result=${sync.result}, cards=${Array.isArray(sync.cards) ? sync.cards.length : typeof sync.cards}, keys=${Object.keys(sync).join(',')}; renewal: ${renewed})`);
-  return { paired: false, identity: token };
+  console.warn(`[libby] check: not linked yet (result=${sync.result}, cards=${Array.isArray(sync.cards) ? sync.cards.length : typeof sync.cards}, keys=${Object.keys(sync).join(',')})`);
+  return { paired: false };
 }
 
 const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
