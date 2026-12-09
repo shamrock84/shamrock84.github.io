@@ -38,8 +38,10 @@ function describeUrl(u) {
   try {
     const url = new URL(u);
     const path = url.pathname.split('/').map((s) => (s && tokenish(s) ? '<id>' : s)).join('/');
-    const keys = [...url.searchParams.keys()];
-    return `${url.host}${path}${keys.length ? `?${keys.join('&')}` : ''}`;
+    // Query VALUES only when short and not token-like (Libby's settings
+    // such as role=…); anything else is <redacted>.
+    const q = [...url.searchParams].map(([k, v]) => `${k}=${v.length <= 24 && !tokenish(v) ? v : '<redacted>'}`);
+    return `${url.host}${path}${q.length ? `?${q.join('&')}` : ''}`;
   } catch { return '<bad url>'; }
 }
 
@@ -146,7 +148,13 @@ try {
   }
 
   const code = await codeOnScreen();
-  if (!code) {
+  const onCodeScreen = [...seen.keys()].some((k) => k.includes('chip/clone/code'));
+  if (!code && onCodeScreen) {
+    phase = 'code-screen';
+    log(`\nA code was fetched (chip/clone/code) but not read off the screen; watching ${WAIT_SECONDS}s anyway…`);
+    await page.waitForTimeout(WAIT_SECONDS * 1000);
+    await screen('code-screen-end');
+  } else if (!code) {
     log('\nNo code on screen. The screens above show where the walk stopped.');
   } else {
     log(`\nCODE SHOWN: ${SHOW_CODE ? code : `${code.length} digits (SHOW_CODE=1 prints it)`}`);
