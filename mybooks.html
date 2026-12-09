@@ -228,6 +228,8 @@
 		.finish-btn:disabled { opacity: 0.5; cursor: default; }
 		.edit-msg.error { color: var(--ir-text); }
 
+		/* Holds: a ready hold's status in the accent colour. */
+		.list-row .when.hold-ready { color: var(--accent); font-weight: 600; }
 		/* The Finished add's date and rating, under the result's title. */
 		.read-add-form { display: flex; flex-direction: column; gap: 0.4rem; padding: 0 0 0.75rem; border-bottom: 1px solid var(--border); }
 		/* One line: .book-edit stacks a label's text over its box. */
@@ -431,6 +433,10 @@
 
 		/* ---- Admin ------------------------------------------------------------ */
 		#admin-view > * + * { margin-top: 0.8rem; }
+		#admin-view .libby-pair { display: flex; gap: 0.5rem; margin: 0.4rem 0; }
+		#admin-view .libby-pair .task-input { flex: 1; min-width: 0; max-width: 12rem; }
+		#admin-view .libby-state, #admin-view .libby-help { margin: 0.3rem 0; font-size: 0.85rem; }
+		#admin-view .libby-help { color: var(--muted); }
 		.task-input {
 			font: inherit;
 			font-size: 16px;
@@ -650,6 +656,12 @@
 				<div class="pager hidden" id="dnf-pager"></div>
 			</section>
 		</div>
+
+		<!-- Libby holds, logged in only (api/fam.js resource=libbyholds). -->
+		<section class="card hidden" aria-labelledby="h-holds" id="holds-card">
+			<div class="card-head"><h2 class="card-heading" id="h-holds">Holds</h2><span class="head-right"><span class="card-note" id="holds-note"></span><button type="button" class="edit-btn" id="holds-refresh">Refresh</button></span></div>
+			<div id="holds"></div>
+		</section>
 	</div>
 	</div>
 	<div id="admin-view" class="hidden"></div>
@@ -878,6 +890,35 @@ var MyBooks = (function () {
 	// n - ½, and once more back to n.
 	function nextRating(current, n) { return current === n ? n - 0.5 : n; }
 
+	// Libby holds (api/_lib/libby.mjs holdRecord): ready to borrow first,
+	// then the shortest estimated wait, then the place in line; a hold
+	// missing a number sorts after those that have it.
+	function sortHolds(holds) {
+		var big = function (v) { return v == null ? Infinity : v; };
+		return (holds || []).slice().sort(function (a, b) {
+			return (b.ready ? 1 : 0) - (a.ready ? 1 : 0) || big(a.waitDays) - big(b.waitDays) || big(a.position) - big(b.position) || cmpText(a.title, b.title);
+		});
+	}
+	function cmpText(a, b) { a = a || ''; b = b || ''; return a < b ? -1 : a > b ? 1 : 0; }
+	var HOLD_FORMATS = { audiobook: 'Audiobook', ebook: 'eBook', magazine: 'Magazine' };
+	// "Hugh Howey · Audiobook · Hennepin" (library only with several cards).
+	function holdMeta(h) {
+		return [h.author, h.format ? (HOLD_FORMATS[h.format] || h.format) : '', h.library].filter(Boolean).join(' · ');
+	}
+	// The right-hand status: "Ready" or "#3 in line"; and the line under the
+	// title: "2 copies · about 14 days".
+	function holdStatus(h) {
+		if (h.ready) return 'Ready';
+		return h.position != null ? '#' + h.position + ' in line' : 'On hold';
+	}
+	function holdWait(h) {
+		if (h.ready) return 'Ready to borrow in Libby';
+		var parts = [];
+		if (h.copies != null) parts.push(h.copies + (h.copies === 1 ? ' copy' : ' copies'));
+		if (h.waitDays != null) parts.push(h.waitDays === 0 ? 'any day now' : 'about ' + h.waitDays + (h.waitDays === 1 ? ' day' : ' days'));
+		return parts.join(' · ');
+	}
+
 	// The viewer's own calendar day as YYYY-MM-DD (not UTC's, which is a day
 	// ahead on a US evening): the Finished add's default and latest date.
 	function localDate(d) {
@@ -939,7 +980,7 @@ var MyBooks = (function () {
 		editPayload: editPayload, mergeBook: mergeBook, insertBook: insertBook, searchMeta: searchMeta,
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated,
 		perYear: perYear, booksInYear: booksInYear, booksWithRating: booksWithRating, sortPopular: sortPopular, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
-		finishPayload: finishPayload, nextRating: nextRating, localDate: localDate,
+		finishPayload: finishPayload, nextRating: nextRating, localDate: localDate, sortHolds: sortHolds, holdMeta: holdMeta, holdStatus: holdStatus, holdWait: holdWait,
 		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine, totalPages: totalPages,
 	};
 })();
@@ -1275,6 +1316,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		renderReviews(books);
 		renderWant(g.want);
 		renderAddButtons();
+		renderHoldsCard();
 
 		$('dnf-note').textContent = plural(g.dnf.length, 'book');
 		pagedFill('dnf', M.sortPopular(g.dnf), function (b) {
@@ -1714,6 +1756,54 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			m.textContent = "Couldn't load your books (" + err.message + '). Try again in a minute.';
 			$('subtitle').textContent = '';
 		});
+	// ---- Holds (Libby; logged in only) -------------------------------------
+	// Read live through api/fam.js resource=libbyholds (the server keeps the
+	// paired Libby token and caches 2 minutes; Refresh skips that). Loaded
+	// once per login; logging out hides the card and forgets the list.
+	var holdsState = { loaded: false, loading: false, body: null, error: null };
+	function renderHoldsCard() {
+		var loggedIn = !!(auth() && auth().loggedIn());
+		$('holds-card').classList.toggle('hidden', !loggedIn);
+		if (!loggedIn) { holdsState = { loaded: false, loading: false, body: null, error: null }; return; }
+		if (!holdsState.loaded && !holdsState.loading) { loadHolds(false); return; }
+		var box = $('holds');
+		var note = $('holds-note');
+		$('holds-refresh').disabled = holdsState.loading;
+		var msg = function (text, cls) { box.replaceChildren(el('p', { class: 'message' + (cls ? ' ' + cls : ''), text: text })); note.textContent = ''; };
+		if (holdsState.loading && !holdsState.body) return msg('Loading your Libby holds…');
+		if (holdsState.error) return msg(holdsState.error, 'error');
+		var body = holdsState.body || {};
+		if (!body.paired) return msg('Libby isn\'t paired yet. Pair it in Admin → Libby.');
+		var holds = M.sortHolds(body.holds);
+		var ready = holds.filter(function (h) { return h.ready; }).length;
+		note.textContent = plural(holds.length, 'hold') + (ready ? ' · ' + ready + ' ready' : '');
+		if (!holds.length) return msg('No holds in Libby right now.');
+		box.replaceChildren.apply(box, holds.map(function (h) {
+			var wait = M.holdWait(h);
+			return el('div', { class: 'list-row' }, [
+				cover({ cover: h.cover, title: h.title }, 'cover-xs'),
+				el('div', { class: 'book-main' }, [
+					el('span', { class: 'book-title', text: h.title }),
+					el('span', { class: 'book-meta', text: M.holdMeta(h) }),
+					wait ? el('span', { class: 'book-meta', text: wait }) : null,
+				]),
+				el('span', { class: 'when' + (h.ready ? ' hold-ready' : ''), text: M.holdStatus(h) }),
+			]);
+		}));
+	}
+	function loadHolds(refresh) {
+		if (!auth() || !auth().loggedIn()) return;
+		holdsState.loading = true;
+		renderHoldsCard();
+		postHardcover(refresh ? { resource: 'libbyholds', refresh: true } : { resource: 'libbyholds' })
+			.then(function (body) { holdsState.body = body; holdsState.error = null; })
+			.catch(function (err) { holdsState.error = "Couldn't read your Libby holds: " + err.message; })
+			.then(function () { holdsState.loading = false; holdsState.loaded = true; renderHoldsCard(); });
+	}
+	$('holds-refresh').addEventListener('click', function () { loadHolds(true); });
+	// The Admin tab's Libby card calls this after a pair or unpair.
+	window.myBooksReloadHolds = function () { holdsState.loaded = false; renderHoldsCard(); };
+
 	// The sync button (the script below) re-renders with fresh data once a
 	// sync has published.
 	window.myBooksRender = render;
@@ -2432,7 +2522,79 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		qlDraft = null; // a fresh copy of what is saved each time the tab opens
 		qlErrors = [];
 		qlCardEl = buildQuickLinksCard();
-		return [tasksCardEl, qlCardEl];
+		return [tasksCardEl, qlCardEl, buildLibbyCard()];
+	}
+
+	// ---- Libby (the Books tab's Holds card) ----------------------------------
+	// Pairs the site with the manager's Libby, the way a new phone is added:
+	// Libby shows an 8-digit code under Menu → Copy To Another Device, good
+	// for a few minutes; api/fam.js resource=libbypair trades it for a Libby
+	// token kept in the store (never sent back here). Unpair forgets it.
+	// The status line reads resource=libbyholds, which says whether a pairing
+	// is stored (and warms the Holds card's cache).
+	async function libbyPost(payload) {
+		const res = await fetch(API_URL, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+			body: JSON.stringify(payload),
+		});
+		const body = await res.json().catch(() => ({}));
+		if (res.status === 401) { expireSession(); throw new Error('Log in again.'); }
+		if (!res.ok) throw Object.assign(new Error(body.error || `HTTP ${res.status}`), { status: res.status });
+		return body;
+	}
+	function buildLibbyCard() {
+		const head = el('h2', { class: 'card-heading', text: 'Libby' });
+		const card = el('div', { class: 'card' }, [head]);
+		makeCollapsible(card, head, 'libby');
+		const state = el('p', { class: 'libby-state', text: 'Checking…' });
+		const code = el('input', { type: 'text', class: 'task-input', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '9', placeholder: '8-digit code', 'aria-label': 'Libby setup code' });
+		const pair = el('button', { type: 'submit', class: 'task-add-btn', text: 'Pair' });
+		const unpair = el('button', { type: 'button', class: 'task-add-btn hidden', text: 'Unpair' });
+		const form = el('form', { class: 'libby-pair' }, [code, pair]);
+		const help = el('p', { class: 'libby-help', text: 'In Libby: Menu → Copy To Another Device, then type the code here within a few minutes. The site only reads your holds.' });
+		card.append(state, form, help, unpair);
+		const show = (body) => {
+			const paired = !!(body && body.paired);
+			state.textContent = paired
+				? `Paired${body.pairedAt ? ' since ' + new Date(body.pairedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}. Pair again with a new code to replace it.`
+				: 'Not paired. The Holds card on the Books tab shows your holds once it is.';
+			unpair.classList.toggle('hidden', !paired);
+		};
+		libbyPost({ resource: 'libbyholds' }).then(show).catch((err) => {
+			// 409: stored, but Libby no longer accepts it.
+			state.textContent = err.status === 409 ? 'Paired, but Libby no longer accepts it. Pair again with a new code.' : `Couldn't check: ${err.message}`;
+			unpair.classList.toggle('hidden', err.status !== 409);
+		});
+		form.addEventListener('submit', async (e) => {
+			e.preventDefault();
+			const digits = code.value.replace(/[\s-]/g, '');
+			if (!/^\d{8}$/.test(digits)) { setStatus('The Libby code is 8 digits.', 'error'); code.focus(); return; }
+			pair.disabled = true;
+			setStatus('Pairing with Libby…');
+			try {
+				show(await libbyPost({ resource: 'libbypair', code: digits }));
+				code.value = '';
+				setStatus('Paired with Libby.', 'ok');
+				if (window.myBooksReloadHolds) window.myBooksReloadHolds();
+			} catch (err) {
+				setStatus(`Not paired: ${err.message}`, 'error');
+			}
+			pair.disabled = false;
+		});
+		unpair.addEventListener('click', async () => {
+			if (!window.confirm('Unpair Libby? The Holds card stops until you pair again.')) return;
+			unpair.disabled = true;
+			try {
+				show(await libbyPost({ resource: 'libbyunpair' }));
+				setStatus('Unpaired from Libby.', 'ok');
+				if (window.myBooksReloadHolds) window.myBooksReloadHolds();
+			} catch (err) {
+				setStatus(`Not unpaired: ${err.message}`, 'error');
+			}
+			unpair.disabled = false;
+		});
+		return card;
 	}
 
 	// Coming back to the page (switching apps on a phone or iPad, or restoring

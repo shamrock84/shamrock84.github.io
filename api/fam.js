@@ -32,6 +32,14 @@
 // Currently Reading (the page's Reading and Resume buttons);
 // `resource=bookpause` ({ userBookId }) moves Currently Reading to Paused.
 //
+// myBooks' Holds card reads the manager's Libby holds live (api/_lib/
+// libby.mjs; undocumented Libby interface), all POST and login-gated:
+// `resource=libbypair` ({ code }: the 8 digits from Libby's Copy To Another
+// Device) pairs a new Libby "device" and keeps its token in the store
+// (`books:libby`), never answering with it; `resource=libbyholds`
+// ({ refresh? }) → { paired, pairedAt, holds, cards, holdFields }, cached
+// 2 minutes per instance; `resource=libbyunpair` forgets the token.
+//
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
 // code and cache rules, but the token is the FISH_PHOTOS_ALBUM Vercel variable
 // and the cache entry is separate from myFAM's.
@@ -71,6 +79,7 @@ import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLi
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
+import { validatePairCode, pairLibby, fetchHolds } from './_lib/libby.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
 // would show each page the other's tasks and toolbar.
@@ -93,6 +102,11 @@ const lurePhotoKey = (id) => `fish:lurephoto:${id}`;
 // mybooks.html (myBooks): its own Tasks and Quick Links, never shared.
 const BOOKS_TASKS_KEY = 'books:tasks';
 const BOOKS_QUICKLINKS_KEY = 'books:quicklinks';
+// The paired Libby token ({ identity, pairedAt, cards }). Read only by
+// handleLibby; never sent to the page.
+const BOOKS_LIBBY_KEY = 'books:libby';
+const LIBBY_CACHE_MS = 2 * 60 * 1000;
+let libbyCache = null; // { at, body } for libbyholds; dropped on pair/unpair
 
 export { TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY, FISH_TRIPS_KEY, FISH_LURES_KEY, BOOKS_TASKS_KEY, BOOKS_QUICKLINKS_KEY };
 
@@ -374,6 +388,66 @@ async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
   }
 }
 
+// myBooks → Libby (api/_lib/libby.mjs). POST only, login checked first.
+// A 409 from Libby (pairing no longer accepted) is passed on as 409, never
+// 401, which the page reads as its own login expiring.
+export const LIBBY_RESOURCES = ['libbypair', 'libbyholds', 'libbyunpair'];
+async function handleLibby(req, res, fetchFn, resource) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: `${resource} is POST only.` });
+    return;
+  }
+  if (!process.env.SESSION_SECRET) {
+    res.status(500).json({ error: 'SESSION_SECRET is not configured on this deployment.' });
+    return;
+  }
+  if (!bearerOk(req)) {
+    res.status(401).json({ error: 'Log in again — your session has expired or is invalid.' });
+    return;
+  }
+  const store = resolveStore(process.env);
+  if (!store) {
+    res.status(500).json({ error: 'No store is configured on this deployment (see resolveStore in api/plans.js).' });
+    return;
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    if (resource === 'libbypair') {
+      const { value, error } = validatePairCode(req.body);
+      if (error) { res.status(400).json({ error }); return; }
+      const { identity, cards } = await pairLibby(value.code, fetchFn);
+      const pairedAt = new Date().toISOString();
+      await storeSet(store, BOOKS_LIBBY_KEY, { identity, pairedAt, cards });
+      libbyCache = null;
+      res.status(200).json({ paired: true, pairedAt, cards });
+      return;
+    }
+    if (resource === 'libbyunpair') {
+      await storeRelease(store, BOOKS_LIBBY_KEY);
+      libbyCache = null;
+      res.status(200).json({ paired: false });
+      return;
+    }
+    const refresh = (req.body || {}).refresh === true;
+    if (!refresh && libbyCache && Date.now() - libbyCache.at < LIBBY_CACHE_MS) {
+      res.status(200).json(libbyCache.body);
+      return;
+    }
+    const stored = await storeGet(store, BOOKS_LIBBY_KEY);
+    if (!stored?.identity) {
+      res.status(200).json({ paired: false });
+      return;
+    }
+    const got = await fetchHolds(stored.identity, fetchFn);
+    const body = { paired: true, pairedAt: stored.pairedAt || null, ...got };
+    libbyCache = { at: Date.now(), body };
+    res.status(200).json(body);
+  } catch (err) {
+    // Libby's messages never carry the token (it travels only in a header).
+    res.status(err.status || 502).json({ error: err.status ? err.message : `Couldn't reach the store or Libby: ${err.message}` });
+  }
+}
+
 export default async function handler(req, res, fetchFn = fetch) {
   if (applyCors(req, res, { methods: 'GET, POST, OPTIONS', headers: 'Content-Type, Authorization' })) return;
   if (req.method !== 'GET' && req.method !== 'POST') {
@@ -399,6 +473,10 @@ export default async function handler(req, res, fetchFn = fetch) {
       return;
     }
     await handleFeed(res, { name: `calendar:${win.month}`, envVar: 'FAM_CALENDAR_ICS', what: 'calendar', load: (url) => fetchCalendar(url, fetchFn, win).then((cal) => ({ ...cal, month: win.month })) });
+    return;
+  }
+  if (LIBBY_RESOURCES.includes(resource)) {
+    await handleLibby(req, res, fetchFn, resource);
     return;
   }
   if (Object.hasOwn(HARDCOVER_RESOURCES, resource)) {
