@@ -24,9 +24,8 @@
 //   2b. GET {base}chip/clone/code, Bearer identity → the code for this chip
 //       (the libby-calibre-plugin's generate_clone_code: a plain GET);
 //   3b. the manager types it into Libby on the phone, which links the
-//       account to this chip; chip/sync then shows the cards. If it doesn't,
-//       the chip is asked again with its own token (POST chip, Bearer) in
-//       case the token itself must be renewed after the link.
+//       account to this chip. Each check renews the chip (POST chip, Bearer)
+//       and then reads chip/sync with the token that gave (checkPairing).
 // Which of 3b's two answers Libby gives is not known until it is tried;
 // startPairing/checkPairing log the key names of what came back.
 // UNDOCUMENTED and can change without notice. The pairing is as powerful
@@ -57,7 +56,8 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 // One request. `form` is sent as application/x-www-form-urlencoded (as
 // odmpy's `data=`). A 401/403 means the pairing is no longer accepted.
 export async function libbyRequest(path, { token, method = 'GET', form, fetchImpl = fetch, timeoutMs = LIBBY_TIMEOUT_MS } = {}) {
-  const headers = { 'User-Agent': USER_AGENT, Accept: 'application/json', 'Cache-Control': 'no-cache', Pragma: 'no-cache' };
+  // Referer as libbyapp.com's own client sends it (and shelf, which pairs).
+  const headers = { 'User-Agent': USER_AGENT, Accept: 'application/json', Referer: 'https://libbyapp.com/', 'Cache-Control': 'no-cache', Pragma: 'no-cache' };
   if (token) headers.Authorization = `Bearer ${token}`;
   let body;
   if (form) {
@@ -133,14 +133,38 @@ export async function startPairing(fetchImpl = fetch) {
 // or { paired: true, identity, cards } (identity: the one that saw the
 // cards, which may be a renewed token).
 export async function checkPairing(identity, fetchImpl = fetch) {
-  const cardsOf = (sync) => (sync.result === 'synchronized' && Array.isArray(sync.cards) ? sync.cards.length : 0);
-  const sync = await libbyRequest('chip/sync', { token: identity, fetchImpl });
-  if (cardsOf(sync)) return { paired: true, identity, cards: cardsOf(sync) };
-  const renewed = await libbyRequest('chip?client=dewey', { method: 'POST', token: identity, fetchImpl });
-  const next = typeof renewed.identity === 'string' && renewed.identity ? renewed.identity : null;
-  if (!next || next === identity) return { paired: false };
-  const again = await libbyRequest('chip/sync', { token: next, fetchImpl });
-  return cardsOf(again) ? { paired: true, identity: next, cards: cardsOf(again) } : { paired: false };
+  // Every check renews the chip first (POST chip, Bearer the pending token)
+  // and then ALWAYS reads chip/sync with whatever token that gave, as the
+  // shelf project's working pairing does (matthewcarberry/shelf PR #15,
+  // server/libby.js checkLink). The first version read sync first and
+  // re-read only when the renewal returned a DIFFERENT token; with Libby
+  // accepting the code on the phone it still never saw the account
+  // (2026-12-09), so the renewal itself may be what picks up the link.
+  // A failed renewal keeps the old token; a 401/403 on sync means not yet.
+  let token = identity;
+  let renewed = 'failed';
+  try {
+    const r = await libbyRequest('chip?client=dewey', { method: 'POST', token: identity, fetchImpl });
+    if (typeof r.identity === 'string' && r.identity) {
+      renewed = r.identity === identity ? 'same token' : 'new token';
+      token = r.identity;
+    } else renewed = 'no token';
+  } catch (err) {
+    if (err.status === 502 && /didn't answer/.test(err.message)) throw err;
+  }
+  let sync;
+  try {
+    sync = await libbyRequest('chip/sync', { token, fetchImpl });
+  } catch (err) {
+    if (err.status !== 409) throw err;
+    console.warn(`[libby] check: not linked yet (sync refused; renewal: ${renewed})`);
+    return { paired: false, identity: token };
+  }
+  const cards = sync.result === 'synchronized' && Array.isArray(sync.cards) ? sync.cards.length : 0;
+  if (cards) return { paired: true, identity: token, cards };
+  // Names and counts only, never values: what Libby said instead.
+  console.warn(`[libby] check: not linked yet (result=${sync.result}, cards=${Array.isArray(sync.cards) ? sync.cards.length : typeof sync.cards}, keys=${Object.keys(sync).join(',')}; renewal: ${renewed})`);
+  return { paired: false, identity: token };
 }
 
 const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);

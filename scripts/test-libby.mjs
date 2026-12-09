@@ -87,9 +87,32 @@ function fakeLibby({ cloneStatus = 200, syncResult = 'synchronized', cards = [{ 
 
   const waiting = fakeLibby();
   waiting.state.linked = false;
-  assert.deepEqual(await checkPairing('SECRET-IDENTITY', waiting.fetchImpl), { paired: false }, 'not linked yet');
+  assert.deepEqual(await checkPairing('SECRET-IDENTITY', waiting.fetchImpl), { paired: false, identity: 'SECRET-RENEWED' }, 'not linked yet; the renewed token is handed back to keep');
   waiting.state.linked = true;
-  assert.deepEqual(await checkPairing('SECRET-IDENTITY', waiting.fetchImpl), { paired: true, identity: 'SECRET-IDENTITY', cards: 1 });
+  waiting.calls.length = 0;
+  assert.deepEqual(await checkPairing('SECRET-IDENTITY', waiting.fetchImpl), { paired: true, identity: 'SECRET-RENEWED', cards: 1 });
+  assert.deepEqual(waiting.calls.map((c) => [c.method, c.path, c.auth]), [['POST', 'chip?client=dewey', 'Bearer SECRET-IDENTITY'], ['GET', 'chip/sync', 'Bearer SECRET-RENEWED']], 'renew first, then always read sync with what the renewal gave');
+  // The renewal returning the SAME token still reads sync after it (the first
+  // version stopped there and never saw the account).
+  {
+    const same = fakeLibby();
+    const inner = same.fetchImpl;
+    const f = async (url, opt) => (url.endsWith('chip?client=dewey') && opt.headers.Authorization ? new Response(JSON.stringify({ identity: 'SECRET-IDENTITY' })) : inner(url, opt));
+    assert.deepEqual(await checkPairing('SECRET-IDENTITY', f), { paired: true, identity: 'SECRET-IDENTITY', cards: 1 });
+  }
+  // A refused renewal keeps the old token; a refused sync is "not yet", not an error.
+  {
+    const lib = fakeLibby();
+    const inner = lib.fetchImpl;
+    const f = async (url, opt) => (url.endsWith('chip?client=dewey') ? new Response('{}', { status: 401 }) : inner(url, opt));
+    assert.deepEqual(await checkPairing('SECRET-IDENTITY', f), { paired: true, identity: 'SECRET-IDENTITY', cards: 1 });
+    assert.deepEqual(await checkPairing('SECRET-IDENTITY', fakeLibby({ syncStatus: 401 }).fetchImpl), { paired: false, identity: 'SECRET-RENEWED' });
+  }
+  {
+    let headers;
+    await checkPairing('x', async (url, opt) => { headers = opt.headers; return new Response(JSON.stringify({ identity: 'y', result: 'synchronized', cards: [] })); });
+    assert.equal(headers.Referer, 'https://libbyapp.com/');
+  }
   // If only a renewed token sees the account, that one is kept.
   const renew = fakeLibby({ linkedFor: 'SECRET-RENEWED' });
   assert.deepEqual(await checkPairing('SECRET-IDENTITY', renew.fetchImpl), { paired: true, identity: 'SECRET-RENEWED', cards: 1 });
@@ -193,11 +216,12 @@ try {
   assert.equal(JSON.parse(kv.get('books:libby:pending')).identity, 'SECRET-IDENTITY');
   r = await call({ resource: 'libbycheck' }, good, linking.fetchImpl);
   assert.deepEqual(r.body, { paired: false, waiting: true });
+  assert.equal(JSON.parse(kv.get('books:libby:pending')).identity, 'SECRET-RENEWED', 'a renewed token is kept for the next check');
   linking.state.linked = true;
   r = await call({ resource: 'libbycheck' }, good, linking.fetchImpl);
   assert.equal(r.body.paired, true);
   assert.ok(!JSON.stringify(r.body).includes('SECRET'));
-  assert.equal(JSON.parse(kv.get('books:libby')).identity, 'SECRET-IDENTITY', 'linked: the token becomes the pairing');
+  assert.equal(JSON.parse(kv.get('books:libby')).identity, 'SECRET-RENEWED', 'linked: the (renewed) token becomes the pairing');
   assert.ok(!kv.has('books:libby:pending'), 'and the pending copy is gone');
   assert.ok(!linking.calls.some((c) => c.method === 'POST' && c.path === 'chip/clone/code'), 'the site never enters a code in this direction');
 
