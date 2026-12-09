@@ -39,6 +39,11 @@
 // (`books:libby`), never answering with it; `resource=libbyholds`
 // ({ refresh? }) → { paired, pairedAt, holds, cards, holdFields }, cached
 // 2 minutes per instance; `resource=libbyunpair` forgets the token.
+// Libby's phone now ASKS for a code instead of showing one, so
+// `resource=libbycode` makes a fresh Libby chip, keeps its token pending
+// (`books:libby:pending`, 15 minutes) and answers { code } for the page to
+// show; `resource=libbycheck` is polled by the page until the phone has
+// linked it, then moves the token to `books:libby`.
 //
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
 // code and cache rules, but the token is the FISH_PHOTOS_ALBUM Vercel variable
@@ -79,7 +84,7 @@ import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLi
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
-import { validatePairCode, pairLibby, fetchHolds } from './_lib/libby.mjs';
+import { validatePairCode, pairLibby, fetchHolds, startPairing, checkPairing } from './_lib/libby.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
 // would show each page the other's tasks and toolbar.
@@ -105,6 +110,8 @@ const BOOKS_QUICKLINKS_KEY = 'books:quicklinks';
 // The paired Libby token ({ identity, pairedAt, cards }). Read only by
 // handleLibby; never sent to the page.
 const BOOKS_LIBBY_KEY = 'books:libby';
+const BOOKS_LIBBY_PENDING_KEY = 'books:libby:pending';
+const LIBBY_PENDING_SECONDS = 15 * 60;
 const LIBBY_CACHE_MS = 2 * 60 * 1000;
 let libbyCache = null; // { at, body } for libbyholds; dropped on pair/unpair
 
@@ -391,7 +398,7 @@ async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
 // myBooks → Libby (api/_lib/libby.mjs). POST only, login checked first.
 // A 409 from Libby (pairing no longer accepted) is passed on as 409, never
 // 401, which the page reads as its own login expiring.
-export const LIBBY_RESOURCES = ['libbypair', 'libbyholds', 'libbyunpair'];
+export const LIBBY_RESOURCES = ['libbypair', 'libbyholds', 'libbyunpair', 'libbycode', 'libbycheck'];
 async function handleLibby(req, res, fetchFn, resource) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: `${resource} is POST only.` });
@@ -420,6 +427,24 @@ async function handleLibby(req, res, fetchFn, resource) {
       await storeSet(store, BOOKS_LIBBY_KEY, { identity, pairedAt, cards });
       libbyCache = null;
       res.status(200).json({ paired: true, pairedAt, cards });
+      return;
+    }
+    if (resource === 'libbycode') {
+      const { identity, code, expiresAt } = await startPairing(fetchFn);
+      await storeSet(store, BOOKS_LIBBY_PENDING_KEY, { identity, startedAt: new Date().toISOString() }, LIBBY_PENDING_SECONDS);
+      res.status(200).json(expiresAt ? { code, expiresAt } : { code });
+      return;
+    }
+    if (resource === 'libbycheck') {
+      const pending = await storeGet(store, BOOKS_LIBBY_PENDING_KEY);
+      if (!pending?.identity) { res.status(410).json({ error: 'No code is waiting (they last 15 minutes here). Get a new code.' }); return; }
+      const got = await checkPairing(pending.identity, fetchFn);
+      if (!got.paired) { res.status(200).json({ paired: false, waiting: true }); return; }
+      const pairedAt = new Date().toISOString();
+      await storeSet(store, BOOKS_LIBBY_KEY, { identity: got.identity, pairedAt, cards: got.cards });
+      await storeRelease(store, BOOKS_LIBBY_PENDING_KEY);
+      libbyCache = null;
+      res.status(200).json({ paired: true, pairedAt, cards: got.cards });
       return;
     }
     if (resource === 'libbyunpair') {

@@ -16,6 +16,19 @@
 //   3. GET {base}chip/sync, Bearer identity → { result: 'synchronized',
 //      cards, loans, holds }. odmpy keeps using the step 1 identity for
 //      every later sync, with no refresh; so does this.
+// Libby's phone app now runs the clone the other way round (seen on the
+// manager's phone, 2026-12-09): Copy To Another Device ASKS for a code,
+// "If the device where you are setting up Libby is displaying a code, enter
+// it here to transfer your data to that device." So the site must show one:
+//   1b. POST chip?client=dewey → { identity } (a fresh chip, as in 1);
+//   2b. GET {base}chip/clone/code, Bearer identity → the code for this chip
+//       (the libby-calibre-plugin's generate_clone_code: a plain GET);
+//   3b. the manager types it into Libby on the phone, which links the
+//       account to this chip; chip/sync then shows the cards. If it doesn't,
+//       the chip is asked again with its own token (POST chip, Bearer) in
+//       case the token itself must be renewed after the link.
+// Which of 3b's two answers Libby gives is not known until it is tried;
+// startPairing/checkPairing log the key names of what came back.
 // UNDOCUMENTED and can change without notice. The pairing is as powerful
 // as the manager's phone (it could borrow, return, cancel): this code only
 // ever reads (chip/sync), and the identity lives in Upstash (`books:libby`),
@@ -90,6 +103,38 @@ export async function pairLibby(code, fetchImpl = fetch) {
   const cards = Array.isArray(sync.cards) ? sync.cards.length : 0;
   if (sync.result !== 'synchronized' || !cards) throw fail(400, "That code didn't pair: it may have expired (they last a few minutes), or Libby has no library card on it. Get a new code and try again.");
   return { identity, cards };
+}
+
+// 1b-2b: a fresh chip and the code Libby shows for it. Returns { identity,
+// code, expiresAt? }; the identity is kept by the caller (pending), never
+// sent to the page.
+export async function startPairing(fetchImpl = fetch) {
+  const chip = await libbyRequest('chip?client=dewey', { method: 'POST', fetchImpl });
+  const identity = typeof chip.identity === 'string' && chip.identity ? chip.identity : null;
+  if (!identity) throw fail(502, 'Libby gave no device token, so there is no code to show.');
+  const res = await libbyRequest('chip/clone/code', { token: identity, fetchImpl });
+  const code = String(res.code ?? '').replace(/\D/g, '');
+  if (code.length < 6) {
+    console.warn(`[libby] chip/clone/code answered keys: ${Object.keys(res).join(', ')}`);
+    throw fail(502, 'Libby gave no code to show. Try again in a moment.');
+  }
+  const exp = res.expiry ?? res.expires ?? res.expiresAt ?? res.expiration;
+  const expiresAt = typeof exp === 'number' ? new Date(exp > 1e12 ? exp : exp * 1000).toISOString() : (typeof exp === 'string' && !Number.isNaN(Date.parse(exp)) ? new Date(exp).toISOString() : null);
+  return expiresAt ? { identity, code, expiresAt } : { identity, code };
+}
+
+// 3b: has the phone linked the account to this chip yet? → { paired: false }
+// or { paired: true, identity, cards } (identity: the one that saw the
+// cards, which may be a renewed token).
+export async function checkPairing(identity, fetchImpl = fetch) {
+  const cardsOf = (sync) => (sync.result === 'synchronized' && Array.isArray(sync.cards) ? sync.cards.length : 0);
+  const sync = await libbyRequest('chip/sync', { token: identity, fetchImpl });
+  if (cardsOf(sync)) return { paired: true, identity, cards: cardsOf(sync) };
+  const renewed = await libbyRequest('chip?client=dewey', { method: 'POST', token: identity, fetchImpl });
+  const next = typeof renewed.identity === 'string' && renewed.identity ? renewed.identity : null;
+  if (!next || next === identity) return { paired: false };
+  const again = await libbyRequest('chip/sync', { token: next, fetchImpl });
+  return cardsOf(again) ? { paired: true, identity: next, cards: cardsOf(again) } : { paired: false };
 }
 
 const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);

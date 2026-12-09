@@ -437,6 +437,9 @@
 		#admin-view .libby-pair .task-input { flex: 1; min-width: 0; max-width: 12rem; }
 		#admin-view .libby-state, #admin-view .libby-help { margin: 0.3rem 0; font-size: 0.85rem; }
 		#admin-view .libby-help { color: var(--muted); }
+		#admin-view .libby-alt { margin-top: 1rem; }
+		#admin-view .libby-shown { margin: 0.6rem 0; padding: 0.6rem 0.8rem; border: 1px solid var(--border); border-radius: 8px; }
+		#admin-view .libby-code { margin: 0; font-size: 1.9rem; font-weight: 700; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; color: var(--accent); }
 		.task-input {
 			font: inherit;
 			font-size: 16px;
@@ -2526,10 +2529,14 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	}
 
 	// ---- Libby (the Books tab's Holds card) ----------------------------------
-	// Pairs the site with the manager's Libby, the way a new phone is added:
-	// Libby shows an 8-digit code under Menu → Copy To Another Device, good
-	// for a few minutes; api/fam.js resource=libbypair trades it for a Libby
-	// token kept in the store (never sent back here). Unpair forgets it.
+	// Pairs the site with the manager's Libby, the way a new phone is added.
+	// Libby's phone app now ASKS for a code (Menu → Copy To Another Device:
+	// "If the device where you are setting up Libby is displaying a code,
+	// enter it here"), so Get a code (resource=libbycode) shows one for a
+	// fresh Libby device, and the card asks resource=libbycheck every few
+	// seconds until the phone has linked it. The older direction, typing a
+	// code Libby shows (resource=libbypair), stays as a fallback. Either way
+	// the Libby token stays in the store, never sent here. Unpair forgets it.
 	// The status line reads resource=libbyholds, which says whether a pairing
 	// is stored (and warms the Holds card's cache).
 	async function libbyPost(payload) {
@@ -2548,17 +2555,75 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		const card = el('div', { class: 'card' }, [head]);
 		makeCollapsible(card, head, 'libby');
 		const state = el('p', { class: 'libby-state', text: 'Checking…' });
+		// The main way: the site shows a code, typed into Libby on the phone.
+		const getCode = el('button', { type: 'button', class: 'task-add-btn', text: 'Get a code' });
+		const shown = el('div', { class: 'libby-shown hidden' });
+		let polling = null;
+		const stopPolling = () => { if (polling) { clearTimeout(polling); polling = null; } };
+		getCode.addEventListener('click', async () => {
+			stopPolling();
+			getCode.disabled = true;
+			setStatus('Asking Libby for a code…');
+			try {
+				const body = await libbyPost({ resource: 'libbycode' });
+				const digits = String(body.code);
+				const pretty = digits.length === 8 ? `${digits.slice(0, 4)} ${digits.slice(4)}` : digits;
+				const waiting = el('p', { class: 'libby-help', text: 'Waiting for Libby…' });
+				const cancel = el('button', { type: 'button', class: 'task-add-btn', text: 'Cancel' });
+				cancel.addEventListener('click', () => { stopPolling(); shown.classList.add('hidden'); getCode.disabled = false; setStatus(''); });
+				shown.replaceChildren(
+					el('p', { class: 'libby-code', 'aria-label': `Code ${digits.split('').join(' ')}`, text: pretty }),
+					el('p', { class: 'libby-help', text: 'On your phone: Libby → Menu → Copy To Another Device, then type this code.' }),
+					waiting, cancel,
+				);
+				shown.classList.remove('hidden');
+				setStatus('');
+				const started = Date.now();
+				const tick = async () => {
+					polling = null;
+					// Stop when the card is gone (another tab) or after 15 minutes,
+					// when the server forgets the waiting device.
+					if (!card.isConnected) return;
+					if (Date.now() - started > 15 * 60 * 1000) { waiting.textContent = 'That code has expired. Get a new one.'; getCode.disabled = false; return; }
+					try {
+						const r = await libbyPost({ resource: 'libbycheck' });
+						if (r.paired) {
+							shown.classList.add('hidden');
+							getCode.disabled = false;
+							show(r);
+							setStatus('Paired with Libby.', 'ok');
+							if (window.myBooksReloadHolds) window.myBooksReloadHolds();
+							return;
+						}
+					} catch (err) {
+						if (err.status === 410) { waiting.textContent = err.message; getCode.disabled = false; return; }
+						waiting.textContent = `Still waiting (last check failed: ${err.message})`;
+					}
+					polling = setTimeout(tick, 4000);
+				};
+				polling = setTimeout(tick, 4000);
+			} catch (err) {
+				setStatus(`No code: ${err.message}`, 'error');
+				getCode.disabled = false;
+			}
+		});
 		const code = el('input', { type: 'text', class: 'task-input', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '9', placeholder: '8-digit code', 'aria-label': 'Libby setup code' });
 		const pair = el('button', { type: 'submit', class: 'task-add-btn', text: 'Pair' });
 		const unpair = el('button', { type: 'button', class: 'task-add-btn hidden', text: 'Unpair' });
 		const form = el('form', { class: 'libby-pair' }, [code, pair]);
-		const help = el('p', { class: 'libby-help', text: 'In Libby: Menu → Copy To Another Device, then type the code here within a few minutes. The site only reads your holds.' });
-		card.append(state, form, help, unpair);
+		card.append(
+			state,
+			el('p', { class: 'libby-help', text: 'Get a code here, then type it into Libby on your phone. The site only reads your holds.' }),
+			getCode, shown,
+			el('p', { class: 'libby-help libby-alt', text: 'Libby showed you a code instead? Type it here:' }),
+			form, unpair,
+		);
 		const show = (body) => {
 			const paired = !!(body && body.paired);
 			state.textContent = paired
 				? `Paired${body.pairedAt ? ' since ' + new Date(body.pairedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}. Pair again with a new code to replace it.`
 				: 'Not paired. The Holds card on the Books tab shows your holds once it is.';
+			getCode.textContent = paired ? 'Get a code to pair again' : 'Get a code';
 			unpair.classList.toggle('hidden', !paired);
 		};
 		libbyPost({ resource: 'libbyholds' }).then(show).catch((err) => {

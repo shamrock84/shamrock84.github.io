@@ -14,7 +14,7 @@
 
 import assert from 'node:assert/strict';
 import handler, { LIBBY_RESOURCES } from '../api/fam.js';
-import { validatePairCode, holdRecord, fetchHolds, pairLibby, LIBBY_BASE } from '../api/_lib/libby.mjs';
+import { validatePairCode, holdRecord, fetchHolds, pairLibby, startPairing, checkPairing, LIBBY_BASE } from '../api/_lib/libby.mjs';
 import { createToken } from '../api/_lib/auth.mjs';
 
 const quiet = console.warn;
@@ -39,20 +39,26 @@ assert.equal(holdRecord({ id: 1 }), null, 'no title, no row');
 assert.equal(holdRecord(null), null);
 
 // ---- a fake Libby --------------------------------------------------------------
-function fakeLibby({ cloneStatus = 200, syncResult = 'synchronized', cards = [{ cardId: '111', library: { name: 'Hennepin' } }], holds = [RAW], syncStatus = 200 } = {}) {
+function fakeLibby({ cloneStatus = 200, syncResult = 'synchronized', cards = [{ cardId: '111', library: { name: 'Hennepin' } }], holds = [RAW], syncStatus = 200, codeAnswer = { code: '87654321', expiry: 1796800000 }, linkedFor = null } = {}) {
   const calls = [];
+  // linkedFor: the token whose sync sees the cards (null: every token).
+  const state = { linked: true };
   const fetchImpl = async (url, opt) => {
     assert.ok(url.startsWith(LIBBY_BASE), url);
     assert.ok(opt.signal, 'every call has a timeout');
     const path = url.slice(LIBBY_BASE.length);
     calls.push({ path, method: opt.method, auth: opt.headers.Authorization || null, body: opt.body || null, type: opt.headers['Content-Type'] || null });
     const json = (status, b) => new Response(JSON.stringify(b), { status });
-    if (path === 'chip?client=dewey' && opt.method === 'POST') return json(200, { identity: 'SECRET-IDENTITY', syncable: false });
+    if (path === 'chip?client=dewey' && opt.method === 'POST') return json(200, { identity: opt.headers.Authorization ? 'SECRET-RENEWED' : 'SECRET-IDENTITY', syncable: false });
+    if (path === 'chip/clone/code' && opt.method === 'GET') return json(200, codeAnswer);
     if (path === 'chip/clone/code' && opt.method === 'POST') return json(cloneStatus, cloneStatus === 200 ? { result: 'cloned' } : { result: 'upstream_failure' });
-    if (path === 'chip/sync' && opt.method === 'GET') return json(syncStatus, syncStatus === 200 ? { result: syncResult, cards, holds, loans: [] } : { result: 'unauthorized' });
+    if (path === 'chip/sync' && opt.method === 'GET') {
+      const sees = state.linked && (!linkedFor || opt.headers.Authorization === `Bearer ${linkedFor}`);
+      return json(syncStatus, syncStatus === 200 ? { result: syncResult, cards: sees ? cards : [], holds: sees ? holds : [], loans: [] } : { result: 'unauthorized' });
+    }
     throw new Error(`unexpected Libby call ${opt.method} ${path}`);
   };
-  return { fetchImpl, calls };
+  return { fetchImpl, calls, state };
 }
 
 {
@@ -64,6 +70,26 @@ function fakeLibby({ cloneStatus = 200, syncResult = 'synchronized', cards = [{ 
   await assert.rejects(pairLibby('12345678', fakeLibby({ cards: [] }).fetchImpl), (e) => e.status === 400 && /didn't pair/.test(e.message), 'no card on it: not paired');
   await assert.rejects(pairLibby('12345678', fakeLibby({ syncResult: 'nope' }).fetchImpl), /didn't pair/);
   await assert.rejects(pairLibby('12345678', fakeLibby({ cloneStatus: 400 }).fetchImpl), (e) => e.status === 502);
+}
+{
+  // The other way round (the phone asks for a code, 2026-12-09): the site
+  // shows one for a fresh chip, then waits for the phone to link it.
+  const lib = fakeLibby();
+  const start = await startPairing(lib.fetchImpl);
+  assert.deepEqual(start, { identity: 'SECRET-IDENTITY', code: '87654321', expiresAt: new Date(1796800000 * 1000).toISOString() });
+  assert.deepEqual(lib.calls.map((c) => [c.method, c.path, c.auth]), [['POST', 'chip?client=dewey', null], ['GET', 'chip/clone/code', 'Bearer SECRET-IDENTITY']], 'a fresh chip, then its code: a plain GET');
+  assert.equal((await startPairing(fakeLibby({ codeAnswer: { code: 12345678 } }).fetchImpl)).code, '12345678', 'a numeric code is read too');
+  await assert.rejects(startPairing(fakeLibby({ codeAnswer: { nope: 1 } }).fetchImpl), (e) => e.status === 502 && /no code/.test(e.message));
+
+  const waiting = fakeLibby();
+  waiting.state.linked = false;
+  assert.deepEqual(await checkPairing('SECRET-IDENTITY', waiting.fetchImpl), { paired: false }, 'not linked yet');
+  waiting.state.linked = true;
+  assert.deepEqual(await checkPairing('SECRET-IDENTITY', waiting.fetchImpl), { paired: true, identity: 'SECRET-IDENTITY', cards: 1 });
+  // If only a renewed token sees the account, that one is kept.
+  const renew = fakeLibby({ linkedFor: 'SECRET-RENEWED' });
+  assert.deepEqual(await checkPairing('SECRET-IDENTITY', renew.fetchImpl), { paired: true, identity: 'SECRET-RENEWED', cards: 1 });
+  assert.ok(!renew.calls.some((c) => c.path.startsWith('chip/clone')), 'checking never sends a code');
 }
 {
   const out = await fetchHolds('SECRET-IDENTITY', fakeLibby({ holds: [RAW, { title: 'Other', cardId: '222' }, { nope: 1 }], cards: [{ cardId: '111', library: { name: 'Hennepin' } }, { cardId: '222', advantageKey: 'stpaul' }] }).fetchImpl);
@@ -150,6 +176,26 @@ try {
   r = await call({ resource: 'libbyholds', refresh: true }, good, fakeLibby({ syncStatus: 401 }).fetchImpl);
   assert.equal(r.code, 409);
   assert.match(r.body.error, /Pair again in Admin/);
+
+  // The site shows a code: the fresh chip's token is pending, never sent.
+  const linking = fakeLibby();
+  linking.state.linked = false;
+  r = await call({ resource: 'libbycheck' }, good, counting);
+  assert.equal(r.code, 410, 'no code waiting');
+  r = await call({ resource: 'libbycode' }, good, linking.fetchImpl);
+  assert.equal(r.code, 200);
+  assert.equal(r.body.code, '87654321');
+  assert.ok(!JSON.stringify(r.body).includes('SECRET'), 'the pending token is never sent to the page');
+  assert.equal(JSON.parse(kv.get('books:libby:pending')).identity, 'SECRET-IDENTITY');
+  r = await call({ resource: 'libbycheck' }, good, linking.fetchImpl);
+  assert.deepEqual(r.body, { paired: false, waiting: true });
+  linking.state.linked = true;
+  r = await call({ resource: 'libbycheck' }, good, linking.fetchImpl);
+  assert.equal(r.body.paired, true);
+  assert.ok(!JSON.stringify(r.body).includes('SECRET'));
+  assert.equal(JSON.parse(kv.get('books:libby')).identity, 'SECRET-IDENTITY', 'linked: the token becomes the pairing');
+  assert.ok(!kv.has('books:libby:pending'), 'and the pending copy is gone');
+  assert.ok(!linking.calls.some((c) => c.method === 'POST' && c.path === 'chip/clone/code'), 'the site never enters a code in this direction');
 
   // Unpair forgets the token.
   r = await call({ resource: 'libbyunpair' }, good, counting);

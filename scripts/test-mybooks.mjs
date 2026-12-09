@@ -349,6 +349,7 @@ const M = ctx.MyBooks;
   assert.equal(M.holdWait({}), '');
   assert.ok(html.includes('<section class="card hidden" aria-labelledby="h-holds" id="holds-card">'), 'the Holds card starts hidden: logged in only');
   assert.ok(html.includes("resource: 'libbyholds'") && html.includes("resource: 'libbypair', code: digits"), 'holds and pairing go through api/fam.js');
+  assert.ok(html.includes("resource: 'libbycode'") && html.includes("resource: 'libbycheck'"), "the site shows a code and waits for the phone (Libby's phone asks for one)");
 
   // The viewer's own day, not UTC's (a US evening is already tomorrow in UTC).
   assert.equal(M.localDate(new Date(2026, 11, 8, 23, 30)), '2026-12-08');
