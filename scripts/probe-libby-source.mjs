@@ -5,8 +5,11 @@
 // once the phone entered the site's code). The client is the JavaScript
 // every visitor's browser downloads; this reads it and prints the text
 // around each match. No account, nothing sent but plain GETs.
-const TERMS = (process.env.TERMS || 'blessing,fulfilled,clone/code,pointer').split(',');
-const SPAN = Number(process.env.SPAN) || 700;
+// Run 1 (2026-12-09) found the pairing: after `fulfilled`, the web client
+// POSTs chip/clone { blessing }, then forgetIdentity() and a fresh sync.
+// Run 2 reads how its sentry module sends a POST and what forgetIdentity does.
+const TERMS = (process.env.TERMS || 'forgetIdentity,x-www-form-urlencoded,application/json,"chip"').split(',');
+const SPAN = Number(process.env.SPAN) || 900;
 const MAX = Number(process.env.MAX) || 12;
 
 const html = await (await fetch('https://libbyapp.com/')).text();
