@@ -47,13 +47,15 @@ async function main() {
 	// BANGERS_TASKS=1 does the same for bangers.html (api/bangers.js), and
 	// FAM_TASKS=1 for index.html's Admin tab (api/fam.js).
 	// FISH_TASKS=1 for fish.html's (api/fam.js `?resource=fishtasks`), and
-	// BOOKS_TASKS=1 for mybooks.html's (api/fam.js `?resource=bookstasks`), which wins over every other.
-	const books = process.env.BOOKS_TASKS === '1';
+	// BOOKS_TASKS=1 for mybooks.html's (api/fam.js `?resource=bookstasks`), and
+	// TV_TASKS=1 for mytv.html's (api/fam.js `?resource=tvtasks`), which wins over every other.
+	const tv = process.env.TV_TASKS === '1';
+	const books = !tv && process.env.BOOKS_TASKS === '1';
 	const fish = !books && process.env.FISH_TASKS === '1';
 	const fam = !books && !fish && process.env.FAM_TASKS === '1';
 	const bangers = !books && !fish && !fam && process.env.BANGERS_TASKS === '1';
-	const vikings = books || fish || fam || bangers || process.env.VIKINGS_TASKS === '1';
-	const ownTasks = books ? 'fam?resource=bookstasks' : fish ? 'fam?resource=fishtasks' : `${fam ? 'fam' : bangers ? 'bangers' : 'vikings'}?resource=tasks`;
+	const vikings = tv || books || fish || fam || bangers || process.env.VIKINGS_TASKS === '1';
+	const ownTasks = tv ? 'fam?resource=tvtasks' : books ? 'fam?resource=bookstasks' : fish ? 'fam?resource=fishtasks' : `${fam ? 'fam' : bangers ? 'bangers' : 'vikings'}?resource=tasks`;
 	const plansRes = await fetch(`${API_BASE}/api/${vikings ? ownTasks : 'plans'}`, {
 		headers: { Authorization: `Bearer ${loginBody.token}` },
 	});
