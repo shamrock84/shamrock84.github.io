@@ -431,15 +431,25 @@ async function handleLibby(req, res, fetchFn, resource) {
     }
     if (resource === 'libbycode') {
       const { identity, code, expiresAt } = await startPairing(fetchFn);
-      await storeSet(store, BOOKS_LIBBY_PENDING_KEY, { identity, startedAt: new Date().toISOString() }, LIBBY_PENDING_SECONDS);
+      await storeSet(store, BOOKS_LIBBY_PENDING_KEY, { identity, code, startedAt: new Date().toISOString() }, LIBBY_PENDING_SECONDS);
       res.status(200).json(expiresAt ? { code, expiresAt } : { code });
       return;
     }
     if (resource === 'libbycheck') {
       const pending = await storeGet(store, BOOKS_LIBBY_PENDING_KEY);
       if (!pending?.identity) { res.status(410).json({ error: 'No code is waiting (they last 15 minutes here). Get a new code.' }); return; }
-      const got = await checkPairing(pending.identity, fetchFn);
-      if (!got.paired) { res.status(200).json({ paired: false, waiting: true }); return; }
+      if (!pending.code) { res.status(410).json({ error: 'That code is from before an update. Get a new code.' }); return; }
+      const got = await checkPairing(pending.identity, pending.code, fetchFn);
+      if (!got.paired) {
+        // Libby replaces a code every minute: keep and show the new one.
+        if (got.code) {
+          await storeSet(store, BOOKS_LIBBY_PENDING_KEY, { ...pending, code: got.code }, LIBBY_PENDING_SECONDS);
+          res.status(200).json(got.expiresAt ? { paired: false, waiting: true, code: got.code, expiresAt: got.expiresAt } : { paired: false, waiting: true, code: got.code });
+          return;
+        }
+        res.status(200).json({ paired: false, waiting: true });
+        return;
+      }
       const pairedAt = new Date().toISOString();
       await storeSet(store, BOOKS_LIBBY_KEY, { identity: got.identity, pairedAt, cards: got.cards });
       await storeRelease(store, BOOKS_LIBBY_PENDING_KEY);
