@@ -15,6 +15,10 @@
 import assert from 'node:assert/strict';
 import handler, { LIBBY_RESOURCES } from '../api/fam.js';
 import { validatePairCode, holdRecord, fetchHolds, pairLibby, startPairing, checkPairing, LIBBY_BASE } from '../api/_lib/libby.mjs';
+
+// sentry-read.svc.overdrive.com now fails TLS (a certificate for other
+// OverDrive names); the API answers on sentry.libbyapp.com.
+assert.equal(LIBBY_BASE, 'https://sentry.libbyapp.com/');
 import { createToken } from '../api/_lib/auth.mjs';
 
 const quiet = console.warn;
