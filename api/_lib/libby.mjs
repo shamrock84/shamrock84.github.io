@@ -41,7 +41,13 @@
 // holds' key NAMES (never values), to check the guesses against the real
 // thing once paired.
 
-export const LIBBY_BASE = 'https://sentry-read.svc.overdrive.com/';
+// Libby's API host. odmpy and the calibre plugin still name
+// sentry-read.svc.overdrive.com, but by 2026-12 that name served a
+// certificate for *.odrsre.overdrive.com, so every TLS connection failed
+// ("Hostname/IP does not match certificate's altnames"). sentry.libbyapp.com
+// is the same API with a valid certificate (the host libbyapp.com's own
+// client uses); paths are unchanged. Never turn off TLS checks instead.
+export const LIBBY_BASE = 'https://sentry.libbyapp.com/';
 export const LIBBY_TIMEOUT_MS = 10000;
 // odmpy's own User-Agent (a Safari on macOS), sent as it is.
 const USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 11_1) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/14.0.2 Safari/605.1.15';
