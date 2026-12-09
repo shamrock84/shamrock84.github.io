@@ -3,10 +3,12 @@ paths:
   - "scripts/fetch-rosters.mjs"
   - "scripts/lib/**"
   - "scripts/push-snapshot.sh"
-  - "scripts/backfill-*"
+  - "scripts/backfill-history.mjs"
+  - "scripts/backfill-scoring.mjs"
   - "scripts/probe-*"
   - "myffl.html"
-  - ".github/workflows/backfill-*.yml"
+  - ".github/workflows/backfill-history.yml"
+  - ".github/workflows/backfill-scoring.yml"
 ---
 
 # History, placements and payouts

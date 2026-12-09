@@ -95,8 +95,10 @@ jobs:
       # at the code comments that explain them, and the single-file version
       # twice drifted past 90KB by accumulating those explanations instead.
       # This is the backstop for that: compress an existing entry rather than
-      # raise a number. The rules total is the old single-file limit, since a
-      # myffl.html session can still load nearly all of them.
+      # raise a number. The rules limit is the old single-file limit, applied
+      # to the most rules text reading one file loads, not the sum of every
+      # rules file: files that never load together don't share a budget
+      # (scripts/check-rules-size.mjs explains the measure and its gap).
       - name: Check CLAUDE.md and .claude/rules stay an index
         run: |
           fail=0
@@ -106,12 +108,7 @@ jobs:
             echo "CLAUDE.md is over 16000 bytes. Subsystem rules belong in .claude/rules/; reasoning belongs in the code comment it describes."
             fail=1
           fi
-          total=$(cat .claude/rules/*.md | wc -c)
-          echo ".claude/rules/*.md total $total bytes (limit 45000)"
-          if [ "$total" -gt 45000 ]; then
-            echo ".claude/rules is over 45000 bytes. Move reasoning into the code comment it describes and keep the entry to the rule, a pointer, and how it fails."
-            fail=1
-          fi
+          node scripts/check-rules-size.mjs || fail=1
           # A rules file without paths: frontmatter loads in every session,
           # which silently undoes the split.
           for f in .claude/rules/*.md; do

@@ -16,6 +16,7 @@ paths:
   - "data/bangers.json"
   - "data/vikings-history.json"
   - ".github/workflows/backfill-vikings-history.yml"
+  - "scripts/backfill-vikings-history.mjs"
   - "scripts/fetch-books.mjs"
   - "scripts/lib/hardcover.mjs"
   - "data/books.json"

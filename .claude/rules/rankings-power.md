@@ -3,7 +3,8 @@ paths:
   - "scripts/fetch-rosters.mjs"
   - "scripts/lib/**"
   - "scripts/push-snapshot.sh"
-  - "scripts/backfill-*"
+  - "scripts/backfill-history.mjs"
+  - "scripts/backfill-scoring.mjs"
   - "scripts/probe-*"
   - "myffl.html"
 ---
