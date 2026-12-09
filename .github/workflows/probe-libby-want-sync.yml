@@ -17,12 +17,14 @@ name: Probe Libby want-to-read → Hardcover (manual, read-only)
 # Read-only: one GET to Libby; up to ~210 paced GraphQL queries to
 # Hardcover (about 4 minutes), well under its 5,000/day limit.
 #
-# web_capture ticked runs a different, unrelated probe instead: it records
-# how libbyapp.com's own web client shows a setup code and waits for the
-# phone, for myBooks' Holds pairing (scripts/probe-libby-web.mjs; paths, key
-# names and header names only; no secrets, no account, a throwaway headless
-# browser). It lives here because GitHub only dispatches a workflow that
-# already exists on main.
+# web_capture ticked runs a different, unrelated probe instead: it reads
+# libbyapp.com's public client (scripts/probe-libby-source.mjs) and records
+# how it shows a setup code and waits for the phone (probe-libby-web.mjs;
+# paths, key names and header names only; no secrets, no account, a
+# throwaway headless browser). Written for a myBooks Holds card that was
+# removed when Libby refused the last pairing step; the outcome is in
+# probe-libby-web.mjs's header. It lives here because GitHub only dispatches
+# a workflow that already exists on main.
 on:
   workflow_dispatch:
     inputs:

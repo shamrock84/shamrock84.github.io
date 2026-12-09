@@ -1,10 +1,30 @@
 // Records how Libby's OWN web client (libbyapp.com) runs "Display Setup
 // Code": the device that shows a code, which the manager then types into
-// Libby on the phone (Menu → Copy To Another Device). myBooks' Holds card
-// pairs that way (api/_lib/libby.mjs startPairing/checkPairing), and copying
-// third-party tools did not work: the phone accepted the site's code, yet
-// chip/sync on the site's chip never showed a card (Vercel logs,
-// 2026-12-09, three versions of the check). So this watches the real thing.
+// Libby on the phone (Menu → Copy To Another Device). Written for a myBooks
+// Holds card (Libby holds, read live), which was built and then REMOVED
+// (2026-12-09) because Libby refused the last step. Kept so a future attempt
+// starts from what was learned, not from third-party tools.
+//
+// THE OUTCOME (2026-12-09), with probe-libby-source.mjs:
+//   - Host: sentry.libbyapp.com. sentry-read.svc.overdrive.com (odmpy, the
+//     calibre plugin) now serves a certificate for *.odrsre.overdrive.com
+//     and fails TLS.
+//   - Libby's phone now ASKS for a code; the new device shows it. The web
+//     client: POST chip?c=d:22.3.0&s=0 (no auth) → { chip, identity,
+//     syncable: false, primary: true }; GET chip/clone/code?role=pointer
+//     (Bearer) → { result: 'regenerated', code, expiry (+60s) }; then every
+//     3s GET chip/clone/code?code=<code>&role=pointer → result 'retained'
+//     while waiting, a new code each minute, and { result: 'fulfilled',
+//     blessing } once the phone has entered it (seen from a Vercel server).
+//   - Then (its main.js): POST chip/clone, JSON { blessing }, Bearer; then
+//     acquireChip (POST chip?c=…&s=0&v=<chip prefix>, Bearer) and a sync.
+//   - From a server, POST chip/clone answered HTTP 403. Every earlier step
+//     worked. Third-party tools report OverDrive refusing non-Libby clients
+//     since about late September 2026 (notmarek/libbydl issue #8,
+//     JavaGT/libby-archiver#41). Getting past it would mean impersonating
+//     the browser further (Origin, cookies): not done, and likely against
+//     Libby's terms. Polling chip/sync instead of the code (odmpy, libbydl,
+//     shelf) never shows a card: the account only moves with chip/clone.
 //
 // What it does: opens libbyapp.com in headless Chromium, clicks through the
 // first-run screens towards "Display Setup Code" by visible text, and logs
