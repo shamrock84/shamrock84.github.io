@@ -41,7 +41,7 @@ Adding, removing or reclassifying a league is a config edit, usually made in the
 
 The file's `_readme` array is the authoritative schema — read it before touching anything league-shaped, and update it with the schema. Array order is display order everywhere.
 
-- `mergeLeague` passes unknown fields through, or a field added later would be erased on the next Save. `RETIRED_KEYS` is how a field is removed for good (today `format`, `commishEmail`).
+- `mergeLeague` passes unknown fields through, or a field added later would be erased on the next Save. `RETIRED_KEYS` is how a field is removed for good.
 - `serialize` keeps one league per line so an Admin commit is a one-line diff.
 - **`type: 'bestball'` was renamed `'draftonly'`.** Best Ball is a scoring system several salary-cap leagues use, and lives in `tags`. Nothing in code records this rename.
 - `type: 'salarycap'` also drives the Salary/Yrs columns, the cap summary, and fetching cap adjustments.
