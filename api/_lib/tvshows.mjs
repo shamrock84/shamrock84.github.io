@@ -10,8 +10,11 @@
 //
 // What is read (all paged: Trakt pages sync lists even unasked, 100 a page,
 // probe-trakt.mjs RUN 2):
-//   /sync/watched/shows?extended=full,images  every show, with per-episode
-//       last_watched_at, the show's status and aired_episodes
+//   /sync/watched/shows?extended=full,images  every watched show: its
+//       last_watched_at, status and aired_episodes (no seasons any more,
+//       probe-trakt RUN 3)
+//   /sync/history/episodes                    every play, kept as an index
+//       (HISTORY_KEY, below): per-show episode counts and History
 //   /users/hidden/dropped?type=show           Dropped (Television Time's Archive)
 //   /sync/watchlist/shows?extended=full,images
 //   /calendars/my/shows/<today>/14            Airing soon
@@ -29,7 +32,7 @@
 //    otherwise Caught up (waiting for new episodes).
 //  - Dropped shows appear only on Dropped, never in Watching, Airing soon or
 //    the counts of the others.
-//  - History counts each watched episode in the year of its last watch.
+//  - History counts plays (rewatches too) in the year (UTC) they happened.
 //    Television Time's bulk adds (2,570 episodes on 2017-10-30, others in
 //    2018 and 2020) are import days, not viewing: any UTC day with more than
 //    BULK_DAY episodes is left out of the per-year counts and reported as
@@ -72,18 +75,138 @@ function brief(show) {
   };
 }
 
-// Watched-episode counts for one show: regular seasons only, plus every
-// episode's last watch time (all seasons) for History.
-function watchedEpisodes(item) {
-  let regular = 0;
-  const times = [];
-  for (const se of item.seasons || []) {
-    for (const ep of se.episodes || []) {
-      if (se.number > 0) regular++;
-      if (ep.last_watched_at) times.push({ at: ep.last_watched_at, season: se.number, number: ep.number });
-    }
+// ---- The history index ------------------------------------------------------
+// Trakt's /sync/watched/shows no longer carries seasons, with or without
+// `extended` (probe-trakt RUN 3), so per-show episode counts and History come
+// from the play history, /sync/history/episodes (250 a page at most, ~47
+// pages for this account). Reading that whole on every load is too slow, so
+// it is summarised once into HISTORY_KEY and then kept up to date:
+//   - each load reads only plays since `newestAt` (start_at, inclusive; plays
+//     already counted at that minute are skipped by id), and
+//   - checks Trakt's total play count; if the index disagrees (a play removed
+//     on trakt.tv, or anything missed), it is rebuilt from every page.
+// Undo removes its play from the index directly (unindexPlay), so it doesn't
+// cost a rebuild.
+//
+// Shape: { v, total, newestAt, newestIds: [history ids at newestAt],
+//   shows: { <trakt id>: { t: title, e: { 'season.number': plays } } },
+//   perDay: { 'YYYY-MM-DD': plays }, recent: [RECENT_KEEP newest plays] }
+export const HISTORY_KEY = 'tv:history';
+export const HISTORY_PAGE = 250;
+const HISTORY_CONCURRENCY = 8;
+const RECENT_KEEP = 40;
+const INDEX_VERSION = 1;
+
+export function emptyIndex() {
+  return { v: INDEX_VERSION, total: 0, newestAt: null, newestIds: [], shows: {}, perDay: {}, recent: [] };
+}
+
+// A Trakt history item as the index keeps it, or null if it isn't an episode play.
+function playOf(h) {
+  const show = h && h.show;
+  const ep = h && h.episode;
+  const id = show && show.ids && show.ids.trakt;
+  if (!Number.isInteger(h && h.id) || !id || !ep || !Number.isInteger(ep.season) || !Number.isInteger(ep.number) || typeof h.watched_at !== 'string') return null;
+  return { hid: h.id, show: id, title: show.title || '', season: ep.season, number: ep.number, at: h.watched_at };
+}
+
+// Adds plays (any order) to the index. Returns how many were new.
+export function indexPlays(index, items) {
+  let added = 0;
+  const known = new Set(index.newestIds);
+  for (const h of items) {
+    const p = playOf(h);
+    if (!p) continue;
+    if (index.newestAt && (p.at < index.newestAt || (p.at === index.newestAt && known.has(p.hid)))) continue;
+    const sh = index.shows[p.show] || (index.shows[p.show] = { t: p.title, e: {} });
+    if (p.title) sh.t = p.title;
+    const k = `${p.season}.${p.number}`;
+    sh.e[k] = (sh.e[k] || 0) + 1;
+    const day = p.at.slice(0, 10);
+    index.perDay[day] = (index.perDay[day] || 0) + 1;
+    index.total++;
+    index.recent.push({ hid: p.hid, show: p.show, title: p.title, season: p.season, number: p.number, at: p.at });
+    added++;
   }
-  return { regular, times };
+  index.recent.sort((a, b) => b.at.localeCompare(a.at) || b.hid - a.hid);
+  index.recent = index.recent.slice(0, RECENT_KEEP);
+  // The newest minute and the plays in it, for the next incremental read.
+  let newest = index.newestAt;
+  for (const r of index.recent) if (!newest || r.at > newest) newest = r.at;
+  if (newest !== index.newestAt) { index.newestAt = newest; index.newestIds = []; }
+  index.newestIds = [...new Set([...index.newestIds, ...index.recent.filter((r) => r.at === index.newestAt).map((r) => r.hid)])];
+  return added;
+}
+
+// Takes one play out (Undo). False when the index never had it.
+export function unindexPlay(index, hid) {
+  const i = index.recent.findIndex((r) => r.hid === hid);
+  if (i < 0) return false;
+  const r = index.recent[i];
+  index.recent.splice(i, 1);
+  const sh = index.shows[r.show];
+  const k = `${r.season}.${r.number}`;
+  if (sh && sh.e[k]) { if (--sh.e[k] <= 0) delete sh.e[k]; }
+  const day = r.at.slice(0, 10);
+  if (index.perDay[day]) { if (--index.perDay[day] <= 0) delete index.perDay[day]; }
+  index.total = Math.max(0, index.total - 1);
+  index.newestIds = index.newestIds.filter((x) => x !== hid);
+  return true;
+}
+
+// Distinct regular (season > 0) episodes watched, per show.
+function regularCount(index, id) {
+  const sh = index && index.shows[id];
+  if (!sh) return 0;
+  return Object.keys(sh.e).filter((k) => !k.startsWith('0.')).length;
+}
+
+const historyPath = (page, extra = '') => `/sync/history/episodes?page=${page}&limit=${HISTORY_PAGE}${extra}`;
+
+async function historyPage(ctx, page, extra) {
+  const r = await traktGet({ ...ctx, path: historyPath(page, extra) });
+  if (r.status !== 200 || !Array.isArray(r.body)) throw Object.assign(new Error(`Trakt answered HTTP ${r.status} for page ${page} of the history.`), { status: 502 });
+  return { items: r.body, pages: Number(r.headers['x-pagination-page-count']) || 1, count: Number(r.headers['x-pagination-item-count']) };
+}
+
+// Every page, a few at a time.
+async function readAllHistory(ctx) {
+  const first = await historyPage(ctx, 1, '');
+  const items = [...first.items];
+  let next = 2;
+  await Promise.all(Array.from({ length: HISTORY_CONCURRENCY }, async () => {
+    while (next <= first.pages) {
+      const page = next++;
+      items.push(...(await historyPage(ctx, page, '')).items);
+    }
+  }));
+  return { items, count: first.count };
+}
+
+// The index, brought up to date: incremental when it can be, rebuilt when not.
+export async function syncHistoryIndex(ctx) {
+  const saved = await ctx.kv.get(HISTORY_KEY);
+  let index = saved && saved.v === INDEX_VERSION ? saved : null;
+  let rebuilt = false;
+  if (index && index.newestAt) {
+    // New plays since the newest one counted (start_at is inclusive).
+    const since = `&start_at=${encodeURIComponent(index.newestAt)}`;
+    const first = await historyPage(ctx, 1, since);
+    const items = [...first.items];
+    for (let page = 2; page <= first.pages; page++) items.push(...(await historyPage(ctx, page, since)).items);
+    indexPlays(index, items);
+    // Trakt's total: anything else (a play removed elsewhere) means rebuild.
+    const total = (await historyPage(ctx, 1, '')).count;
+    if (!Number.isFinite(total) || total !== index.total) index = null;
+  }
+  if (!index) {
+    const all = await readAllHistory(ctx);
+    index = emptyIndex();
+    indexPlays(index, all.items);
+    rebuilt = true;
+  }
+  await ctx.kv.set(HISTORY_KEY, index).catch(() => {});
+  return { index, rebuilt };
 }
 
 // Which card one (not dropped) show belongs on, and its row there. A progress
@@ -105,17 +228,14 @@ export function placeShow(row, p, now) {
   return { list: 'watching', row: { ...base, next } };
 }
 
-export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], progress = {}, now = Date.now() }) {
+export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], progress = {}, index = emptyIndex(), now = Date.now() }) {
   const droppedIds = new Set(dropped.map(idOf).filter(Boolean));
   const out = { watching: [], stalled: [], caughtUp: [], finished: [], dropped: [], watchlist: [], upcoming: [], history: null, stats: null, builtAt: new Date(now).toISOString() };
-  const allTimes = [];
   for (const item of watched) {
     const show = item.show || {};
     const id = show.ids && show.ids.trakt;
     if (!id) continue;
-    const { regular, times } = watchedEpisodes(item);
-    for (const t of times) allTimes.push({ ...t, id, title: show.title || '' });
-    const row = { ...brief(show), watched: regular, aired: Number(show.aired_episodes) || 0, status: show.status || null, lastWatched: item.last_watched_at || null };
+    const row = { ...brief(show), watched: regularCount(index, id), aired: Number(show.aired_episodes) || 0, status: show.status || null, lastWatched: item.last_watched_at || null };
     if (droppedIds.has(id)) { out.dropped.push(row); continue; }
     const placed = placeShow(row, progress[id], now);
     out[placed.list].push(placed.row);
@@ -142,24 +262,23 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
   }
   out.upcoming.sort((a, b) => (a.firstAired || '').localeCompare(b.firstAired || ''));
 
-  // History: per year of last watch, without the bulk-add days.
-  const perDay = new Map();
-  for (const t of allTimes) { const d = t.at.slice(0, 10); perDay.set(d, (perDay.get(d) || 0) + 1); }
-  const bulkDays = [...perDay].filter(([, n]) => n > BULK_DAY).map(([d, n]) => ({ day: d, episodes: n })).sort((a, b) => a.day.localeCompare(b.day));
+  // History: plays per year (UTC day of the play), without the bulk-add days.
+  const days = Object.entries(index.perDay);
+  const bulkDays = days.filter(([, n]) => n > BULK_DAY).map(([d, n]) => ({ day: d, episodes: n })).sort((a, b) => a.day.localeCompare(b.day));
   const bulk = new Set(bulkDays.map((b) => b.day));
   const perYear = {};
-  for (const t of allTimes) {
-    if (bulk.has(t.at.slice(0, 10))) continue;
-    const y = t.at.slice(0, 4);
-    perYear[y] = (perYear[y] || 0) + 1;
+  for (const [d, n] of days) {
+    if (bulk.has(d)) continue;
+    const y = d.slice(0, 4);
+    perYear[y] = (perYear[y] || 0) + n;
   }
-  const recent = allTimes.filter((t) => !droppedIds.has(t.id)).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 12)
-    .map((t) => ({ id: t.id, title: t.title, season: t.season, number: t.number, at: t.at }));
+  const recent = index.recent.filter((r) => !droppedIds.has(r.show)).slice(0, 12)
+    .map((r) => ({ id: r.show, title: r.title, season: r.season, number: r.number, at: r.at, historyId: r.hid }));
   out.history = {
     perYear: Object.keys(perYear).sort().map((y) => ({ year: Number(y), episodes: perYear[y] })),
     bulkDays,
     bulkEpisodes: bulkDays.reduce((n, b) => n + b.episodes, 0),
-    totalEpisodes: allTimes.length,
+    totalEpisodes: index.total,
     recent,
   };
   const thisYear = String(new Date(now).getUTCFullYear());
@@ -206,7 +325,8 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
   // at once. memoKv keeps the fresh pair, so they all reuse it.
   await accessToken(ctx);
   const today = new Date(now).toISOString().slice(0, 10);
-  const [watched, dropped, watchlist, calendarAnswer] = await Promise.all([
+  const [{ index, rebuilt }, watched, dropped, watchlist, calendarAnswer] = await Promise.all([
+    syncHistoryIndex(ctx),
     getAll(ctx, '/sync/watched/shows?extended=full,images'),
     getAll(ctx, '/users/hidden/dropped?type=show'),
     getAll(ctx, '/sync/watchlist/shows?extended=full,images'),
@@ -215,7 +335,7 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
   const calendar = calendarAnswer.status === 200 && Array.isArray(calendarAnswer.body) ? calendarAnswer.body : [];
 
   // Progress only for shows that look in progress and recent (see the header).
-  const first = buildShowsModel({ watched, dropped, watchlist: [], calendar: [], now });
+  const first = buildShowsModel({ watched, dropped, watchlist: [], calendar: [], index, now });
   const ids = first.watching.slice(0, MAX_PROGRESS).map((r) => r.id);
   const progress = {};
   let i = 0;
@@ -226,8 +346,9 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
       if (r && r.status === 200 && r.body) progress[id] = r.body;
     }
   }));
-  const model = buildShowsModel({ watched, dropped, watchlist, calendar, progress, now });
+  const model = buildShowsModel({ watched, dropped, watchlist, calendar, progress, index, now });
   model.progressRead = ids.length;
+  model.historyRebuilt = rebuilt;
   model.posters = await addPosters(model, { kv, fetchFn, tmdbToken });
   await kv.set(SHOWS_CACHE_KEY, model, CACHE_SECONDS).catch(() => {});
   return { ...model, cached: false };
@@ -361,6 +482,10 @@ export async function unmarkWatched({ kv, fetchFn, clientId, tmdbToken, show, se
   const cached = await kv.get(SHOWS_CACHE_KEY);
   await kv.del(SHOWS_CACHE_KEY).catch(() => {});
   if (!deleted) throw Object.assign(new Error('Trakt had no such play to remove (already undone?). Refresh to see where things stand.'), { status: 409 });
+  // If a load indexed the play meanwhile, take it out, or the index's total
+  // would disagree with Trakt's and the next load would rebuild it whole.
+  const idx = await kv.get(HISTORY_KEY).catch(() => null);
+  if (idx && idx.v && unindexPlay(idx, historyId)) await kv.set(HISTORY_KEY, idx).catch(() => {});
   if (!cached || !cached.builtAt) {
     return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), behind: false, rebuilt: true };
   }

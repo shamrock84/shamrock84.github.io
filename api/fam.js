@@ -456,8 +456,10 @@ async function handleTvTrakt(req, res, fetchFn) {
 }
 
 // A Trakt history write of up to 1,000 episodes can take Trakt several
-// seconds; the default limit was too tight to be sure of an answer.
-export const config = { maxDuration: 30 };
+// seconds; the default limit was too tight to be sure of an answer. 60, not
+// 30: myTV's first load after its history index is built (or found out of
+// step) reads all ~47 pages of Trakt's play history (tvshows.mjs).
+export const config = { maxDuration: 60 };
 
 export default async function handler(req, res, fetchFn = fetch) {
   if (applyCors(req, res, { methods: 'GET, POST, OPTIONS', headers: 'Content-Type, Authorization' })) return;

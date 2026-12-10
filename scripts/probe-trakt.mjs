@@ -29,6 +29,17 @@
 //       empty account but a re-run would have re-sent shows 101+ as rewatches.
 //     - watched_at is stored to the minute (23:17:51 came back 23:17:00).
 //     - /calendars/my/shows answered 32 airings for the next 14 days.
+//   RUN 3 (2026-12-11, the Shows tab showing no History): /sync/watched/shows
+//     no longer carries `seasons` at all: not by default, not with
+//     extended=full, seasons or full,seasons, and not under /users/:id/watched.
+//     Each item is only plays, last_watched_at, reset_at and the show. So
+//     per-episode counts and History now come from /sync/history/episodes,
+//     which answers at most 250 a page (11,668 plays = 47 pages, both
+//     limit=1000 and limit=10000 gave 47). tvshows.mjs keeps an index of it
+//     (tv:history), and the import plans against it too: planned against the
+//     watched list, a re-run would have re-sent every episode.
+//   Inputs since RUN 3: `paths` (space-separated, replaces the default list)
+//   and `shows` (summarises the Shows tab's model).
 
 const API_BASE = process.env.MYFFL_API_BASE || 'https://shamrock84-github-io.vercel.app';
 
