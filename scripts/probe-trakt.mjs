@@ -20,6 +20,15 @@
 //     - Episodes carry images (media.trakt.tv/... screenshot .webp), so Trakt
 //       now serves pictures itself; show posters are still to check.
 //     - No x-ratelimit header came back on GETs.
+//   RUN 2 (2026-12-10, after the Television Time import): history 11,667
+//     episodes, 448 watched shows, watchlist 403 (one show not found on
+//     Trakt), dropped 275: the import landed whole.
+//     - Sync lists are PAGED even when no page is asked for: /sync/watched/shows
+//       answered page 1 of 5 at 100 shows a page. Any full read must page
+//       (MyTV.hasMorePages); the first import read one page, harmless on an
+//       empty account but a re-run would have re-sent shows 101+ as rewatches.
+//     - watched_at is stored to the minute (23:17:51 came back 23:17:00).
+//     - /calendars/my/shows answered 32 airings for the next 14 days.
 
 const API_BASE = process.env.MYFFL_API_BASE || 'https://shamrock84-github-io.vercel.app';
 
