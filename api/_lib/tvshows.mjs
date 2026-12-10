@@ -448,7 +448,9 @@ export async function markWatched({ kv, fetchFn, clientId, tmdbToken, show, seas
   const top = h && h.status === 200 && Array.isArray(h.body) ? h.body[0] : null;
   if (top && top.episode && top.episode.season === season && top.episode.number === number && Number.isInteger(top.id)) historyId = top.id;
 
-  if (!cached || !cached.builtAt) {
+  // No cached model, or a show it doesn't hold yet (started from search):
+  // rebuild, so the show lands on its card with its progress.
+  if (!cached || !cached.builtAt || !findRow(cached, show)) {
     const model = await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now });
     return { model, historyId, behind: false, rebuilt: true };
   }
@@ -530,8 +532,8 @@ function tmdbRequest(token, path) {
   return { url: `https://api.themoviedb.org/3${path}`, headers: { accept: 'application/json', Authorization: `Bearer ${t}` } };
 }
 
-export async function addPosters(model, { kv, fetchFn, tmdbToken }) {
-  const rows = POSTER_ORDER.flatMap((k) => model[k] || []);
+export async function addPosters(model, { kv, fetchFn, tmdbToken }, order = POSTER_ORDER) {
+  const rows = order.flatMap((k) => model[k] || []);
   const stats = { source: tmdbToken ? 'tmdb' : 'trakt', known: 0, fetched: 0, missing: 0, failed: 0 };
   if (!tmdbToken) return stats;
   const saved = (await kv.get(POSTERS_KEY).catch(() => null)) || {};
@@ -563,4 +565,61 @@ export async function addPosters(model, { kv, fetchFn, tmdbToken }) {
   }
   stats.missing = Math.max(0, want.length - batch.length) + stats.failed;
   return stats;
+}
+
+// ---- Search and add ------------------------------------------------------------
+// The Shows tab's search box: Trakt's show search (/search/show), at most
+// SEARCH_LIMIT results with posters (from the same TMDB cache). Adding is
+// either `watchlist` (below) or marking S01E01 watched (markWatched, which
+// rebuilds the model for a show it doesn't hold yet).
+export const SEARCH_LIMIT = 10;
+
+export function validSearchQuery(q) {
+  const t = typeof q === 'string' ? q.replace(/\s+/g, ' ').trim() : '';
+  return t.length >= 1 && t.length <= 100 ? t : null;
+}
+
+export async function searchShows({ kv, fetchFn, clientId, tmdbToken, query, now = Date.now() }) {
+  const q = validSearchQuery(query);
+  if (!q) throw Object.assign(new Error('Search for 1 to 100 characters.'), { status: 400 });
+  const ctx = { kv: memoKv(kv), fetchFn, clientId, now };
+  // Dots encoded too: validReadPath refuses any '..' (a title can hold one).
+  const encoded = encodeURIComponent(q).replace(/\./g, '%2E');
+  const r = await traktGet({ ...ctx, path: `/search/show?query=${encoded}&extended=full&limit=${SEARCH_LIMIT}` });
+  if (r.status !== 200 || !Array.isArray(r.body)) throw Object.assign(new Error(`Trakt answered HTTP ${r.status} to the search.`), { status: 502 });
+  const results = r.body.filter((x) => x && x.show && idOf(x)).slice(0, SEARCH_LIMIT).map((x) => ({
+    ...brief(x.show),
+    status: x.show.status || null,
+    aired: Number(x.show.aired_episodes) || 0,
+    network: x.show.network || null,
+    overview: typeof x.show.overview === 'string' ? x.show.overview.slice(0, 300) : '',
+  }));
+  await addPosters({ search: results }, { kv, fetchFn, tmdbToken }, ['search']);
+  return { query: q, results };
+}
+
+// Adds one show to the watchlist and to the cached model's Watchlist card.
+export async function addToWatchlist({ kv, fetchFn, clientId, tmdbToken, show, now = Date.now() }) {
+  if (!(Number.isInteger(show) && show > 0)) throw Object.assign(new Error('Nothing was sent to Trakt — show must be a Trakt id.'), { status: 400 });
+  const ctx = { kv: memoKv(kv), fetchFn, clientId, now };
+  const answer = await traktWrite({ ...ctx, action: 'watchlist-add', body: { shows: [{ ids: { trakt: show } }] } });
+  const b = answer.body || {};
+  const added = (b.added && b.added.shows) || 0;
+  const existing = (b.existing && b.existing.shows) || 0;
+  if (!added && !existing) throw Object.assign(new Error('Trakt didn\'t add it (it may not know that show).'), { status: 422 });
+  const cached = await kv.get(SHOWS_CACHE_KEY);
+  if (!cached || !cached.builtAt) {
+    await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+    return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), added: !!added };
+  }
+  if (!cached.watchlist.some((r) => r.id === show)) {
+    const d = await traktGet({ ...ctx, path: `/shows/${show}?extended=full` }).catch(() => null);
+    const s = d && d.status === 200 && d.body ? d.body : { ids: { trakt: show }, title: '(untitled)' };
+    const row = { ...brief(s), listedAt: new Date(now).toISOString(), status: s.status || null };
+    await addPosters({ watchlist: [row] }, { kv, fetchFn, tmdbToken }, ['watchlist']);
+    cached.watchlist.unshift(row);
+    restats(cached, now);
+  }
+  await kv.set(SHOWS_CACHE_KEY, cached, CACHE_SECONDS).catch(() => {});
+  return { model: { ...cached, cached: false }, added: !!added };
 }
