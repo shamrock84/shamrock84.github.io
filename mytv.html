@@ -19,12 +19,14 @@
 		`resource=tvtrakt` (api/_lib/trakt.mjs), never directly, so the Trakt
 		login stays on the server.
 
-		The Shows tab is read-only so far and needs the login (Trakt is
-		private): one `action: 'shows'` call answers the whole model, built
+		The Shows tab needs the login (Trakt is private): one `action: 'shows'` call answers the whole model, built
 		server-side and cached ten minutes (api/_lib/tvshows.mjs, whose header
 		has the rules: what counts as Watching, Stalled, Caught up, Finished;
 		why bulk-add days are left out of History). The header's refresh
-		button skips that cache. Marking episodes watched comes next.
+		button skips that cache. Each Watching row's ✓ marks its next episode
+		watched (`action: 'watched'`), with an Undo that removes that one play
+		by its Trakt history id; both patch the cached model server-side, and
+		an unanswered write is never retried (markWatched in tvshows.mjs).
 
 		Logged in, an Admin tab has the Trakt card (connect the account,
 		Trakt's device flow) and the Tasks and Quick Links cards the other
@@ -152,6 +154,15 @@
 		.show-meta { font-size: 0.78rem; color: var(--muted); }
 		.show-next { font-size: 0.82rem; }
 		.show-next b { color: var(--accent); font-weight: 600; }
+		/* The watched button: a round tick at the end of a Watching row. */
+		.watch-btn { flex: none; width: 2.2rem; height: 2.2rem; border-radius: 999px; border: 1.5px solid var(--accent); background: var(--card-bg); color: var(--accent); font-size: 1rem; font-weight: 700; line-height: 1; cursor: pointer; }
+		.watch-btn:hover:not(:disabled) { background: var(--accent); color: #fff; }
+		.watch-btn:disabled { opacity: 0.4; cursor: default; }
+		.watch-btn.busy { animation: watch-pulse 0.9s ease-in-out infinite; }
+		@keyframes watch-pulse { 50% { opacity: 0.35; } }
+		.watch-btn:focus-visible, .undo-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		.undo-btn { padding: 0 0.2rem; border: none; background: none; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }
+		.undo-btn:disabled { opacity: 0.5; cursor: default; }
 		.when { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
 		/* Posters are 2:3. A show without one gets a tinted tile with its title. */
 		.poster { display: block; flex: none; border-radius: 4px; background: var(--cover-empty); object-fit: cover; overflow: hidden; }
@@ -1352,7 +1363,7 @@ var MyTV = (function () {
 		});
 		const out = await res.json().catch(() => ({}));
 		if (res.status === 401) { expireSession(); throw new Error('Your session expired.'); }
-		if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+		if (!res.ok) throw Object.assign(new Error(out.error || `HTTP ${res.status}`), { status: res.status });
 		return out;
 	}
 	function setTrakt(next) {
@@ -1591,8 +1602,8 @@ var MyTV = (function () {
 	// One call draws it all: `action: 'shows'` (api/_lib/tvshows.mjs) reads
 	// Trakt server-side and answers a compact model, cached there for ten
 	// minutes; the refresh button asks it to skip that cache. Trakt is behind
-	// the login, so logged out the tab only says so. Read-only for now:
-	// marking episodes watched comes next.
+	// the login, so logged out the tab only says so. The ✓ on a Watching row
+	// marks its next episode watched (markWatched, below).
 	let shows = null;          // the last model
 	let showsState = 'idle';   // idle | loading | ready | error
 	let showsError = '';
@@ -1600,6 +1611,12 @@ var MyTV = (function () {
 	const showsPage = { watching: 0, finished: 0, watchlist: 0, dropped: 0 };
 	const showsOpen = { stalled: false, caughtUp: false };
 	const PAGE_SIZE = { watching: 6, finished: 24, watchlist: 10, dropped: 10 };
+	// The watched button. One write at a time: each patches the server's cached
+	// model, and two at once would each patch the copy from before the other.
+	// A show whose write went unanswered stays locked until the next load:
+	// Trakt may have recorded it, and a second click would be a second play.
+	let watchBusy = null;          // the show id being written, or 'undo'
+	let lockedShows = new Set();
 
 	async function loadShows(refresh) {
 		if (!isLoggedIn()) return;
@@ -1612,6 +1629,7 @@ var MyTV = (function () {
 			if (token !== showsToken) return;
 			shows = model;
 			showsState = 'ready';
+			lockedShows = new Set();
 		} catch (err) {
 			if (token !== showsToken) return;
 			showsState = 'error';
@@ -1642,8 +1660,8 @@ var MyTV = (function () {
 		return b;
 	}
 	function progressText(row) { return row.aired ? `${row.watched.toLocaleString('en-US')} of ${MyTV.plural(row.aired, 'episode')}` : ''; }
-	function showRow(row, lines) {
-		return el('div', { class: 'show-row' }, [poster(row, 'poster-sm'), el('div', { class: 'show-main' }, [showLink(row), ...lines.filter(Boolean)])]);
+	function showRow(row, lines, trailing) {
+		return el('div', { class: 'show-row' }, [poster(row, 'poster-sm'), el('div', { class: 'show-main' }, [showLink(row), ...lines.filter(Boolean)]), trailing || null]);
 	}
 	function meta(text) { return text ? el('span', { class: 'show-meta', text }) : null; }
 
@@ -1654,7 +1672,67 @@ var MyTV = (function () {
 			if (row.next.title) next.appendChild(document.createTextNode(` · ${row.next.title}`));
 		}
 		const last = row.lastWatched ? `last watched ${MyTV.timeAgo(row.lastWatched, now)}` : '';
-		return showRow(row, [next, bar(row), meta([progressText(row), last].filter(Boolean).join(' · '))]);
+		return showRow(row, [next, bar(row), meta([progressText(row), last].filter(Boolean).join(' · '))], row.next ? watchButton(row) : null);
+	}
+	function watchButton(row) {
+		const code = MyTV.epCode(row.next.season, row.next.number);
+		const locked = lockedShows.has(row.id);
+		const btn = el('button', { type: 'button', class: `watch-btn${watchBusy === row.id ? ' busy' : ''}`, text: '✓',
+			title: locked ? 'Refresh first: Trakt may already have this one' : `Mark ${code} watched`, 'aria-label': `Mark ${row.title} ${code} watched` });
+		btn.disabled = watchBusy !== null || locked;
+		btn.addEventListener('click', () => markWatched(row));
+		return btn;
+	}
+
+	async function markWatched(row) {
+		if (watchBusy !== null || !row.next) return;
+		const ep = { season: row.next.season, number: row.next.number };
+		const name = `${row.title} ${MyTV.epCode(ep.season, ep.number)}`;
+		watchBusy = row.id;
+		setStatus(`Marking ${name} watched…`);
+		renderShows();
+		try {
+			const r = await postTrakt({ action: 'watched', show: row.id, ...ep });
+			if (!isLoggedIn()) return;
+			shows = r.model;
+			watchBusy = null;
+			renderShows();
+			const note = r.behind ? ' Trakt hasn\'t caught up yet: refresh in a minute for the next episode.' : '';
+			setStatus(`Marked ${name} watched.${note}`, 'ok');
+			if (r.historyId) statusEl.appendChild(undoButton({ id: row.id, title: row.title, ...ep, historyId: r.historyId }));
+		} catch (err) {
+			watchBusy = null;
+			// No answer (504) or an unclear one: it may be on Trakt. Lock until a refresh.
+			if (!err.status || err.status >= 500) lockedShows.add(row.id);
+			renderShows();
+			setStatus(`Couldn't mark ${name} watched: ${err.message}`, 'error');
+		}
+	}
+	function undoButton(entry) {
+		const btn = el('button', { type: 'button', class: 'undo-btn', text: 'Undo', 'aria-label': `Undo ${entry.title} ${MyTV.epCode(entry.season, entry.number)}` });
+		btn.disabled = watchBusy !== null;
+		btn.addEventListener('click', () => unmarkWatched(entry));
+		return btn;
+	}
+	async function unmarkWatched(entry) {
+		if (watchBusy !== null) return;
+		const name = `${entry.title} ${MyTV.epCode(entry.season, entry.number)}`;
+		watchBusy = 'undo';
+		setStatus(`Undoing ${name}…`);
+		renderShows();
+		try {
+			const r = await postTrakt({ action: 'unwatched', show: entry.id, season: entry.season, number: entry.number, historyId: entry.historyId });
+			if (!isLoggedIn()) return;
+			shows = r.model;
+			watchBusy = null;
+			lockedShows.delete(entry.id);
+			renderShows();
+			setStatus(`Undone: ${name} is unwatched again.${r.behind ? ' Trakt hasn\'t caught up yet: refresh in a minute.' : ''}`, 'ok');
+		} catch (err) {
+			watchBusy = null;
+			renderShows();
+			setStatus(`Couldn't undo ${name}: ${err.message}`, 'error');
+		}
 	}
 	function plainRow(row, now, when) {
 		const bits = [row.year, progressText(row), when].filter(Boolean);
@@ -1703,7 +1781,7 @@ var MyTV = (function () {
 		const refresh = document.getElementById('refresh-btn');
 		const subtitle = document.getElementById('subtitle');
 		refresh.classList.toggle('hidden', !isLoggedIn());
-		refresh.disabled = showsState === 'loading';
+		refresh.disabled = showsState === 'loading' || watchBusy !== null;
 		refresh.classList.toggle('spinning', showsState === 'loading');
 		message.classList.remove('error');
 		if (!isLoggedIn()) {
@@ -1805,9 +1883,12 @@ var MyTV = (function () {
 		const recent = document.getElementById('history-recent');
 		recent.textContent = '';
 		((h && h.recent) || []).forEach((r) => {
+			const when = el('span', { class: 'when', text: MyTV.timeAgo(r.at, now) });
+			// Plays marked on this page carry their Trakt history id, so they can be undone.
+			if (r.historyId) when.prepend(undoButton(r), document.createTextNode(' '));
 			recent.appendChild(el('div', { class: 'recent-row', title: `${r.title} ${MyTV.epCode(r.season, r.number)}` }, [
 				el('span', { text: `${r.title} · ${MyTV.epCode(r.season, r.number)}` }),
-				el('span', { class: 'when', text: MyTV.timeAgo(r.at, now) }),
+				when,
 			]));
 		});
 		emptyNote(recent, 'Nothing yet.');
@@ -1853,7 +1934,7 @@ var MyTV = (function () {
 		if (tab === 'admin') adminView().forEach((c) => admin.appendChild(c));
 		// Shows: loaded the first time it is seen while logged in; logged out it
 		// forgets the model (private, like the tasks) and says to log in.
-		if (!isLoggedIn()) { showsToken++; shows = null; showsState = 'idle'; }
+		if (!isLoggedIn()) { showsToken++; shows = null; showsState = 'idle'; watchBusy = null; lockedShows = new Set(); }
 		else if (tab === 'shows' && showsState === 'idle' && !shows) { loadShows(false); return; }
 		renderShows();
 	}
