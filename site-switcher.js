@@ -28,9 +28,13 @@
 //    scrolling tables, and `touch-action: pan-y` hands vertical scrolling back
 //    to the browser while keeping horizontal drags for us.
 //
-// The strip is capped at a large phone's width (430px) and centred, so on a
-// desktop it looks exactly as it does on a phone instead of stretching the
-// neighbours and arrows across the whole header.
+// On a phone the strip is capped at 430px and shows one neighbour each side.
+// On a desktop (min-width: 900px) it widens to 75% of the viewport and shows a
+// second neighbour each side, fainter, so five of the sites are in view.
+// Widening without the extra pair would only spread three logos further
+// apart. The outer pair is in the DOM everywhere and hidden by CSS below the
+// breakpoint, so resizing needs no JS. With fewer than five sites the outer
+// pair would repeat the inner one (or the page itself), so it is left out.
 //
 // Not done on purpose: no prefetch of the neighbours (myffl.html is ~1MB and
 // a visit to myVST would pay for it every time), and no ← → keyboard shortcut
@@ -59,7 +63,12 @@
 		var i = -1;
 		for (var j = 0; j < n; j++) if (order[j].key === key) i = j;
 		if (i < 0) return null;
-		return { current: order[i], prev: order[(i + n - 1) % n], next: order[(i + 1) % n] };
+		return {
+			current: order[i], prev: order[(i + n - 1) % n], next: order[(i + 1) % n],
+			// The outer pair, shown on desktop; null when it would repeat a site.
+			prev2: n >= 5 ? order[(i + n - 2) % n] : null,
+			next2: n >= 5 ? order[(i + 2) % n] : null,
+		};
 	}
 
 	var api = { SITES: SITES, neighbours: neighbours };
@@ -109,6 +118,17 @@
 		'.sw-arrow:hover { opacity: 1; }',
 		'.sw-arrow.sw-l { left: 0; } .sw-arrow.sw-r { right: 0; }',
 		'.sw-arrow svg { width: 11px; height: 40px; }',
+		'.sw-item.sw-outer { display: none; }',
+		'@media (min-width: 900px) {',
+		// Breaks out of the page's own container (index.html and vikings.html cap
+		// theirs narrower), centred on it, so the strip is the same width on
+		// every site and doesn't jump as you swipe between them.
+		'  .site-switcher { width: 75vw; max-width: none; margin-left: calc(50% - 37.5vw); }',
+		'  .sw-track { -webkit-mask-image: linear-gradient(to right, transparent 1%, #000 24%, #000 76%, transparent 99%);',
+		'    mask-image: linear-gradient(to right, transparent 1%, #000 24%, #000 76%, transparent 99%); }',
+		'  .sw-item { left: calc(50% + var(--sw-x, 0) * 20%); }',
+		'  .sw-item.sw-outer { display: flex; opacity: .45; transform: translate(-50%, -50%) scale(.7); }',
+		'}',
 		'@media (prefers-reduced-motion: reduce) { .sw-item { transition: none; } }',
 	].join('\n');
 	var style = document.createElement('style');
@@ -161,7 +181,7 @@
 
 	function neighbourLink(site, x, dir) {
 		var a = document.createElement('a');
-		a.className = 'sw-item sw-side';
+		a.className = 'sw-item sw-side' + (Math.abs(x) > 1 ? ' sw-outer' : '');
 		a.href = base() + site.href;
 		a.setAttribute('aria-label', site.name);
 		a.style.setProperty('--sw-x', String(x));
@@ -211,9 +231,11 @@
 		title.classList.add('sw-item');
 		title.style.setProperty('--sw-x', '0');
 
+		if (around.prev2) track.appendChild(neighbourLink(around.prev2, -2, -1));
 		track.appendChild(neighbourLink(around.prev, -1, -1));
 		track.appendChild(title);
 		track.appendChild(neighbourLink(around.next, 1, 1));
+		if (around.next2) track.appendChild(neighbourLink(around.next2, 2, 1));
 		strip.appendChild(track);
 		strip.appendChild(arrowButton(around.prev, -1));
 		strip.appendChild(arrowButton(around.next, 1));
