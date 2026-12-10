@@ -2,6 +2,8 @@
 paths:
   - "mybooks.html"
   - "mytv.html"
+  - "api/_lib/trakt.mjs"
+  - "scripts/probe-trakt.mjs"
   - "vikings.html"
   - "bangers.html"
   - "index.html"
@@ -58,4 +60,5 @@ paths:
 
 ## myTV (`test-mytv.mjs`)
 
-- **A skeleton**: an empty Shows tab and myBooks' Admin tab (`?resource=tvtasks|tvquicklinks`). No data source yet; likely Trakt (posters from TMDB), committed like myBooks' file. `TV_TASKS=1` wins over the other task flags.
+- **Trakt is the backend** (`api/_lib/trakt.mjs` via `api/fam.js` `resource=tvtrakt`, POST, login-gated): it keeps the history; the page will read and write through it. Shows tab is still a skeleton. `TV_TASKS=1` wins over the other task flags.
+- **Sign-in is the device flow with PKCE: no client secret, only Vercel's `TRAKT_CLIENT_ID`.** Tokens live in Upstash (`tv:trakt:*`) and never reach the page. **Refresh tokens are single-use: save the new pair before anything else.** Read Trakt's real answers with `probe-trakt.yml` (through the link, so only `SITE_PASSWORD`); `action: 'get'` is GET-only on allowlisted paths (`validReadPath`).

@@ -6,7 +6,11 @@
 //    login-gated), the same gating as myBooks and myFish;
 //  - the page reaching another site's resources (a copy-paste from
 //    mybooks.html that kept a books resource name);
-//  - TV_TASKS=1 not reaching the task scripts and their workflows.
+//  - TV_TASKS=1 not reaching the task scripts and their workflows;
+//  - the Trakt link (api/_lib/trakt.mjs): PKCE, the device-flow states, the
+//    single-use refresh token being saved before use, the read allowlist, and
+//    the tvtrakt resource's gating. Trakt itself is faked here; the real
+//    answers are scripts/probe-trakt.mjs's job.
 // The header switcher entry is pinned by test-site-switcher.mjs and the Dev
 // quick-links entry by test-sync-dev-quicklinks.mjs.
 
@@ -16,6 +20,7 @@ import handler, { TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY
 import { TASKS_KEY as VIKINGS_TASKS_KEY, QUICKLINKS_KEY as VIKINGS_QUICKLINKS_KEY } from '../api/vikings.js';
 import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KEY } from '../api/bangers.js';
 import { createToken } from '../api/_lib/auth.mjs';
+import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -72,6 +77,135 @@ const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
     const wf = readFileSync(new URL(`../.github/workflows/${f}.yml`, import.meta.url), 'utf8');
     assert.ok(/TV_TASKS: \$\{\{ github\.event\.inputs\.tv == 'true'/.test(wf), `${f}.yml passes TV_TASKS`);
   }
+}
+
+// ---- Trakt: PKCE ---------------------------------------------------------------
+{
+  // RFC 7636 appendix B.
+  assert.equal(pkceChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'), 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM');
+  const a = pkcePair(), b = pkcePair();
+  assert.ok(a.verifier.length >= 43 && a.verifier.length <= 128 && /^[A-Za-z0-9_-]+$/.test(a.verifier), 'verifier is RFC-shaped');
+  assert.equal(a.challenge, pkceChallenge(a.verifier));
+  assert.notEqual(a.verifier, b.verifier, 'a fresh verifier per link');
+}
+
+// ---- Trakt: the device flow and the refresh, against a fake Trakt and store ------
+function fakeKv() {
+  const data = new Map();
+  return { data, get: async (k) => (data.has(k) ? structuredClone(data.get(k)) : null), set: async (k, v) => { data.set(k, structuredClone(v)); }, del: async (k) => { data.delete(k); } };
+}
+function fakeTrakt(routes) {
+  const calls = [];
+  const fetchFn = async (url, init) => {
+    const path = url.replace('https://api.trakt.tv', '');
+    const body = init.body ? JSON.parse(init.body) : null;
+    calls.push({ path, method: init.method, body, headers: init.headers });
+    const [status, json] = routes[path.split('?')[0]] ? routes[path.split('?')[0]](body, calls) : [404, null];
+    return { status, text: async () => (json == null ? '' : JSON.stringify(json)), headers: new Map([['x-pagination-page', '1']]) };
+  };
+  return { fetchFn, calls };
+}
+{
+  const kv = fakeKv();
+  let polls = 0;
+  const { fetchFn, calls } = fakeTrakt({
+    '/oauth/device/code': () => [200, { device_code: 'dev1', user_code: 'ABCD1234', verification_url: 'https://trakt.tv/activate', expires_in: 600, interval: 5 }],
+    '/oauth/device/token': () => (++polls < 2 ? [400, null] : [200, { access_token: 'acc1', refresh_token: 'ref1', expires_in: 86400, created_at: 1000 }]),
+  });
+  const ctx = { kv, fetchFn, clientId: 'cid' };
+  const started = await startLink(ctx);
+  assert.deepEqual({ ...started }, { userCode: 'ABCD1234', verificationUrl: 'https://trakt.tv/activate', expiresIn: 600, interval: 5 });
+  assert.ok(!('verifier' in started) && !('device_code' in started), 'the page never sees the verifier or device code');
+  const start = calls[0];
+  assert.equal(start.body.code_challenge_method, 'S256');
+  assert.ok(!('client_secret' in start.body), 'no client secret: PKCE');
+  assert.equal(start.headers['trakt-api-key'], 'cid');
+  assert.equal(start.headers['trakt-api-version'], '2');
+  assert.ok(start.headers['User-Agent'], 'a User-Agent for Cloudflare');
+  const pending = kv.data.get(PENDING_KEY);
+  assert.equal(start.body.code_challenge, pkceChallenge(pending.verifier), 'the stored verifier matches the challenge sent');
+  assert.equal((await pollLink(ctx)).state, 'pending');
+  assert.equal((await pollLink(ctx)).state, 'linked');
+  assert.equal(calls[2].body.code_verifier, pending.verifier, 'the poll proves the verifier');
+  assert.ok(!('client_secret' in calls[2].body));
+  assert.deepEqual(kv.data.get(TOKENS_KEY), { access_token: 'acc1', refresh_token: 'ref1', expires_at: 1000 * 1000 + 86400 * 1000, scope: null });
+  assert.ok(!kv.data.has(PENDING_KEY), 'the pending link is cleared');
+  assert.equal((await pollLink(ctx)).state, 'none');
+}
+{
+  for (const [code, state] of [[418, 'denied'], [410, 'expired'], [404, 'expired'], [409, 'expired'], [429, 'slow_down']]) {
+    const kv = fakeKv();
+    await kv.set(PENDING_KEY, { device_code: 'd', verifier: 'v' });
+    const { fetchFn } = fakeTrakt({ '/oauth/device/token': () => [code, null] });
+    assert.equal((await pollLink({ kv, fetchFn, clientId: 'c' })).state, state, `HTTP ${code} is ${state}`);
+    assert.equal(kv.data.has(PENDING_KEY), state === 'slow_down', `${state} ${state === 'slow_down' ? 'keeps' : 'clears'} the pending link`);
+  }
+}
+{
+  // A fresh token is used as is; one near expiry is refreshed, and the new pair saved.
+  const kv = fakeKv();
+  const now = 5_000_000_000;
+  await kv.set(TOKENS_KEY, { access_token: 'old', refresh_token: 'r-old', expires_at: now + 10 * 3600 * 1000 });
+  const { fetchFn, calls } = fakeTrakt({
+    '/oauth/token': (body) => [200, { access_token: 'new', refresh_token: 'r-new', expires_in: 604800, created_at: now / 1000 }],
+    '/sync/watched/shows': () => [200, [{ show: { title: 'X' } }]],
+  });
+  const ctx = { kv, fetchFn, clientId: 'c', now };
+  assert.equal(await accessToken(ctx), 'old', 'well before expiry: no refresh');
+  assert.equal(calls.length, 0);
+  await kv.set(TOKENS_KEY, { access_token: 'old', refresh_token: 'r-old', expires_at: now + 30 * 60 * 1000 });
+  const r = await traktGet({ ...ctx, path: '/sync/watched/shows?extended=noseasons' });
+  assert.equal(calls[0].path, '/oauth/token');
+  assert.equal(calls[0].body.refresh_token, 'r-old');
+  assert.equal(calls[0].body.grant_type, 'refresh_token');
+  assert.ok(!('client_secret' in calls[0].body));
+  assert.equal(kv.data.get(TOKENS_KEY).refresh_token, 'r-new', 'the new single-use refresh token is saved');
+  assert.equal(calls[1].headers.Authorization, 'Bearer new', 'and the new access token used');
+  assert.equal(r.status, 200);
+  assert.equal(r.headers['x-pagination-page'], '1');
+}
+{
+  // A dead refresh token: unless a racing refresh saved a newer pair, say reconnect.
+  const kv = fakeKv();
+  const now = 5_000_000_000;
+  await kv.set(TOKENS_KEY, { access_token: 'a', refresh_token: 'dead', expires_at: now });
+  const { fetchFn } = fakeTrakt({ '/oauth/token': () => [401, { error: 'invalid_grant' }] });
+  await assert.rejects(accessToken({ kv, fetchFn, clientId: 'c', now }), (e) => e.status === 409 && /Connect it again/.test(e.message));
+  await assert.rejects(accessToken({ kv: fakeKv(), fetchFn, clientId: 'c', now }), (e) => e.status === 409, 'not connected');
+}
+{
+  for (const ok of ['/users/settings', '/sync/watched/shows?extended=noseasons', '/shows/breaking-bad/progress/watched', '/calendars/my/shows/2026-12-10/14']) assert.ok(validReadPath(ok), ok);
+  for (const bad of ['/oauth/token', '/sync/../oauth/revoke', '//evil.com/x', 'users/settings', '/checkin', '/users/settings#x', '/sync/history remove', 42, null]) assert.ok(!validReadPath(bad), String(bad));
+  const kv = fakeKv();
+  await kv.set(TOKENS_KEY, { access_token: 'a', refresh_token: 'r' });
+  await kv.set(PENDING_KEY, { device_code: 'd' });
+  const { fetchFn, calls } = fakeTrakt({ '/oauth/revoke': () => [200, {}] });
+  await unlink({ kv, fetchFn, clientId: 'c' });
+  assert.equal(kv.data.size, 0, 'disconnect forgets the tokens and any pending link');
+  assert.equal(calls[0].path, '/oauth/revoke');
+}
+
+// ---- Trakt: the tvtrakt resource's gating ----------------------------------------
+{
+  const res = () => ({ code: null, body: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, end() { return this; }, json(b) { this.body = b; return this; } });
+  const call = async (method, body, token) => { const r = res(); await handler({ method, query: method === 'GET' ? { resource: 'tvtrakt' } : {}, body, headers: token ? { authorization: `Bearer ${token}` } : {} }, r); return r; };
+  const savedEnv = { ...process.env };
+  for (const k of Object.keys(process.env)) if (/^(UPSTASH|KV_|REDIS|STORAGE_|TRAKT_)/.test(k)) delete process.env[k];
+  process.env.SESSION_SECRET = 'test-secret';
+  const good = createToken('test-secret');
+  try {
+    assert.equal((await call('GET')).code, 405, 'POST only');
+    assert.equal((await call('POST', { resource: 'tvtrakt', action: 'status' })).code, 401, 'login-gated');
+    assert.equal((await call('POST', { resource: 'tvtrakt', action: 'status' }, good)).code, 503, 'needs TRAKT_CLIENT_ID');
+    process.env.TRAKT_CLIENT_ID = 'cid';
+    assert.equal((await call('POST', { resource: 'tvtrakt', action: 'refresh' }, good)).code, 400, 'unknown actions refused');
+    assert.equal((await call('POST', { resource: 'tvtrakt', action: 'status' }, good)).code, 500, 'then the store');
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
+    Object.assign(process.env, savedEnv);
+  }
+  assert.ok(html.includes("resource: 'tvtrakt'") && html.includes("action: 'start'") && html.includes("action: 'poll'"), 'the Admin tab connects Trakt');
+  assert.ok(!/client_secret|TRAKT_CLIENT/.test(html), 'the page holds no Trakt credential');
 }
 
 console.log('test-mytv: ok');

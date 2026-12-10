@@ -35,6 +35,12 @@
 // mytv.html (myTV) rides here as well: its Admin tab's Tasks and Quick Links
 // are `?resource=tvtasks` / `?resource=tvquicklinks`, keys `tv:*`, same gating.
 // Its shows data is not here either (none yet: the Shows tab is a skeleton).
+// `resource=tvtrakt` (POST only, login-gated) is myTV's link to Trakt
+// (api/_lib/trakt.mjs; TRAKT_CLIENT_ID Vercel variable, no secret: PKCE):
+// { action: 'start' | 'poll' | 'status' | 'disconnect' } connects the account
+// from the Admin tab, and { action: 'get', path } is a read-only pass-through
+// (GET, allowlisted paths) for scripts/probe-trakt.mjs and, later, the page.
+// The Trakt tokens live in the store (tv:trakt:*) and never leave the server.
 //
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
 // code and cache rules, but the token is the FISH_PHOTOS_ALBUM Vercel variable
@@ -74,6 +80,7 @@ import { fetchCalendar, monthWindow } from './_lib/calendarfeed.mjs';
 import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLinks } from './vikings.js';
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
+import { startLink, pollLink, linkStatus, unlink, traktGet } from './_lib/trakt.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
@@ -381,6 +388,55 @@ async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
   }
 }
 
+// myTV → Trakt (api/_lib/trakt.mjs). POST only and login-gated, like the
+// Hardcover calls; the store holds the link (no store, no Trakt).
+const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get'];
+async function handleTvTrakt(req, res, fetchFn) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'tvtrakt is POST only.' });
+    return;
+  }
+  if (!process.env.SESSION_SECRET) {
+    res.status(500).json({ error: 'SESSION_SECRET is not configured on this deployment.' });
+    return;
+  }
+  if (!bearerOk(req)) {
+    res.status(401).json({ error: 'Log in again — your session has expired or is invalid.' });
+    return;
+  }
+  const clientId = (process.env.TRAKT_CLIENT_ID || '').trim();
+  if (!clientId) {
+    res.status(503).json({ error: 'TRAKT_CLIENT_ID is not configured on this deployment.' });
+    return;
+  }
+  const action = (req.body || {}).action;
+  if (!TV_TRAKT_ACTIONS.includes(action)) {
+    res.status(400).json({ error: `Unknown action: use ${TV_TRAKT_ACTIONS.map((a) => `"${a}"`).join(', ')}.` });
+    return;
+  }
+  const store = resolveStore(process.env);
+  if (!store) {
+    res.status(500).json({ error: 'No store is configured on this deployment (see resolveStore in api/plans.js).' });
+    return;
+  }
+  const kv = {
+    get: (k) => storeGet(store, k),
+    set: (k, v, ttl) => storeSet(store, k, v, ttl),
+    del: (k) => storeRelease(store, k),
+  };
+  const ctx = { kv, fetchFn, clientId };
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    if (action === 'start') res.status(200).json(await startLink(ctx));
+    else if (action === 'poll') res.status(200).json(await pollLink(ctx));
+    else if (action === 'status') res.status(200).json(await linkStatus(ctx));
+    else if (action === 'disconnect') { await unlink(ctx); res.status(200).json({ connected: false }); }
+    else res.status(200).json(await traktGet({ ...ctx, path: req.body.path }));
+  } catch (err) {
+    res.status(err.status || 502).json({ error: err.status ? err.message : `Couldn't reach Trakt: ${err.message}` });
+  }
+}
+
 export default async function handler(req, res, fetchFn = fetch) {
   if (applyCors(req, res, { methods: 'GET, POST, OPTIONS', headers: 'Content-Type, Authorization' })) return;
   if (req.method !== 'GET' && req.method !== 'POST') {
@@ -406,6 +462,10 @@ export default async function handler(req, res, fetchFn = fetch) {
       return;
     }
     await handleFeed(res, { name: `calendar:${win.month}`, envVar: 'FAM_CALENDAR_ICS', what: 'calendar', load: (url) => fetchCalendar(url, fetchFn, win).then((cal) => ({ ...cal, month: win.month })) });
+    return;
+  }
+  if (resource === 'tvtrakt') {
+    await handleTvTrakt(req, res, fetchFn);
     return;
   }
   if (Object.hasOwn(HARDCOVER_RESOURCES, resource)) {
