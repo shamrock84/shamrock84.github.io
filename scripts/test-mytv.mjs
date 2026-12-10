@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
+import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -658,7 +658,7 @@ const prow = (id, tmdb, poster = null) => ({ id, slug: `s${id}`, title: `T${id}`
   const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
   assert.ok(src.includes("tmdbToken: (process.env.TMDB_API_TOKEN || '').trim() || null"));
   const lib = readFileSync(new URL('../api/_lib/tvshows.mjs', import.meta.url), 'utf8');
-  assert.equal((lib.match(/loadShows\(\{ kv, fetchFn, clientId, tmdbToken, refresh: true, now \}\)/g) || []).length, 2);
+  assert.equal((lib.match(/loadShows\(\{ kv, fetchFn, clientId, tmdbToken, refresh: true, now \}\)/g) || []).length, 3, 'every rebuild path (watched, unwatched, watchlist) passes the token');
   assert.ok(lib.includes('model.posters = await addPosters(model, { kv, fetchFn, tmdbToken });'));
 }
 
@@ -775,6 +775,76 @@ const play = (id, show, season, number, at, title = `Show ${show}`) => ({ id, wa
   assert.equal(plain(T.airingPage(items, now, 9)).page, 4, 'a page past the end is clamped');
   assert.equal(plain(T.airingPage(items, now, -2)).page, 0);
   assert.ok(html.includes('id="upcoming-pager"') && !html.includes('next 14 days'));
+}
+
+// ---- Search and add (tvshows.mjs searchShows / addToWatchlist) -------------------------
+{
+  assert.equal(validSearchQuery('  the   bear '), 'the bear');
+  for (const bad of ['', '   ', 5, null, 'x'.repeat(101)]) assert.equal(validSearchQuery(bad), null);
+  const kv = fakeKv();
+  await kv.set(TOKENS_KEY, { access_token: 'acc', refresh_token: 'r', expires_at: NOW + 7 * 86400000 });
+  const { fetchFn, calls } = fakeTrakt({
+    '/search/show': () => [200, [
+      { type: 'show', score: 1, show: { title: 'The Bear', year: 2022, ids: { trakt: 1, slug: 'the-bear', tmdb: 136315 }, status: 'returning series', aired_episodes: 38, network: 'FX', overview: 'A chef…' } },
+      { type: 'show', score: 0.5, show: { title: 'No id' } },
+    ]],
+  });
+  const r = await searchShows({ kv, fetchFn, clientId: 'cid', tmdbToken: null, query: ' the  bear ', now: NOW });
+  assert.equal(r.query, 'the bear');
+  assert.equal(calls[0].path, '/search/show?query=the%20bear&extended=full&limit=10', 'the query is encoded into an allowlisted read');
+  assert.deepEqual(plain(r.results), [{ id: 1, slug: 'the-bear', title: 'The Bear', year: 2022, poster: null, tmdb: 136315, status: 'returning series', aired: 38, network: 'FX', overview: 'A chef…' }], 'a result without an id is dropped');
+  await assert.rejects(searchShows({ kv, fetchFn, clientId: 'cid', query: '' }), (e) => e.status === 400);
+  // An odd query can't step outside /search/.
+  await searchShows({ kv, fetchFn, clientId: 'cid', query: '../sync/history #x' });
+  assert.ok(calls[calls.length - 1].path.startsWith('/search/show?query=%2E%2E%2Fsync%2Fhistory%20%23x&'));
+}
+{
+  // + Watchlist: one write, the cached Watchlist card patched (not rebuilt).
+  const kv = fakeKv();
+  await kv.set(TOKENS_KEY, { access_token: 'acc', refresh_token: 'r', expires_at: NOW + 7 * 86400000 });
+  const model = buildShowsModel({ watched: [], watchlist: [{ listed_at: daysAgo(3), show: { title: 'Old', ids: { trakt: 9 } } }], now: NOW });
+  await kv.set(SHOWS_CACHE_KEY, model);
+  const { fetchFn, calls } = fakeTrakt({
+    '/sync/watchlist': () => [201, { added: { shows: 1 }, existing: { shows: 0 }, not_found: { shows: [] } }],
+    '/shows/5': () => [200, { title: 'New One', year: 2025, ids: { trakt: 5, slug: 'new-one' }, status: 'returning series' }],
+  });
+  const r = await addToWatchlist({ kv, fetchFn, clientId: 'cid', show: 5, now: NOW });
+  assert.equal(r.added, true);
+  assert.deepEqual(r.model.watchlist.map((x) => x.title), ['New One', 'Old'], 'newest first');
+  assert.equal(r.model.stats.watchlist, 2);
+  assert.deepEqual(calls.filter((c) => c.method === 'POST').map((c) => c.body), [{ shows: [{ ids: { trakt: 5 } }] }]);
+  assert.equal((await kv.get(SHOWS_CACHE_KEY)).watchlist.length, 2);
+  // Already there: no second row.
+  const again = fakeTrakt({ '/sync/watchlist': () => [201, { added: { shows: 0 }, existing: { shows: 1 } }] });
+  const r2 = await addToWatchlist({ kv, fetchFn: again.fetchFn, clientId: 'cid', show: 5, now: NOW });
+  assert.equal(r2.added, false);
+  assert.equal(r2.model.watchlist.length, 2);
+  await assert.rejects(addToWatchlist({ kv, fetchFn, clientId: 'cid', show: '5' }), (e) => e.status === 400);
+  const unknown = fakeTrakt({ '/sync/watchlist': () => [201, { added: { shows: 0 }, existing: { shows: 0 }, not_found: { shows: [{ ids: { trakt: 7 } }] } }] });
+  await assert.rejects(addToWatchlist({ kv, fetchFn: unknown.fetchFn, clientId: 'cid', show: 7 }), (e) => e.status === 422);
+}
+{
+  // ✓ S01E01 on a show the model doesn't hold: rebuilt, so it lands on its card.
+  const t = await watchSetup({ progress: [{ aired: 10, completed: 1, next_episode: { season: 1, number: 2 } }] });
+  const before = t.calls.length;
+  const r = await markWatched({ ...t.ctx, show: 4242, season: 1, number: 1 }).catch((e) => e);
+  assert.equal(r.rebuilt, true);
+  assert.ok(t.calls.slice(before).some((c) => c.path.startsWith('/sync/watched/shows')), 'a full read, not a patch');
+}
+{
+  // The page: where a result already is, and what it offers.
+  const m = { watching: [{ id: 1 }], stalled: [], caughtUp: [], finished: [{ id: 2 }], dropped: [{ id: 3 }], watchlist: [{ id: 4 }] };
+  assert.deepEqual(plain(T.libraryState(m, 1)), { list: 'watching', label: 'Watching' });
+  assert.equal(T.libraryState(m, 2).label, 'Finished');
+  assert.equal(T.libraryState(m, 3).label, 'Dropped');
+  assert.equal(T.libraryState(m, 4).label, 'On watchlist');
+  assert.equal(T.libraryState(m, 5), null);
+  assert.equal(T.libraryState(null, 1), null);
+  const rr = html.slice(html.indexOf('function resultRow'), html.indexOf('function renderSearch'));
+  assert.ok(rr.includes("if (!state || state.list === 'watchlist')"), 'only a show not started yet can be started or listed');
+  assert.ok(rr.includes('markWatched({ ...row, next: { season: 1, number: 1, title: null } })'), '✓ S01E01 is the watched button (one write, ✗ undo)');
+  const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
+  assert.ok(/TV_TRAKT_ACTIONS = \[[^\]]*'search', 'watchlist'/.test(src));
 }
 
 console.log('test-mytv: ok');

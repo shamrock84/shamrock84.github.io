@@ -46,6 +46,9 @@
 // { action: 'watched', show, season, number } and { action: 'unwatched', …,
 // historyId } are its watched button and Undo: one play added, or removed by
 // its history id, and the cached model patched (tvshows.mjs markWatched).
+// { action: 'search', query } is the Shows tab's show search (Trakt's, with
+// posters), and { action: 'watchlist', show } its "+ Watchlist"; its
+// "✓ S01E01" is `watched`.
 // The Trakt tokens live in the store (tv:trakt:*) and never leave the server.
 //
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
@@ -87,7 +90,7 @@ import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLi
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
 import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
-import { loadShows, markWatched, unmarkWatched, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
+import { loadShows, markWatched, unmarkWatched, searchShows, addToWatchlist, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
@@ -397,7 +400,7 @@ async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
 
 // myTV → Trakt (api/_lib/trakt.mjs). POST only and login-gated, like the
 // Hardcover calls; the store holds the link (no store, no Trakt).
-const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'history-add', 'watchlist-add', 'drop'];
+const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'history-add', 'watchlist-add', 'drop'];
 async function handleTvTrakt(req, res, fetchFn) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'tvtrakt is POST only.' });
@@ -444,6 +447,9 @@ async function handleTvTrakt(req, res, fetchFn) {
     // The Shows tab's watched button and its Undo (they patch the cache themselves).
     else if (action === 'watched') res.status(200).json(await markWatched({ ...ctx, show: req.body.show, season: req.body.season, number: req.body.number }));
     else if (action === 'unwatched') res.status(200).json(await unmarkWatched({ ...ctx, show: req.body.show, season: req.body.season, number: req.body.number, historyId: req.body.historyId }));
+    // The Shows tab's search and its "+ Watchlist" (which patches the cache).
+    else if (action === 'search') res.status(200).json(await searchShows({ ...ctx, query: req.body.query }));
+    else if (action === 'watchlist') res.status(200).json(await addToWatchlist({ ...ctx, show: req.body.show }));
     else {
       const out = await traktWrite({ ...ctx, action, body: req.body });
       // The Shows tab's cached model is stale after any write.

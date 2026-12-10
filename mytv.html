@@ -28,6 +28,9 @@
 		that undoes it, removing that one play
 		by its Trakt history id; both patch the cached model server-side, and
 		an unanswered write is never retried (markWatched in tvshows.mjs).
+		The Add a show card searches Trakt (`action: 'search'`); a show not
+		started yet can go on the watchlist (`action: 'watchlist'`) or be
+		started with ✓ S01E01 (the same watched button).
 
 		Logged in, an Admin tab has the Trakt card (connect the account,
 		Trakt's device flow) and the Tasks and Quick Links cards the other
@@ -159,7 +162,7 @@
 		.watch-btn { flex: none; width: 2.2rem; height: 2.2rem; border-radius: 999px; border: 1.5px solid var(--accent); background: var(--card-bg); color: var(--accent); font-size: 1rem; font-weight: 700; line-height: 1; cursor: pointer; }
 		.watch-btn:hover:not(:disabled) { background: var(--accent); color: #fff; }
 		.watch-btn:disabled { opacity: 0.4; cursor: default; }
-		.watch-btn.busy { animation: watch-pulse 0.9s ease-in-out infinite; }
+		.watch-btn.busy, .add-btn.busy { animation: watch-pulse 0.9s ease-in-out infinite; }
 		@keyframes watch-pulse { 50% { opacity: 0.35; } }
 		.watch-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 		/* The ✗ that replaces it for a moment after: undo that play. */
@@ -173,6 +176,28 @@
 		.poster-empty { display: flex; align-items: flex-end; padding: 3px; font-size: 0.5rem; font-weight: 600; line-height: 1.15; color: var(--muted); word-break: break-word; }
 		.bar { height: 6px; border-radius: 999px; background: var(--chip-bg); overflow: hidden; }
 		.bar > div { height: 100%; background: var(--accent); }
+
+		/* Search and add: a box, then results with what each show is to you. */
+		.search-form { display: flex; gap: 0.5rem; }
+		.search-form input {
+			flex: 1; min-width: 0; padding: 0.5rem 0.7rem; border-radius: 8px;
+			border: 1px solid var(--border); background: var(--card-bg); color: var(--text);
+			font-size: 16px; /* under 16px, iOS Safari zooms in on focus */
+		}
+		.search-form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+		.search-form button, .add-btn {
+			border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 8px;
+			padding: 0.45rem 0.9rem; font-size: 0.85rem; font-weight: 600; cursor: pointer; white-space: nowrap;
+		}
+		.add-btn { padding: 0.3rem 0.6rem; font-size: 0.78rem; }
+		.add-btn.secondary { background: var(--card-bg); color: var(--accent); }
+		.search-form button:disabled, .add-btn:disabled { opacity: 0.5; cursor: default; }
+		.add-btn:focus-visible, .search-form button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		#search-results { margin-top: 0.6rem; }
+		#search-results:empty { margin-top: 0; }
+		.result-actions { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem; }
+		.lib-chip { font-size: 0.72rem; font-weight: 600; padding: 0.15rem 0.5rem; border-radius: 999px; background: var(--chip-bg); color: var(--accent); white-space: nowrap; }
+		.show-overview { font-size: 0.78rem; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 
 		/* Airing soon: one heading per local day. */
 		.day-group + .day-group { margin-top: 0.7rem; }
@@ -407,6 +432,15 @@
 		<div id="shows-message" class="message">Loading your shows…</div>
 		<div id="shows-content" class="hidden" style="display: flex; flex-direction: column; gap: 1rem;">
 			<section class="stats" id="stats" aria-label="Totals"></section>
+
+			<section class="card" aria-labelledby="h-search">
+				<div class="card-head"><h2 class="card-heading" id="h-search">Add a show</h2><span class="card-note" id="search-note"></span></div>
+				<form class="search-form" id="search-form" role="search">
+					<input type="search" id="search-input" placeholder="Search Trakt for a show" maxlength="100" autocomplete="off" aria-label="Search Trakt for a show">
+					<button type="submit" id="search-btn">Search</button>
+				</form>
+				<div id="search-results" class="show-list"></div>
+			</section>
 
 			<div class="row row-even">
 				<section class="card half" aria-labelledby="h-watching">
@@ -657,6 +691,16 @@ var MyTV = (function () {
 			items: (items || []).filter(function (it) { var t = Date.parse(it.firstAired); return !isNaN(t) && t >= from && t < to; }),
 		};
 	}
+	// Where a show already is in the Shows model, for the search results.
+	var LIBRARY_LABELS = [['watching', 'Watching'], ['stalled', 'Not watched in a year'], ['caughtUp', 'Caught up'], ['finished', 'Finished'], ['dropped', 'Dropped'], ['watchlist', 'On watchlist']];
+	function libraryState(model, id) {
+		if (!model) return null;
+		for (var i = 0; i < LIBRARY_LABELS.length; i++) {
+			var list = model[LIBRARY_LABELS[i][0]] || [];
+			for (var j = 0; j < list.length; j++) if (list[j].id === id) return { list: LIBRARY_LABELS[i][0], label: LIBRARY_LABELS[i][1] };
+		}
+		return null;
+	}
 	function pct(watched, aired) { return aired > 0 ? Math.max(0, Math.min(100, Math.round(watched / aired * 100))) : 0; }
 	function traktUrl(row) { return 'https://trakt.tv/shows/' + encodeURIComponent(row.slug || row.id); }
 
@@ -667,7 +711,7 @@ var MyTV = (function () {
 	}
 
 	return { parseCsv: parseCsv, watchedKeys: watchedKeys, planImport: planImport, chunks: chunks, backupFrom: backupFrom, BACKUP_FILES: BACKUP_FILES, hasMorePages: hasMorePages, pagedPath: pagedPath, notFoundNames: notFoundNames,
-		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage };
+		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState };
 })();
 </script>
 
@@ -1851,6 +1895,99 @@ var MyTV = (function () {
 	}
 	function emptyNote(box, text) { if (!box.children.length) box.appendChild(el('p', { class: 'card-note', text })); }
 
+	// ---- Add a show: search Trakt, then + Watchlist or ✓ S01E01 ----------------
+	// Results are Trakt's (`action: 'search'`, with posters). Each says where
+	// the show already is (MyTV.libraryState); one not in the library offers
+	// + Watchlist (`action: 'watchlist'`) and ✓ S01E01, which is the watched
+	// button on its first episode (markWatched, so the ✗ undo applies and the
+	// server rebuilds the model to place the new show). Same one-write rule.
+	let search = { query: '', results: null, loading: false, error: '' };
+	let searchToken = 0;
+
+	async function runSearch(query) {
+		const q = query.replace(/\s+/g, ' ').trim();
+		if (!q || !isLoggedIn()) return;
+		const token = ++searchToken;
+		search = { query: q, results: search.results, loading: true, error: '' };
+		renderSearch();
+		try {
+			const r = await postTrakt({ action: 'search', query: q });
+			if (token !== searchToken) return;
+			search = { query: q, results: r.results || [], loading: false, error: '' };
+		} catch (err) {
+			if (token !== searchToken) return;
+			search = { query: q, results: null, loading: false, error: err.message || String(err) };
+		}
+		renderSearch();
+	}
+
+	async function addToWatchlist(row) {
+		if (watchBusy !== null) return;
+		watchBusy = `wl:${row.id}`;
+		setStatus(`Adding ${row.title} to your watchlist…`);
+		renderShows();
+		try {
+			const r = await postTrakt({ action: 'watchlist', show: row.id });
+			if (!isLoggedIn()) return;
+			shows = r.model;
+			watchBusy = null;
+			renderShows();
+			setStatus(r.added ? `Added ${row.title} to your watchlist.` : `${row.title} was already on your watchlist.`, 'ok');
+		} catch (err) {
+			watchBusy = null;
+			renderShows();
+			setStatus(`Couldn't add ${row.title}: ${err.message}`, 'error');
+		}
+	}
+
+	function resultRow(row) {
+		const state = MyTV.libraryState(shows, row.id);
+		const facts = [row.year, row.network, row.status ? row.status.replace(/^\w/, (c) => c.toUpperCase()) : '', row.aired ? MyTV.plural(row.aired, 'episode') : ''].filter(Boolean).join(' · ');
+		const actions = el('div', { class: 'result-actions' });
+		if (state) actions.appendChild(el('span', { class: 'lib-chip', text: state.label }));
+		// Not started yet (new, or only on the watchlist): it can be started here.
+		if (!state || state.list === 'watchlist') {
+			if (!state) {
+				const wl = el('button', { type: 'button', class: `add-btn secondary${watchBusy === `wl:${row.id}` ? ' busy' : ''}`, text: '+ Watchlist', 'aria-label': `Add ${row.title} to your watchlist` });
+				wl.disabled = watchBusy !== null;
+				wl.addEventListener('click', () => addToWatchlist(row));
+				actions.appendChild(wl);
+			}
+			const start = el('button', { type: 'button', class: `add-btn${watchBusy === row.id ? ' busy' : ''}`, text: '✓ S01E01', title: 'Mark the first episode watched', 'aria-label': `Mark ${row.title} S01E01 watched` });
+			start.disabled = watchBusy !== null || lockedShows.has(row.id) || row.aired === 0;
+			start.addEventListener('click', () => markWatched({ ...row, next: { season: 1, number: 1, title: null } }));
+			actions.appendChild(start);
+		}
+		const overview = row.overview ? el('span', { class: 'show-overview', text: row.overview }) : null;
+		return showRow(row, [meta(facts), overview], actions);
+	}
+
+	function renderSearch() {
+		const box = document.getElementById('search-results');
+		const note = document.getElementById('search-note');
+		document.getElementById('search-btn').disabled = search.loading;
+		box.textContent = '';
+		note.textContent = '';
+		if (search.loading) { note.textContent = 'Searching…'; return; }
+		if (search.error) { box.appendChild(el('p', { class: 'card-note', text: `Couldn't search: ${search.error}` })); return; }
+		if (!search.results) return;
+		if (!search.results.length) { box.appendChild(el('p', { class: 'card-note', text: `Nothing on Trakt matches “${search.query}”.` })); return; }
+		note.textContent = MyTV.plural(search.results.length, 'result');
+		search.results.forEach((r) => box.appendChild(resultRow(r)));
+		const clear = el('button', { type: 'button', class: 'more', text: 'Clear results' });
+		clear.addEventListener('click', () => {
+			searchToken++;
+			search = { query: '', results: null, loading: false, error: '' };
+			document.getElementById('search-input').value = '';
+			renderSearch();
+		});
+		box.appendChild(clear);
+	}
+	document.getElementById('search-form').addEventListener('submit', (e) => {
+		e.preventDefault();
+		runSearch(document.getElementById('search-input').value);
+	});
+
 	function renderShows() {
 		const message = document.getElementById('shows-message');
 		const content = document.getElementById('shows-content');
@@ -1935,6 +2072,7 @@ var MyTV = (function () {
 		fillToggle('caughtup-btn', 'caughtup', 'caughtUp', shows.caughtUp, 'caught up, waiting for more', (r) => plainRow(r, now, r.status ? r.status.replace(/^\w/, (c) => c.toUpperCase()) : ''));
 
 		renderHistory(shows.history, now);
+		renderSearch();
 
 		fillPaged('finished', shows.finished, (r) => {
 			const tile = el('a', { class: 'tile', href: MyTV.traktUrl(r), target: '_blank', rel: 'noopener', title: `${r.title}${r.year ? ` (${r.year})` : ''}` });
@@ -2027,7 +2165,7 @@ var MyTV = (function () {
 		if (tab === 'admin') adminView().forEach((c) => admin.appendChild(c));
 		// Shows: loaded the first time it is seen while logged in; logged out it
 		// forgets the model (private, like the tasks) and says to log in.
-		if (!isLoggedIn()) { showsToken++; shows = null; showsState = 'idle'; watchBusy = null; lockedShows = new Set(); clearTimeout(undoTimer); undoable = null; }
+		if (!isLoggedIn()) { showsToken++; shows = null; showsState = 'idle'; watchBusy = null; lockedShows = new Set(); clearTimeout(undoTimer); undoable = null; searchToken++; search = { query: '', results: null, loading: false, error: '' }; }
 		else if (tab === 'shows' && showsState === 'idle' && !shows) { loadShows(false); return; }
 		renderShows();
 	}
