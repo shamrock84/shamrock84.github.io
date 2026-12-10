@@ -42,6 +42,8 @@
 // (GET, allowlisted paths) for scripts/probe-trakt.mjs and the page;
 // { action: 'history-add' | 'watchlist-add' | 'drop', shows } are the only
 // writes (validated, rebuilt; see trakt.mjs), for the Television Time import.
+// { action: 'shows', refresh? } is the Shows tab's whole model, built and
+// cached server-side (api/_lib/tvshows.mjs); a write clears the cache.
 // The Trakt tokens live in the store (tv:trakt:*) and never leave the server.
 //
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
@@ -83,6 +85,7 @@ import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLi
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
 import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
+import { loadShows, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
@@ -392,7 +395,7 @@ async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
 
 // myTV → Trakt (api/_lib/trakt.mjs). POST only and login-gated, like the
 // Hardcover calls; the store holds the link (no store, no Trakt).
-const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'history-add', 'watchlist-add', 'drop'];
+const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'history-add', 'watchlist-add', 'drop'];
 async function handleTvTrakt(req, res, fetchFn) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'tvtrakt is POST only.' });
@@ -432,9 +435,15 @@ async function handleTvTrakt(req, res, fetchFn) {
     if (action === 'start') res.status(200).json(await startLink(ctx));
     else if (action === 'poll') res.status(200).json(await pollLink(ctx));
     else if (action === 'status') res.status(200).json(await linkStatus(ctx));
-    else if (action === 'disconnect') { await unlink(ctx); res.status(200).json({ connected: false }); }
+    else if (action === 'disconnect') { await unlink(ctx); await kv.del(SHOWS_CACHE_KEY).catch(() => {}); res.status(200).json({ connected: false }); }
     else if (action === 'get') res.status(200).json(await traktGet({ ...ctx, path: req.body.path }));
-    else res.status(200).json(await traktWrite({ ...ctx, action, body: req.body }));
+    else if (action === 'shows') res.status(200).json(await loadShows({ ...ctx, refresh: req.body.refresh === true }));
+    else {
+      const out = await traktWrite({ ...ctx, action, body: req.body });
+      // The Shows tab's cached model is stale after any write.
+      await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+      res.status(200).json(out);
+    }
   } catch (err) {
     res.status(err.status || 502).json({ error: err.status ? err.message : `Couldn't reach Trakt: ${err.message}` });
   }

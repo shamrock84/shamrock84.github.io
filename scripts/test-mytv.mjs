@@ -22,6 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
+import { buildShowsModel, loadShows, SHOWS_CACHE_KEY, BULK_DAY } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -308,6 +309,141 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
   // A not-found show is named from the backup's shows.csv.
   const b = T.backupFrom({ 'watched-episodes.csv': 'show_trakt_id,season,episode,watched_at\n', 'shows.csv': 'trakt_id,title,year,slug,tvdb_id,imdb_id,tmdb_id\n61,"The Challenge, Again",1998,x,1,tt,2\n' });
   assert.deepEqual(plain(T.notFoundNames({ not_found: { shows: [{ ids: { trakt: 61 } }, { ids: { trakt: 7 } }] } }, b.titles)), ['The Challenge, Again (1998)', 'Trakt id 7']);
+}
+
+// ---- Shows tab: the model (api/_lib/tvshows.mjs) ------------------------------
+const NOW = Date.parse('2026-12-10T12:00:00Z');
+const daysAgo = (d) => new Date(NOW - d * 86400000).toISOString();
+function wshow(id, { title = `Show ${id}`, status = 'returning series', aired = 10, eps = [], last } = {}) {
+  // eps: [[season, number, watchedAt], …]
+  const seasons = {};
+  for (const [se, n, at] of eps) (seasons[se] ||= []).push({ number: n, plays: 1, last_watched_at: at });
+  return {
+    last_watched_at: last || eps.map((e) => e[2]).sort().pop() || null,
+    show: { title, year: 2020, ids: { trakt: id, slug: `show-${id}` }, status, aired_episodes: aired, images: { poster: [`media.trakt.tv/p/${id}.jpg`] } },
+    seasons: Object.entries(seasons).map(([n, episodes]) => ({ number: Number(n), episodes })),
+  };
+}
+const range = (se, from, to, at) => Array.from({ length: to - from + 1 }, (_, i) => [se, from + i, at]);
+{
+  const watched = [
+    wshow(1, { aired: 10, eps: [...range(1, 1, 4, daysAgo(3)), [0, 1, daysAgo(3)]] }),        // in progress, recent; a special
+    wshow(2, { aired: 10, eps: range(1, 1, 3, daysAgo(500)) }),                            // in progress, quiet a year+
+    wshow(3, { aired: 5, status: 'ended', eps: range(1, 1, 5, daysAgo(40)) }),              // all watched, ended
+    wshow(4, { aired: 5, status: 'returning series', eps: range(1, 1, 5, daysAgo(20)) }),   // all watched, more coming
+    wshow(5, { aired: 8, eps: range(1, 1, 2, daysAgo(1)) }),                               // dropped though recent
+    wshow(6, { aired: 3, status: 'canceled', eps: range(1, 1, 3, daysAgo(90)) }),           // canceled counts as finished
+  ];
+  const dropped = [{ show: { title: 'Show 5', ids: { trakt: 5, slug: 'show-5' } } }, { show: { title: 'Never watched', ids: { trakt: 9, slug: 'nw' } } }];
+  const watchlist = [{ listed_at: daysAgo(10), show: { title: 'Old add', ids: { trakt: 20 } } }, { listed_at: daysAgo(1), show: { title: 'New add', ids: { trakt: 21 }, images: { poster: ['https://x/p.jpg'] } } }];
+  const calendar = [
+    { first_aired: '2026-12-12T02:00:00.000Z', episode: { season: 2, number: 1, title: 'Back' }, show: { title: 'Show 4', ids: { trakt: 4 } } },
+    { first_aired: '2026-12-11T02:00:00.000Z', episode: { season: 1, number: 9, title: 'Nine' }, show: { title: 'Show 1', ids: { trakt: 1 } } },
+    { first_aired: '2026-12-11T03:00:00.000Z', episode: { season: 1, number: 3 }, show: { title: 'Show 5', ids: { trakt: 5 } } },
+  ];
+  const progress = { 1: { aired: 10, completed: 4, next_episode: { season: 1, number: 5, title: 'Five', first_aired: daysAgo(30) } } };
+  const m = buildShowsModel({ watched, dropped, watchlist, calendar, progress, now: NOW });
+  const ids = (k) => m[k].map((r) => r.id);
+  assert.deepEqual(ids('watching'), [1]);
+  assert.deepEqual(m.watching[0].next, { season: 1, number: 5, title: 'Five', firstAired: daysAgo(30) });
+  assert.equal(m.watching[0].watched, 4, 'the special is not counted');
+  assert.equal(m.watching[0].poster, 'https://media.trakt.tv/p/1.jpg', 'Trakt serves posters without a scheme');
+  assert.deepEqual(ids('stalled'), [2], 'in progress but not watched in a year');
+  assert.deepEqual(ids('finished'), [3, 6], 'ended and canceled, newest first');
+  assert.deepEqual(ids('caughtUp'), [4], 'all watched but still returning');
+  assert.deepEqual(ids('dropped').sort(), [5, 9], 'dropped, watched or not');
+  assert.ok(!ids('watching').includes(5), 'a dropped show is never Watching');
+  assert.deepEqual(m.upcoming.map((u) => u.id), [1, 4], 'time order, dropped show left out');
+  assert.equal(m.upcoming[0].episodeTitle, 'Nine');
+  assert.deepEqual(m.watchlist.map((r) => r.title), ['New add', 'Old add']);
+  assert.equal(m.watchlist[0].poster, 'https://x/p.jpg');
+  assert.deepEqual(m.stats, { watching: 1, episodesThisYear: 4 + 1 + 5 + 5 + 2 + 3, finished: 2, watchlist: 2 });
+  assert.equal(m.history.recent.length, 12);
+  assert.ok(m.history.recent.every((r) => r.id !== 5), 'a dropped show stays out of Recently watched');
+  assert.equal(m.history.recent[0].id, 1);
+  // Progress overrides the sync counts: a show the progress read finds complete moves on.
+  const m2 = buildShowsModel({ watched, dropped, progress: { 1: { aired: 4, completed: 4 } }, now: NOW });
+  assert.deepEqual(m2.caughtUp.map((r) => r.id).sort(), [1, 4]);
+}
+{
+  // History: a bulk-add day is left out of the years and reported apart.
+  const bulkAt = '2017-10-30T18:00:00.000Z';
+  const watched = [wshow(1, { aired: 400, status: 'ended', eps: range(1, 1, BULK_DAY + 1, bulkAt) }), wshow(2, { aired: 20, eps: [...range(1, 1, 3, '2021-05-01T20:00:00.000Z'), ...range(1, 4, 5, daysAgo(2))] })];
+  const h = buildShowsModel({ watched, now: NOW }).history;
+  assert.deepEqual(h.perYear, [{ year: 2021, episodes: 3 }, { year: 2026, episodes: 2 }]);
+  assert.deepEqual(h.bulkDays, [{ day: '2017-10-30', episodes: BULK_DAY + 1 }]);
+  assert.equal(h.bulkEpisodes, BULK_DAY + 1);
+  assert.equal(h.totalEpisodes, BULK_DAY + 6);
+  const notBulk = buildShowsModel({ watched: [wshow(1, { aired: 400, eps: range(1, 1, BULK_DAY, bulkAt) })], now: NOW }).history;
+  assert.equal(notBulk.bulkEpisodes, 0, `exactly ${BULK_DAY} in a day is still viewing`);
+}
+{
+  // loadShows: every page read, the token refreshed once, the cache honoured.
+  const kv = fakeKv();
+  await kv.set(TOKENS_KEY, { access_token: 'old', refresh_token: 'r1', expires_at: NOW - 1000 });
+  let refreshes = 0;
+  const page = (n) => Array.from({ length: n }, (_, i) => wshow(1000 + i, { aired: 2, status: 'ended', eps: range(1, 1, 2, daysAgo(5)) }));
+  const { fetchFn, calls } = fakeTrakt({
+    '/oauth/token': (body) => { refreshes++; return body.refresh_token === 'r1' ? [200, { access_token: 'new', refresh_token: 'r2', expires_in: 604800, created_at: NOW / 1000 }] : [401, null]; },
+    '/sync/watched/shows': (b, c) => [200, c[c.length - 1].path.includes('page=1&') ? page(100) : page(30)],
+    '/users/hidden/dropped': () => [200, []],
+    '/sync/watchlist/shows': () => [200, []],
+  });
+  const routesFetch = async (url, init) => (url.includes('/calendars/') ? { status: 200, text: async () => '[]', headers: new Map() } : fetchFn(url, init));
+  const ctx = { kv, fetchFn: routesFetch, clientId: 'cid', now: NOW };
+  const first = await loadShows(ctx);
+  assert.equal(refreshes, 1, 'an expired token is refreshed once, not by each parallel read');
+  assert.equal((await kv.get(TOKENS_KEY)).refresh_token, 'r2');
+  assert.equal(first.cached, false);
+  assert.equal(first.finished.length, 130, 'both pages of watched shows');
+  assert.ok(calls.filter((c) => c.path.startsWith('/sync/watched/shows')).every((c) => c.headers.Authorization === 'Bearer new'));
+  const before = calls.length;
+  const again = await loadShows(ctx);
+  assert.equal(again.cached, true);
+  assert.equal(calls.length, before, 'a cached model costs no Trakt call');
+  await loadShows({ ...ctx, refresh: true });
+  assert.ok(calls.length > before, 'refresh skips the cache');
+  assert.ok(await kv.get(SHOWS_CACHE_KEY));
+}
+{
+  // The endpoint: 'shows' is an action, and a write or disconnect clears the cache.
+  const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
+  assert.ok(/TV_TRAKT_ACTIONS = \[[^\]]*'shows'/.test(src));
+  assert.ok(/action === 'disconnect'\) \{ await unlink\(ctx\); await kv\.del\(SHOWS_CACHE_KEY\)/.test(src), 'disconnect clears the cached shows');
+  const writeBranch = src.slice(src.indexOf("const out = await traktWrite"), src.indexOf("const out = await traktWrite") + 300);
+  assert.ok(writeBranch.includes('kv.del(SHOWS_CACHE_KEY)'), 'a write clears the cached shows');
+}
+// ---- Shows tab: the page's helpers -------------------------------------------
+{
+  assert.equal(T.epCode(1, 5), 'S01E05');
+  assert.equal(T.epCode(12, 101), 'S12E101');
+  assert.equal(T.plural(1, 'show'), '1 show');
+  assert.equal(T.plural(11667, 'episode'), '11,667 episodes');
+  assert.equal(T.timeAgo(new Date(NOW - 30000).toISOString(), NOW), 'just now');
+  assert.equal(T.timeAgo(new Date(NOW - 3 * 3600000).toISOString(), NOW), '3 hours ago');
+  assert.equal(T.timeAgo(new Date(NOW - 3 * 86400000).toISOString(), NOW), '3 days ago');
+  assert.equal(T.timeAgo('', NOW), '');
+  assert.equal(T.pct(4, 10), 40);
+  assert.equal(T.pct(5, 0), 0);
+  assert.equal(T.pct(12, 10), 100);
+  assert.equal(T.traktUrl({ id: 1, slug: 'breaking-bad' }), 'https://trakt.tv/shows/breaking-bad');
+  assert.equal(T.traktUrl({ id: 1, slug: null }), 'https://trakt.tv/shows/1');
+  const noon = new Date(2026, 11, 10, 12).getTime();   // local times: the page groups by the viewer's day
+  const g = plain(T.groupByDay([
+    { firstAired: new Date(2026, 11, 10, 21).toISOString() },
+    { firstAired: new Date(2026, 11, 11, 1).toISOString() },
+    { firstAired: new Date(2026, 11, 11, 22).toISOString() },
+    { firstAired: new Date(2026, 11, 14, 20).toISOString() },
+  ], noon));
+  assert.deepEqual(g.map((x) => [x.label, x.items.length]), [['Today', 1], ['Tomorrow', 2], ['Mon, Dec 14', 1]]);
+}
+{
+  // The page: logged out it never calls Trakt; logging out forgets the model.
+  const at = html.indexOf('function renderAll()');
+  const shell = html.slice(at, html.indexOf('\n\t}\n', at));
+  assert.ok(shell.includes("if (!isLoggedIn()) { showsToken++; shows = null;"), 'logging out forgets the shows');
+  const load = html.slice(html.indexOf('async function loadShows'), html.indexOf('function poster('));
+  assert.ok(load.includes('if (!isLoggedIn()) return;') && load.includes('token !== showsToken'), 'no load logged out; a stale answer is dropped');
 }
 
 console.log('test-mytv: ok');
