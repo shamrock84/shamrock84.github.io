@@ -39,7 +39,9 @@
 // (api/_lib/trakt.mjs; TRAKT_CLIENT_ID Vercel variable, no secret: PKCE):
 // { action: 'start' | 'poll' | 'status' | 'disconnect' } connects the account
 // from the Admin tab, and { action: 'get', path } is a read-only pass-through
-// (GET, allowlisted paths) for scripts/probe-trakt.mjs and, later, the page.
+// (GET, allowlisted paths) for scripts/probe-trakt.mjs and the page;
+// { action: 'history-add' | 'watchlist-add' | 'drop', shows } are the only
+// writes (validated, rebuilt; see trakt.mjs), for the Television Time import.
 // The Trakt tokens live in the store (tv:trakt:*) and never leave the server.
 //
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
@@ -80,7 +82,7 @@ import { fetchCalendar, monthWindow } from './_lib/calendarfeed.mjs';
 import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLinks } from './vikings.js';
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
-import { startLink, pollLink, linkStatus, unlink, traktGet } from './_lib/trakt.mjs';
+import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
@@ -390,7 +392,7 @@ async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
 
 // myTV → Trakt (api/_lib/trakt.mjs). POST only and login-gated, like the
 // Hardcover calls; the store holds the link (no store, no Trakt).
-const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get'];
+const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'history-add', 'watchlist-add', 'drop'];
 async function handleTvTrakt(req, res, fetchFn) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'tvtrakt is POST only.' });
@@ -431,11 +433,16 @@ async function handleTvTrakt(req, res, fetchFn) {
     else if (action === 'poll') res.status(200).json(await pollLink(ctx));
     else if (action === 'status') res.status(200).json(await linkStatus(ctx));
     else if (action === 'disconnect') { await unlink(ctx); res.status(200).json({ connected: false }); }
-    else res.status(200).json(await traktGet({ ...ctx, path: req.body.path }));
+    else if (action === 'get') res.status(200).json(await traktGet({ ...ctx, path: req.body.path }));
+    else res.status(200).json(await traktWrite({ ...ctx, action, body: req.body }));
   } catch (err) {
     res.status(err.status || 502).json({ error: err.status ? err.message : `Couldn't reach Trakt: ${err.message}` });
   }
 }
+
+// A Trakt history write of up to 1,000 episodes can take Trakt several
+// seconds; the default limit was too tight to be sure of an answer.
+export const config = { maxDuration: 30 };
 
 export default async function handler(req, res, fetchFn = fetch) {
   if (applyCors(req, res, { methods: 'GET, POST, OPTIONS', headers: 'Content-Type, Authorization' })) return;

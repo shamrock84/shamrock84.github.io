@@ -20,7 +20,8 @@ import handler, { TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY
 import { TASKS_KEY as VIKINGS_TASKS_KEY, QUICKLINKS_KEY as VIKINGS_QUICKLINKS_KEY } from '../api/vikings.js';
 import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KEY } from '../api/bangers.js';
 import { createToken } from '../api/_lib/auth.mjs';
-import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
+import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
+import vm from 'node:vm';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -206,6 +207,89 @@ function fakeTrakt(routes) {
   }
   assert.ok(html.includes("resource: 'tvtrakt'") && html.includes("action: 'start'") && html.includes("action: 'poll'"), 'the Admin tab connects Trakt');
   assert.ok(!/client_secret|TRAKT_CLIENT/.test(html), 'the page holds no Trakt credential');
+}
+
+// ---- Import planning (the mytv-logic block, in a vm) -------------------------------
+const logic = html.match(/<script id="mytv-logic">([\s\S]*?)<\/script>/);
+assert.ok(logic, 'mytv.html keeps its pure logic in <script id="mytv-logic">');
+const vmCtx = {};
+vm.createContext(vmCtx);
+vm.runInContext(logic[1], vmCtx);
+const T = vmCtx.MyTV;
+const plain = (v) => JSON.parse(JSON.stringify(v));
+{
+  assert.deepEqual(plain(T.parseCsv('a,b\r\n1,"x, ""y"""\n2,\n')), [{ a: '1', b: 'x, "y"' }, { a: '2', b: '' }], 'quotes, doubled quotes, CRLF, empty last field');
+  assert.deepEqual(plain(T.parseCsv('﻿a\n1')), [{ a: '1' }], 'a BOM and no final newline');
+  assert.deepEqual(plain(T.parseCsv('')), []);
+}
+{
+  const w = (show, season, episode, at = '2024-01-02T03:04:05.000Z') => ({ show_trakt_id: String(show), season: String(season), episode: String(episode), watched_at: at });
+  const backup = {
+    watched: [w(1, 1, 2), w(1, 1, 1), w(1, 0, 1), w(2, 1, 1), w(2, 1, 1, '2025-01-01T00:00:00.000Z'), w(3, 1, 1), w('x', 1, 1), w(4, 1, 1, '2024-01-02')],
+    listItems: [{ list_id: 'watchlist', show_trakt_id: '9' }, { list_id: 'watchlist', show_trakt_id: '9' }, { list_id: 'television-time-archive', show_trakt_id: '8' }, { list_id: 'other', show_trakt_id: '7' }, { list_id: 'watchlist', show_trakt_id: '' }],
+  };
+  const onTrakt = [{ show: { ids: { trakt: 3 } }, seasons: [{ number: 1, episodes: [{ number: 1, plays: 1 }] }] }];
+  const p = T.planImport(backup, onTrakt, 500);
+  assert.equal(p.toSend, 4, 'four new episodes');
+  assert.equal(p.already, 1, 'what Trakt has is skipped (a re-run never doubles a play)');
+  assert.equal(p.bad, 3, 'a bad id, a date-only time and a blank list id are counted, never sent');
+  assert.deepEqual(plain(p.batches[0].shows[0]), { ids: { trakt: 1 }, seasons: [{ number: 0, episodes: [{ number: 1, watched_at: '2024-01-02T03:04:05.000Z' }] }, { number: 1, episodes: [{ number: 1, watched_at: '2024-01-02T03:04:05.000Z' }, { number: 2, watched_at: '2024-01-02T03:04:05.000Z' }] }] }, 'grouped by season, sorted, specials kept');
+  assert.equal(p.batches[0].shows[1].seasons[0].episodes[0].watched_at, '2024-01-02T03:04:05.000Z', 'a repeated row keeps the first time and sends once');
+  assert.deepEqual(plain(p.watchlist), [{ ids: { trakt: 9 } }], 'watchlist, deduplicated');
+  assert.deepEqual(plain(p.dropped), [{ ids: { trakt: 8 } }], 'Television Time Archive becomes Dropped');
+  // Batches never pass the size, and a show may span two.
+  const many = { watched: Array.from({ length: 7 }, (_, i) => w(5, 1, i + 1)).concat([w(6, 2, 1)]), listItems: [] };
+  const q = T.planImport(many, [], 3);
+  assert.deepEqual(plain(q.batches.map((b) => b.episodes)), [3, 3, 2]);
+  assert.equal(q.batches.reduce((n, b) => n + b.shows.reduce((m, s) => m + s.seasons.reduce((k, se) => k + se.episodes.length, 0), 0), 0), 8, 'every episode lands in exactly one batch');
+  assert.deepEqual(plain(T.chunks([1, 2, 3, 4, 5], 2)), [[1, 2], [3, 4], [5]]);
+  assert.match(T.backupFrom({ 'shows.csv': 'x' }).error, /no watched-episodes\.csv/);
+}
+{
+  // The real Television Time backup's shape (2026-12-09 export), header by header.
+  const b = T.backupFrom({ 'watched-episodes.csv': 'show_trakt_id,season,episode,watched_at\n1388,1,1,2017-10-30T03:38:49.000Z\n', 'list-items.csv': 'list_id,show_trakt_id\nwatchlist,1418\n' });
+  const p = T.planImport(b, [], 500);
+  assert.equal(p.toSend, 1);
+  assert.equal(p.watchlist.length, 1);
+}
+
+// ---- Trakt writes: validated, rebuilt, never passed through --------------------------
+{
+  const good = { shows: [{ ids: { trakt: 1388, slug: 'x' }, title: 'BB', seasons: [{ number: 1, episodes: [{ number: 1, watched_at: '2017-10-30T03:38:49.000Z', plays: 9 }] }] }] };
+  const v = validateHistoryAdd(good);
+  assert.deepEqual(v.value, { shows: [{ ids: { trakt: 1388 }, seasons: [{ number: 1, episodes: [{ number: 1, watched_at: '2017-10-30T03:38:49.000Z' }] }] }] }, 'only ids.trakt, numbers and watched_at survive');
+  for (const bad of [{}, { shows: [] }, { shows: [{ ids: { trakt: 0 }, seasons: [] }] }, { shows: [{ ids: { trakt: 1 }, seasons: [{ number: 1, episodes: [{ number: -1 }] }] }] },
+    { shows: [{ ids: { trakt: 1 }, seasons: [{ number: 1, episodes: [{ number: 1, watched_at: 'yesterday' }] }] }] },
+    { shows: [{ ids: { trakt: 1 }, seasons: [{ number: 1, episodes: Array.from({ length: 1001 }, (_, i) => ({ number: i })) }] }] }]) {
+    assert.ok(validateHistoryAdd(bad).error, JSON.stringify(bad).slice(0, 80));
+  }
+  assert.deepEqual(validateShowIds({ shows: [{ ids: { trakt: 5, imdb: 'tt1' }, extra: 1 }] }).value, { shows: [{ ids: { trakt: 5 } }] });
+  assert.ok(validateShowIds({ shows: [{ ids: {} }] }).error);
+}
+{
+  const kv = fakeKv();
+  await kv.set(TOKENS_KEY, { access_token: 'a', refresh_token: 'r', expires_at: 9e15 });
+  const { fetchFn, calls } = fakeTrakt({
+    '/sync/history': () => [201, { added: { episodes: 1 }, not_found: { shows: [] } }],
+    '/sync/watchlist': () => [420, null],
+    '/users/hidden/dropped': () => [201, { added: { shows: 1 } }],
+  });
+  const ctx = { kv, fetchFn, clientId: 'c' };
+  const r = await traktWrite({ ...ctx, action: 'history-add', body: { resource: 'tvtrakt', action: 'history-add', shows: [{ ids: { trakt: 1 }, seasons: [{ number: 1, episodes: [{ number: 1 }] }] }] } });
+  assert.equal(r.body.added.episodes, 1);
+  assert.deepEqual(calls[0].body, { shows: [{ ids: { trakt: 1 }, seasons: [{ number: 1, episodes: [{ number: 1 }] }] }] }, 'Trakt gets the rebuilt body, not the request');
+  assert.equal(calls[0].method, 'POST');
+  await assert.rejects(traktWrite({ ...ctx, action: 'watchlist-add', body: { shows: [{ ids: { trakt: 2 } }] } }), (e) => e.status === 420 && /500/.test(e.message), 'the free watchlist limit is named');
+  await traktWrite({ ...ctx, action: 'drop', body: { shows: [{ ids: { trakt: 3 } }] } });
+  assert.equal(calls[calls.length - 1].path, '/users/hidden/dropped');
+  await assert.rejects(traktWrite({ ...ctx, action: 'history-add', body: { shows: [] } }), (e) => e.status === 400);
+  assert.equal(calls.length, 3, 'a malformed write never reaches Trakt');
+  await assert.rejects(traktWrite({ ...ctx, action: 'history-remove', body: {} }), (e) => e.status === 400, 'no other writes exist');
+}
+{
+  assert.ok(html.includes("action: 'history-add'") && html.includes("action, shows: piece") && html.includes("action: 'get', path: '/sync/watched/shows'"), 'the import reads Trakt first, then writes');
+  assert.ok(/DecompressionStream\('deflate-raw'\)/.test(html), 'the backup .zip is read in the browser');
+  assert.ok(!/retry/i.test(html.slice(html.indexOf('async function runImport'), html.indexOf('function importSection'))), 'the import never retries a write');
 }
 
 console.log('test-mytv: ok');
