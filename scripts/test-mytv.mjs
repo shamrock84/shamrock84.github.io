@@ -568,6 +568,11 @@ const posts = (calls, path) => calls.filter((c) => c.method === 'POST' && c.path
   assert.ok(!/TV_TRAKT_ACTIONS = \[[^\]]*'history-remove'/.test(src), 'no raw remove from the page: only Undo, by history id');
   // The page: one write at a time, never retried, locked after an unclear failure.
   const mw = html.slice(html.indexOf('async function markWatched'), html.indexOf('function undoButton'));
+  // Undo is the row's own button turned ✗ for a while, not a link elsewhere.
+  assert.ok(/const UNDO_MS = \d+;/.test(html) && mw.includes('setTimeout(clearUndo, UNDO_MS)'));
+  assert.ok(!html.includes('undo-btn'), 'no separate Undo links');
+  const wr = html.slice(html.indexOf('function watchingRow'), html.indexOf('function watchButton'));
+  assert.ok(wr.includes('undo ? undoButton() : row.next ? watchButton(row) : null'));
   assert.ok(mw.includes('if (watchBusy !== null || !row.next) return;'));
   assert.equal((mw.match(/postTrakt\(/g) || []).length, 1, 'one write per click');
   assert.ok(mw.includes('lockedShows.add(row.id)'));
