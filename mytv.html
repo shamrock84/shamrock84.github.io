@@ -24,7 +24,7 @@
 		has the rules: what counts as Watching, Stalled, Caught up, Finished;
 		why bulk-add days are left out of History). The header's refresh
 		button skips that cache. Each Watching row's ✓ marks its next episode
-		watched (`action: 'watched'`); for 15 seconds after, that ✓ is an ✗
+		watched (`action: 'watched'`); for 10 seconds after, that ✓ is an ✗
 		that undoes it, removing that one play
 		by its Trakt history id; both patch the cached model server-side, and
 		an unanswered write is never retried (markWatched in tvshows.mjs).
@@ -1622,7 +1622,7 @@ var MyTV = (function () {
 	// Right after a ✓, that row's button is an ✗ for UNDO_MS: clicking it
 	// removes the play (by its Trakt history id). Then the ✓ comes back for
 	// the following episode. One at a time: a newer ✓ takes over the slot.
-	const UNDO_MS = 15000;
+	const UNDO_MS = 10000;
 	let undoable = null;           // { id, title, season, number, historyId, row }
 	let undoTimer = null;
 	function clearUndo() {
