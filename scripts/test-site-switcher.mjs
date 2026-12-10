@@ -34,6 +34,13 @@ assert.deepEqual(at('books'), ['fish', 'books', 'tv']);
 assert.deepEqual(at('tv'), ['books', 'tv', 'bangers']);
 assert.deepEqual(at('bangers'), ['tv', 'bangers', 'fam']);
 assert.equal(neighbours(SITES, 'nope'), null);
+// The desktop outer pair wraps too.
+assert.equal(neighbours(SITES, 'fam').prev2.key, 'tv');
+assert.equal(neighbours(SITES, 'fam').next2.key, 'ffl');
+assert.equal(neighbours(SITES, 'bangers').next2.key, 'vst');
+// Below five sites it would repeat a site, so it is omitted.
+assert.equal(neighbours(SITES.slice(0, 4), 'fam').prev2, null);
+assert.equal(neighbours(SITES.slice(0, 4), 'fam').next2, null);
 // Two sites still work (prev and next are the same page).
 const two = SITES.slice(0, 2);
 assert.equal(neighbours(two, 'fam').prev.key, 'vst');
