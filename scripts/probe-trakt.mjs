@@ -29,6 +29,17 @@
 //       empty account but a re-run would have re-sent shows 101+ as rewatches.
 //     - watched_at is stored to the minute (23:17:51 came back 23:17:00).
 //     - /calendars/my/shows answered 32 airings for the next 14 days.
+//   RUN 3 (2026-12-11, the Shows tab showing no History): /sync/watched/shows
+//     no longer carries `seasons` at all: not by default, not with
+//     extended=full, seasons or full,seasons, and not under /users/:id/watched.
+//     Each item is only plays, last_watched_at, reset_at and the show. So
+//     per-episode counts and History now come from /sync/history/episodes,
+//     which answers at most 250 a page (11,668 plays = 47 pages, both
+//     limit=1000 and limit=10000 gave 47). tvshows.mjs keeps an index of it
+//     (tv:history), and the import plans against it too: planned against the
+//     watched list, a re-run would have re-sent every episode.
+//   Inputs since RUN 3: `paths` (space-separated, replaces the default list)
+//   and `shows` (summarises the Shows tab's model).
 
 const API_BASE = process.env.MYFFL_API_BASE || 'https://shamrock84-github-io.vercel.app';
 
@@ -72,6 +83,20 @@ async function main() {
     '/shows/breaking-bad/progress/watched',
     '/shows/breaking-bad/seasons?extended=episodes',
   ];
+  // PROBE_PATHS (the workflow's `paths` input) replaces the list above.
+  // Space-separated: a path's own query may hold commas (extended=full,images).
+  const asked = (process.env.PROBE_PATHS || '').split(/\s+/).filter(Boolean);
+  if (asked.length) paths.splice(0, paths.length, ...asked);
+  // PROBE_SHOWS: what the Shows tab is served, in counts (from the cache if warm).
+  if (process.env.PROBE_SHOWS === 'true') {
+    const r = await call({ action: 'shows' });
+    const m = r.body || {};
+    const h = m.history || {};
+    const counts = Object.fromEntries(['watching', 'stalled', 'caughtUp', 'finished', 'dropped', 'watchlist', 'upcoming'].map((k) => [k, Array.isArray(m[k]) ? m[k].length : m[k]]));
+    console.log(`\n== shows -> server ${r.status}`, JSON.stringify({ error: m.error, builtAt: m.builtAt, cached: m.cached, progressRead: m.progressRead, posters: m.posters, counts, stats: m.stats }));
+    console.log('== shows.history', JSON.stringify({ perYear: h.perYear, bulkDays: h.bulkDays, bulkEpisodes: h.bulkEpisodes, totalEpisodes: h.totalEpisodes, recent: (h.recent || []).slice(0, 3) }));
+    console.log('== shows.watching[0..2]', JSON.stringify((m.watching || []).slice(0, 3).map((x) => ({ title: x.title, watched: x.watched, aired: x.aired, lastWatched: x.lastWatched, next: x.next }))));
+  }
   for (const path of paths) {
     const r = await call({ action: 'get', path });
     const b = r.body || {};

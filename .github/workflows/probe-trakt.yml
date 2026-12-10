@@ -13,7 +13,16 @@ name: Probe Trakt API (manual, read-only)
 #
 # Read-only: about a dozen GETs.
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      paths:
+        description: 'Space-separated Trakt paths to GET instead of the default list (optional)'
+        required: false
+        default: ''
+      shows:
+        description: 'Also summarise the Shows tab model (action: shows, from the cache)'
+        type: boolean
+        default: false
 
 jobs:
   probe:
@@ -41,4 +50,6 @@ jobs:
       - name: Probe Trakt
         env:
           SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+          PROBE_PATHS: ${{ inputs.paths }}
+          PROBE_SHOWS: ${{ inputs.shows }}
         run: node scripts/probe-trakt.mjs

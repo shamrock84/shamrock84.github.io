@@ -497,13 +497,16 @@ var MyTV = (function () {
 	function epKey(show, season, episode) { return show + ':' + season + ':' + episode; }
 
 	// What Trakt already has, from GET /sync/watched/shows: a Set of "show:season:episode".
-	function watchedKeys(traktWatched) {
+	// Every episode Trakt has a play of, from /sync/history/episodes items
+	// ({ show: { ids }, episode: { season, number } }). Not /sync/watched/shows:
+	// Trakt stopped putting seasons in that list (probe-trakt RUN 3), and an
+	// import planned against it would re-send everything as rewatches.
+	function watchedKeys(historyItems) {
 		var keys = new Set();
-		(traktWatched || []).forEach(function (w) {
-			var id = w && w.show && w.show.ids && w.show.ids.trakt;
-			(w.seasons || []).forEach(function (se) {
-				(se.episodes || []).forEach(function (ep) { if (id) keys.add(epKey(id, se.number, ep.number)); });
-			});
+		(historyItems || []).forEach(function (h) {
+			var id = h && h.show && h.show.ids && h.show.ids.trakt;
+			var ep = h && h.episode;
+			if (id && ep && Number.isInteger(ep.season) && Number.isInteger(ep.number)) keys.add(epKey(id, ep.season, ep.number));
 		});
 		return keys;
 	}
@@ -514,9 +517,9 @@ var MyTV = (function () {
 	// after a failure sends only what is missing and never doubles a play.
 	// Each history batch holds at most `batchSize` episodes (a show may span
 	// two batches). Malformed rows are counted, never sent.
-	function planImport(backup, traktWatched, batchSize) {
+	function planImport(backup, traktHistory, batchSize) {
 		var size = batchSize || 500;
-		var have = watchedKeys(traktWatched);
+		var have = watchedKeys(traktHistory);
 		var seen = new Set(), bad = 0, already = 0;
 		var byShow = new Map();
 		(backup.watched || []).forEach(function (r) {
@@ -1480,17 +1483,30 @@ var MyTV = (function () {
 		ttImport.error = '';
 		importLog('Reading what Trakt already has…');
 		try {
-			// Every page: reading only the first would make a re-run re-send
-			// shows 101+ as rewatches (MyTV.hasMorePages).
-			const watched = [];
-			for (let page = 1; page <= 200; page++) {
-				const r = await postTrakt({ action: 'get', path: MyTV.pagedPath('/sync/watched/shows', page, 100) });
+			// Every page of the play history (250 a page, Trakt's most): reading
+			// less would make a re-run re-send what it missed as rewatches.
+			const history = [];
+			let reported = null;
+			for (let page = 1; page <= 400; page++) {
+				const r = await postTrakt({ action: 'get', path: MyTV.pagedPath('/sync/history/episodes', page, 250) });
 				if (r.status !== 200 || !Array.isArray(r.body)) throw new Error(`Trakt answered HTTP ${r.status} when asked for page ${page} of your history.`);
-				watched.push(...r.body);
-				if (!MyTV.hasMorePages(r.headers, page, r.body.length, 100)) break;
-				if (page === 200) throw new Error('Your Trakt history has more pages than this page will read.');
+				history.push(...r.body);
+				if (reported === null) reported = Number((r.headers || {})['x-pagination-item-count']) || 0;
+				if (page % 5 === 0) { ttImport.log[0] = `Reading what Trakt already has… ${history.length.toLocaleString()} plays`; setTrakt({}); }
+				if (!MyTV.hasMorePages(r.headers, page, r.body.length, 250)) break;
+				if (page === 400) throw new Error('Your Trakt history has more pages than this page will read.');
 			}
-			const plan = MyTV.planImport(ttImport.backup, watched, 500);
+			// A read that finds no episodes in a history Trakt says isn't empty
+			// means its answer changed shape: stop rather than send everything again.
+			const known = MyTV.watchedKeys(history);
+			ttImport.log[0] = `Reading what Trakt already has… ${history.length.toLocaleString()} plays.`;
+			if (reported > 0 && known.size === 0) {
+				throw Object.assign(new Error(`Trakt reports ${reported.toLocaleString()} plays, but none could be read as episodes: its answer has changed shape. Nothing was sent. Don't run the import again until this page is fixed.`), { final: true });
+			}
+			if (reported > 0 && history.length < reported) {
+				throw new Error(`Trakt reports ${reported.toLocaleString()} plays but only ${history.length.toLocaleString()} could be read. Nothing was sent.`);
+			}
+			const plan = MyTV.planImport(ttImport.backup, history, 500);
 			importLog(`${plan.toSend.toLocaleString()} episodes to add across ${plan.shows} shows${plan.already ? ` (${plan.already.toLocaleString()} already on Trakt, skipped)` : ''}${plan.bad ? `; ${plan.bad} unreadable rows ignored` : ''}.`);
 			let added = 0, missing = 0;
 			const historyLine = ttImport.log.length;
@@ -1521,7 +1537,7 @@ var MyTV = (function () {
 			}
 			importLog('Done.');
 		} catch (err) {
-			ttImport.error = `${err.message} The import stopped here. Run it again: it re-reads Trakt first and only sends what is still missing.`;
+			ttImport.error = err.final ? err.message : `${err.message} The import stopped here. Run it again: it re-reads Trakt first and only sends what is still missing.`;
 		}
 		ttImport.running = false;
 		setTrakt({});
@@ -1921,7 +1937,7 @@ var MyTV = (function () {
 			chart.appendChild(el('p', { class: 'card-note', text: 'No watch history yet.' }));
 		}
 		const bulk = document.getElementById('history-bulk');
-		bulk.textContent = h && h.bulkEpisodes ? `Episodes per year of last watch. ${MyTV.plural(h.bulkEpisodes, 'episode')} logged on ${MyTV.plural(h.bulkDays.length, 'bulk-add day')} (${h.bulkDays.map((d) => d.day).join(', ')}) aren't counted.` : 'Episodes per year of last watch.';
+		bulk.textContent = h && h.bulkEpisodes ? `Episodes watched per year, rewatches included. ${MyTV.plural(h.bulkEpisodes, 'episode')} logged on ${MyTV.plural(h.bulkDays.length, 'bulk-add day')} (${h.bulkDays.map((d) => d.day).join(', ')}) aren't counted.` : 'Episodes watched per year, rewatches included.';
 		const recent = document.getElementById('history-recent');
 		recent.textContent = '';
 		((h && h.recent) || []).forEach((r) => {

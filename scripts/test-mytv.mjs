@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
+import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -102,8 +102,8 @@ function fakeTrakt(routes) {
     const path = url.replace('https://api.trakt.tv', '');
     const body = init.body ? JSON.parse(init.body) : null;
     calls.push({ path, method: init.method, body, headers: init.headers });
-    const [status, json] = routes[path.split('?')[0]] ? routes[path.split('?')[0]](body, calls) : [404, null];
-    return { status, text: async () => (json == null ? '' : JSON.stringify(json)), headers: new Map([['x-pagination-page', '1']]) };
+    const [status, json, hdrs] = routes[path.split('?')[0]] ? routes[path.split('?')[0]](body, calls) : [404, null];
+    return { status, text: async () => (json == null ? '' : JSON.stringify(json)), headers: new Map(Object.entries({ 'x-pagination-page': '1', ...(hdrs || {}) })) };
   };
   return { fetchFn, calls };
 }
@@ -229,7 +229,10 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
     watched: [w(1, 1, 2), w(1, 1, 1), w(1, 0, 1), w(2, 1, 1), w(2, 1, 1, '2025-01-01T00:00:00.000Z'), w(3, 1, 1), w('x', 1, 1), w(4, 1, 1, '2024-01-02')],
     listItems: [{ list_id: 'watchlist', show_trakt_id: '9' }, { list_id: 'watchlist', show_trakt_id: '9' }, { list_id: 'television-time-archive', show_trakt_id: '8' }, { list_id: 'other', show_trakt_id: '7' }, { list_id: 'watchlist', show_trakt_id: '' }],
   };
-  const onTrakt = [{ show: { ids: { trakt: 3 } }, seasons: [{ number: 1, episodes: [{ number: 1, plays: 1 }] }] }];
+  // What Trakt has: play-history items (/sync/history/episodes), not the watched list.
+  const onTrakt = [{ id: 1, watched_at: '2024-01-02T03:04:05.000Z', show: { ids: { trakt: 3 } }, episode: { season: 1, number: 1 } }];
+  // The old watched-list shape (seasons) is no longer read: it would hide nothing.
+  assert.equal(T.watchedKeys([{ show: { ids: { trakt: 3 } }, seasons: [{ number: 1, episodes: [{ number: 1 }] }] }]).size, 0);
   const p = T.planImport(backup, onTrakt, 500);
   assert.equal(p.toSend, 4, 'four new episodes');
   assert.equal(p.already, 1, 'what Trakt has is skipped (a re-run never doubles a play)');
@@ -285,10 +288,10 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
   assert.equal(calls[calls.length - 1].path, '/users/hidden/dropped');
   await assert.rejects(traktWrite({ ...ctx, action: 'history-add', body: { shows: [] } }), (e) => e.status === 400);
   assert.equal(calls.length, 3, 'a malformed write never reaches Trakt');
-  await assert.rejects(traktWrite({ ...ctx, action: 'history-remove', body: {} }), (e) => e.status === 400, 'no other writes exist');
+  await assert.rejects(traktWrite({ ...ctx, action: 'history-remove', body: {} }), (e) => e.status === 400, 'a remove needs exactly one history id');
 }
 {
-  assert.ok(html.includes("action: 'history-add'") && html.includes("action, shows: piece") && html.includes("path: MyTV.pagedPath('/sync/watched/shows'"), 'the import reads Trakt first, then writes');
+  assert.ok(html.includes("action: 'history-add'") && html.includes("action, shows: piece") && html.includes("path: MyTV.pagedPath('/sync/history/episodes'"), 'the import reads Trakt first, then writes');
   assert.ok(/DecompressionStream\('deflate-raw'\)/.test(html), 'the backup .zip is read in the browser');
   assert.ok(!/retry/i.test(html.slice(html.indexOf('async function runImport'), html.indexOf('function importSection'))), 'the import never retries a write');
 }
@@ -304,7 +307,9 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
   assert.equal(T.pagedPath('/sync/watched/shows', 2, 100), '/sync/watched/shows?page=2&limit=100');
   assert.equal(T.pagedPath('/sync/watched/shows?extended=noseasons', 3, 100), '/sync/watched/shows?extended=noseasons&page=3&limit=100');
   const run = html.slice(html.indexOf('async function runImport'), html.indexOf('function importSection'));
-  assert.ok(run.includes("MyTV.pagedPath('/sync/watched/shows', page, 100)") && run.includes('MyTV.hasMorePages(r.headers'), 'the import pages through the whole history before planning');
+  assert.ok(run.includes("MyTV.pagedPath('/sync/history/episodes', page, 250)") && run.includes('MyTV.hasMorePages(r.headers, page, r.body.length, 250)'), 'the import pages through the whole play history before planning');
+  assert.ok(run.includes("if (reported > 0 && known.size === 0)") && run.includes("if (reported > 0 && history.length < reported)") && run.indexOf('Nothing was sent.') < run.indexOf('MyTV.planImport('), 'a history read that comes back empty or short stops the import before any write');
+  assert.ok(!run.includes("'/sync/watched/shows'"), 'the watched list (no seasons any more) is never the import\'s source');
   assert.ok(!run.includes("path: '/sync/watched/shows' }"), 'never a single unpaged read');
   // A not-found show is named from the backup's shows.csv.
   const b = T.backupFrom({ 'watched-episodes.csv': 'show_trakt_id,season,episode,watched_at\n', 'shows.csv': 'trakt_id,title,year,slug,tvdb_id,imdb_id,tmdb_id\n61,"The Challenge, Again",1998,x,1,tt,2\n' });
@@ -325,6 +330,10 @@ function wshow(id, { title = `Show ${id}`, status = 'returning series', aired = 
   };
 }
 const range = (se, from, to, at) => Array.from({ length: to - from + 1 }, (_, i) => [se, from + i, at]);
+// The fixtures' plays as Trakt's /sync/history/episodes items, and the index built from them.
+let HID = 1;
+const historyOf = (watched) => watched.flatMap((w) => (w.seasons || []).flatMap((se) => se.episodes.map((ep) => ({ id: HID++, watched_at: ep.last_watched_at, action: 'watch', show: { title: w.show.title, ids: w.show.ids }, episode: { season: se.number, number: ep.number } }))));
+const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf(watched)); return i; };
 {
   const watched = [
     wshow(1, { aired: 10, eps: [...range(1, 1, 4, daysAgo(3)), [0, 1, daysAgo(3)]] }),        // in progress, recent; a special
@@ -342,7 +351,7 @@ const range = (se, from, to, at) => Array.from({ length: to - from + 1 }, (_, i)
     { first_aired: '2026-12-11T03:00:00.000Z', episode: { season: 1, number: 3 }, show: { title: 'Show 5', ids: { trakt: 5 } } },
   ];
   const progress = { 1: { aired: 10, completed: 4, next_episode: { season: 1, number: 5, title: 'Five', first_aired: daysAgo(30) } } };
-  const m = buildShowsModel({ watched, dropped, watchlist, calendar, progress, now: NOW });
+  const m = buildShowsModel({ watched, dropped, watchlist, calendar, progress, index: indexFrom(watched), now: NOW });
   const ids = (k) => m[k].map((r) => r.id);
   assert.deepEqual(ids('watching'), [1]);
   assert.deepEqual(m.watching[0].next, { season: 1, number: 5, title: 'Five', firstAired: daysAgo(30) });
@@ -362,19 +371,20 @@ const range = (se, from, to, at) => Array.from({ length: to - from + 1 }, (_, i)
   assert.ok(m.history.recent.every((r) => r.id !== 5), 'a dropped show stays out of Recently watched');
   assert.equal(m.history.recent[0].id, 1);
   // Progress overrides the sync counts: a show the progress read finds complete moves on.
-  const m2 = buildShowsModel({ watched, dropped, progress: { 1: { aired: 4, completed: 4 } }, now: NOW });
+  const m2 = buildShowsModel({ watched, dropped, progress: { 1: { aired: 4, completed: 4 } }, index: indexFrom(watched), now: NOW });
   assert.deepEqual(m2.caughtUp.map((r) => r.id).sort(), [1, 4]);
 }
 {
   // History: a bulk-add day is left out of the years and reported apart.
   const bulkAt = '2017-10-30T18:00:00.000Z';
   const watched = [wshow(1, { aired: 400, status: 'ended', eps: range(1, 1, BULK_DAY + 1, bulkAt) }), wshow(2, { aired: 20, eps: [...range(1, 1, 3, '2021-05-01T20:00:00.000Z'), ...range(1, 4, 5, daysAgo(2))] })];
-  const h = buildShowsModel({ watched, now: NOW }).history;
+  const h = buildShowsModel({ watched, index: indexFrom(watched), now: NOW }).history;
   assert.deepEqual(h.perYear, [{ year: 2021, episodes: 3 }, { year: 2026, episodes: 2 }]);
   assert.deepEqual(h.bulkDays, [{ day: '2017-10-30', episodes: BULK_DAY + 1 }]);
   assert.equal(h.bulkEpisodes, BULK_DAY + 1);
   assert.equal(h.totalEpisodes, BULK_DAY + 6);
-  const notBulk = buildShowsModel({ watched: [wshow(1, { aired: 400, eps: range(1, 1, BULK_DAY, bulkAt) })], now: NOW }).history;
+  const nb = [wshow(1, { aired: 400, eps: range(1, 1, BULK_DAY, bulkAt) })];
+  const notBulk = buildShowsModel({ watched: nb, index: indexFrom(nb), now: NOW }).history;
   assert.equal(notBulk.bulkEpisodes, 0, `exactly ${BULK_DAY} in a day is still viewing`);
 }
 {
@@ -386,6 +396,7 @@ const range = (se, from, to, at) => Array.from({ length: to - from + 1 }, (_, i)
   const { fetchFn, calls } = fakeTrakt({
     '/oauth/token': (body) => { refreshes++; return body.refresh_token === 'r1' ? [200, { access_token: 'new', refresh_token: 'r2', expires_in: 604800, created_at: NOW / 1000 }] : [401, null]; },
     '/sync/watched/shows': (b, c) => [200, c[c.length - 1].path.includes('page=1&') ? page(100) : page(30)],
+    '/sync/history/episodes': () => [200, historyOf(page(100))],
     '/users/hidden/dropped': () => [200, []],
     '/sync/watchlist/shows': () => [200, []],
   });
@@ -458,7 +469,7 @@ async function watchSetup({ progress = [], history = [{ id: 777, episode: { seas
     wshow(1, { title: 'The Bear', aired: 10, eps: range(1, 1, 4, daysAgo(3)) }),
     wshow(2, { title: 'Ended', aired: 3, status: 'ended', eps: range(1, 1, 2, daysAgo(1)) }),
   ];
-  const model = buildShowsModel({ watched, progress: {
+  const model = buildShowsModel({ watched, index: indexFrom(watched), progress: {
     1: { aired: 10, completed: 4, next_episode: { season: 1, number: 5, title: 'Five' } },
     2: { aired: 3, completed: 2, next_episode: { season: 1, number: 3, title: 'Last' } },
   }, now: NOW });
@@ -472,6 +483,7 @@ async function watchSetup({ progress = [], history = [{ id: 777, episode: { seas
     '/shows/1/progress/watched': () => [200, progress[Math.min(progressReads++, progress.length - 1)]],
     '/shows/2/progress/watched': () => [200, { aired: 3, completed: 3, next_episode: null }],
     '/sync/watched/shows': () => [200, watched], '/users/hidden/dropped': () => [200, []], '/sync/watchlist/shows': () => [200, []],
+    '/sync/history/episodes': () => [200, historyOf(watched)],
   });
   const f = async (url, init) => (url.includes('/calendars/') ? { status: 200, text: async () => '[]', headers: new Map() } : fetchFn(url, init));
   return { kv, calls, model, ctx: { kv, fetchFn: f, clientId: 'cid', now: NOW + 1234, retryMs: 0 }, reads: () => progressReads };
@@ -648,6 +660,100 @@ const prow = (id, tmdb, poster = null) => ({ id, slug: `s${id}`, title: `T${id}`
   const lib = readFileSync(new URL('../api/_lib/tvshows.mjs', import.meta.url), 'utf8');
   assert.equal((lib.match(/loadShows\(\{ kv, fetchFn, clientId, tmdbToken, refresh: true, now \}\)/g) || []).length, 2);
   assert.ok(lib.includes('model.posters = await addPosters(model, { kv, fetchFn, tmdbToken });'));
+}
+
+// ---- The history index (Trakt's watched list lost its seasons: probe-trakt RUN 3) ----
+const play = (id, show, season, number, at, title = `Show ${show}`) => ({ id, watched_at: at, action: 'watch', show: { title, ids: { trakt: show } }, episode: { season, number } });
+{
+  const idx = emptyIndex();
+  assert.equal(indexPlays(idx, [play(1, 10, 1, 1, '2020-01-01T10:00:00.000Z'), play(2, 10, 1, 1, '2021-01-01T10:00:00.000Z'), play(3, 10, 0, 1, '2021-01-01T10:00:00.000Z'), { id: 4, watched_at: 'x', movie: {} }]), 3, 'a movie or malformed item is skipped');
+  assert.deepEqual(idx.shows[10].e, { '1.1': 2, '0.1': 1 }, 'a rewatch is a second play of the same episode');
+  assert.deepEqual(idx.perDay, { '2020-01-01': 1, '2021-01-01': 2 });
+  assert.equal(idx.total, 3);
+  assert.equal(idx.newestAt, '2021-01-01T10:00:00.000Z');
+  assert.deepEqual([...idx.newestIds].sort(), [2, 3]);
+  // An incremental read starts at newestAt (inclusive): plays already counted there are skipped.
+  assert.equal(indexPlays(idx, [play(2, 10, 1, 1, '2021-01-01T10:00:00.000Z'), play(5, 10, 1, 2, '2021-01-01T10:00:00.000Z'), play(6, 10, 1, 3, '2022-01-01T10:00:00.000Z')]), 2);
+  assert.equal(idx.total, 5);
+  assert.deepEqual(idx.newestIds, [6]);
+  // The model: counts are distinct regular episodes; History counts plays.
+  const watchedList = [{ last_watched_at: '2022-01-01T10:00:00.000Z', show: { title: 'Show 10', ids: { trakt: 10 }, status: 'ended', aired_episodes: 3 } }];
+  const m = buildShowsModel({ watched: watchedList, index: idx, now: NOW });
+  assert.equal(m.finished[0].watched, 3, 'S01E01–03 watched (a rewatch and a special don\'t add)');
+  assert.deepEqual(m.history.perYear, [{ year: 2020, episodes: 1 }, { year: 2021, episodes: 3 }, { year: 2022, episodes: 1 }]);
+  assert.equal(m.history.totalEpisodes, 5);
+  assert.equal(m.history.recent[0].historyId, 6);
+  // Undo takes one play out.
+  assert.equal(unindexPlay(idx, 6), true);
+  assert.equal(idx.total, 4);
+  assert.equal(idx.shows[10].e['1.3'], undefined);
+  assert.equal(idx.perDay['2022-01-01'], undefined);
+  assert.equal(unindexPlay(idx, 999), false);
+}
+{
+  // syncHistoryIndex: built from every page once, then only what's new; rebuilt when the totals disagree.
+  const kv = fakeKv();
+  await kv.set(TOKENS_KEY, { access_token: 'acc', refresh_token: 'r', expires_at: NOW + 7 * 86400000 });
+  let plays = Array.from({ length: 600 }, (_, i) => play(i + 1, 1 + (i % 7), 1, i + 1, new Date(Date.UTC(2020, 0, 1) + i * 3600000).toISOString()));
+  const { fetchFn, calls } = fakeTrakt({
+    '/sync/history/episodes': (b, c) => {
+      const q = new URLSearchParams(c[c.length - 1].path.split('?')[1]);
+      const since = q.get('start_at');
+      const list = plays.filter((p) => !since || p.watched_at >= since).sort((a, b2) => b2.watched_at.localeCompare(a.watched_at));
+      const page = Number(q.get('page')), limit = Number(q.get('limit'));
+      return [200, list.slice((page - 1) * limit, page * limit), { 'x-pagination-page-count': String(Math.max(1, Math.ceil(list.length / limit))), 'x-pagination-item-count': String(list.length) }];
+    },
+  });
+  const ctx = { kv, fetchFn, clientId: 'cid', now: NOW };
+  const r1 = await syncHistoryIndex(ctx);
+  assert.equal(r1.rebuilt, true);
+  assert.equal(r1.index.total, 600);
+  assert.equal(calls.filter((c) => c.path.startsWith('/sync/history/episodes')).length, 3, '600 plays = 3 pages of 250');
+  assert.ok(calls.every((c) => /limit=250/.test(c.path)));
+  // Nothing new: one incremental page and one count, no rebuild.
+  let before = calls.length;
+  const r2 = await syncHistoryIndex(ctx);
+  assert.equal(r2.rebuilt, false);
+  assert.equal(r2.index.total, 600);
+  assert.equal(calls.length - before, 2);
+  assert.ok(calls[before].path.includes('start_at='));
+  // A new play arrives: picked up incrementally.
+  plays = [...plays, play(601, 3, 2, 1, '2026-12-10T20:00:00.000Z')];
+  before = calls.length;
+  const r3 = await syncHistoryIndex(ctx);
+  assert.equal(r3.rebuilt, false);
+  assert.equal(r3.index.total, 601);
+  assert.equal(r3.index.shows[3].e['2.1'], 1);
+  // A play removed on trakt.tv: totals disagree, so the index is rebuilt whole.
+  plays = plays.filter((p) => p.id !== 10);
+  const r4 = await syncHistoryIndex(ctx);
+  assert.equal(r4.rebuilt, true);
+  assert.equal(r4.index.total, 600);
+  assert.equal((await kv.get(HISTORY_KEY)).total, 600, 'saved');
+}
+{
+  // Undo also takes the play out of the index, so the next load needn't rebuild.
+  const kv = fakeKv();
+  await kv.set(TOKENS_KEY, { access_token: 'acc', refresh_token: 'r', expires_at: NOW + 7 * 86400000 });
+  const idx = emptyIndex();
+  indexPlays(idx, [play(1, 1, 1, 1, '2026-12-01T10:00:00.000Z'), play(777, 1, 1, 2, '2026-12-10T10:00:00.000Z')]);
+  await kv.set(HISTORY_KEY, idx);
+  const watchedList = [{ last_watched_at: '2026-12-10T10:00:00.000Z', show: { title: 'Show 1', ids: { trakt: 1 }, status: 'returning series', aired_episodes: 5 } }];
+  await kv.set(SHOWS_CACHE_KEY, buildShowsModel({ watched: watchedList, index: idx, now: NOW }));
+  const { fetchFn } = fakeTrakt({
+    '/sync/history/remove': () => [200, { deleted: { episodes: 1 } }],
+    '/shows/1/progress/watched': () => [200, { aired: 5, completed: 1, next_episode: { season: 1, number: 2 } }],
+  });
+  await unmarkWatched({ kv, fetchFn, clientId: 'cid', now: NOW, retryMs: 0, show: 1, season: 1, number: 2, historyId: 777 });
+  const after = await kv.get(HISTORY_KEY);
+  assert.equal(after.total, 1);
+  assert.deepEqual(after.shows[1].e, { '1.1': 1 });
+}
+{
+  const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
+  assert.ok(src.includes('export const config = { maxDuration: 60 };'), 'room for the one-time history rebuild');
+  const lib = readFileSync(new URL('../api/_lib/tvshows.mjs', import.meta.url), 'utf8');
+  assert.ok(!/item\.seasons|\.seasons \|\| \[\]/.test(lib), 'nothing reads the watched list\'s seasons any more');
 }
 
 console.log('test-mytv: ok');
