@@ -54,7 +54,7 @@ function traktError(status, message) {
   return err;
 }
 
-async function traktFetch(fetchFn, clientId, path, { method = 'GET', body, accessToken } = {}) {
+async function traktFetch(fetchFn, clientId, path, { method = 'GET', body, accessToken, timeoutMs = 9000 } = {}) {
   const headers = {
     'Content-Type': 'application/json',
     'trakt-api-version': '2',
@@ -66,7 +66,7 @@ async function traktFetch(fetchFn, clientId, path, { method = 'GET', body, acces
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(9000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const text = await res.text();
   let json = null;
@@ -183,4 +183,89 @@ export async function unlink({ kv, fetchFn, clientId }) {
   if (tokens && tokens.access_token) {
     await traktFetch(fetchFn, clientId, '/oauth/revoke', { method: 'POST', body: { token: tokens.access_token, client_id: clientId } }).catch(() => {});
   }
+}
+
+// ---- Writes ------------------------------------------------------------------
+// Three narrow writes, for the Television Time import and (later) the page's
+// "watched" button. The Trakt body is rebuilt from the validated values only,
+// never passed through. Trakt allows about one write a second per user, so
+// callers send them one at a time, spaced.
+//
+// NEVER retry an unanswered history write: Trakt records a second play (a
+// rewatch) for an episode sent twice. The importer is safe to re-run instead,
+// because it reads what Trakt already has first and sends only the rest.
+// Watchlist and dropped adds are idempotent (Trakt answers `existing`).
+//
+// Dropping a show is POST /users/hidden/dropped, the write side of the
+// GET /users/hidden/dropped?type=show that probe-trakt.mjs RUN 1 read. Trakt
+// stops listing a dropped show in progress.
+export const MAX_WRITE_EPISODES = 1000;
+export const MAX_WRITE_SHOWS = 500;
+const WRITE_TIMEOUT_MS = 25000;
+
+const isId = (v) => Number.isInteger(v) && v > 0;
+const isNum = (v) => Number.isInteger(v) && v >= 0 && v < 10000;
+
+// { shows: [{ ids: { trakt }, seasons: [{ number, episodes: [{ number, watched_at? }] }] }] }
+export function validateHistoryAdd(body) {
+  const shows = body && body.shows;
+  if (!Array.isArray(shows) || !shows.length) return { error: 'shows must be a non-empty list.' };
+  if (shows.length > MAX_WRITE_SHOWS) return { error: `At most ${MAX_WRITE_SHOWS} shows per write.` };
+  let episodes = 0;
+  const out = [];
+  for (const sh of shows) {
+    const id = sh && sh.ids && sh.ids.trakt;
+    if (!isId(id)) return { error: 'Every show needs ids.trakt, a positive whole number.' };
+    if (!Array.isArray(sh.seasons) || !sh.seasons.length) return { error: `Show ${id} has no seasons.` };
+    const seasons = [];
+    for (const se of sh.seasons) {
+      if (!se || !isNum(se.number) || !Array.isArray(se.episodes) || !se.episodes.length) return { error: `Show ${id} has a malformed season.` };
+      const eps = [];
+      for (const ep of se.episodes) {
+        if (!ep || !isNum(ep.number)) return { error: `Show ${id} season ${se.number} has a malformed episode.` };
+        const e = { number: ep.number };
+        if (ep.watched_at !== undefined) {
+          if (typeof ep.watched_at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(ep.watched_at) || Number.isNaN(Date.parse(ep.watched_at))) {
+            return { error: `Show ${id} S${se.number}E${ep.number}: watched_at must be an ISO time in UTC.` };
+          }
+          e.watched_at = ep.watched_at;
+        }
+        eps.push(e);
+      }
+      episodes += eps.length;
+      seasons.push({ number: se.number, episodes: eps });
+    }
+    out.push({ ids: { trakt: id }, seasons });
+  }
+  if (episodes > MAX_WRITE_EPISODES) return { error: `At most ${MAX_WRITE_EPISODES} episodes per write (got ${episodes}).` };
+  return { value: { shows: out }, episodes };
+}
+
+// { shows: [{ ids: { trakt } }] }
+export function validateShowIds(body) {
+  const shows = body && body.shows;
+  if (!Array.isArray(shows) || !shows.length) return { error: 'shows must be a non-empty list.' };
+  if (shows.length > MAX_WRITE_SHOWS) return { error: `At most ${MAX_WRITE_SHOWS} shows per write.` };
+  const out = [];
+  for (const sh of shows) {
+    const id = sh && sh.ids && sh.ids.trakt;
+    if (!isId(id)) return { error: 'Every show needs ids.trakt, a positive whole number.' };
+    out.push({ ids: { trakt: id } });
+  }
+  return { value: { shows: out } };
+}
+
+const WRITE_PATHS = { 'history-add': '/sync/history', 'watchlist-add': '/sync/watchlist', drop: '/users/hidden/dropped' };
+
+export async function traktWrite({ kv, fetchFn, clientId, action, body, now = Date.now() }) {
+  const path = WRITE_PATHS[action];
+  if (!path) throw traktError(400, `Unknown write: ${action}`);
+  const { value, error } = action === 'history-add' ? validateHistoryAdd(body) : validateShowIds(body);
+  if (error) throw traktError(400, `Nothing was sent to Trakt — ${error}`);
+  const token = await accessToken({ kv, fetchFn, clientId, now });
+  const r = await traktFetch(fetchFn, clientId, path, { method: 'POST', body: value, accessToken: token, timeoutMs: WRITE_TIMEOUT_MS });
+  if (r.status === 200 || r.status === 201) return { status: r.status, body: r.json };
+  // 420: an account limit (the free watchlist holds 500). 429: writes too fast.
+  const why = r.status === 420 ? ' (a Trakt account limit: the free watchlist holds 500 shows)' : r.status === 429 ? ' (too many writes; wait a moment)' : '';
+  throw traktError(r.status === 420 || r.status === 429 ? r.status : 502, `Trakt refused the write with HTTP ${r.status}${why}.`);
 }

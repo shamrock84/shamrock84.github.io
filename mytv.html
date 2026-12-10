@@ -239,6 +239,10 @@
 		.trakt-line { margin: 0; font-size: 0.9rem; }
 		.trakt-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 2rem; font-weight: 700; letter-spacing: 0.2em; color: var(--accent); margin: 0.5rem 0; }
 		p.trakt-error { padding-left: 0; }
+		.trakt-import { margin-top: 1rem; padding-top: 0.8rem; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 0.5rem; }
+		.trakt-import h3 { margin: 0; font-size: 0.95rem; }
+		.trakt-import input[type="file"] { font-size: 0.85rem; color: var(--muted); }
+		.trakt-log { margin: 0; padding-left: 1.1rem; font-size: 0.85rem; }
 		/* Tasks card: the same look as myffl.html's, under its own names. */
 		.task-add-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.6rem 0 0.8rem; }
 		.task-add-row .task-input:first-child { flex: 2 1 12rem; }
@@ -337,6 +341,127 @@
 	<div id="admin-view" class="hidden"></div>
 	<div class="status-bar"><div class="status" id="status" role="status" aria-live="polite"></div></div>
 </main>
+
+<script id="mytv-logic">
+// Pure functions only: no DOM, no network. scripts/test-mytv.mjs runs this
+// block in a vm. For now it is the Television Time import's planning: the
+// backup's CSVs in, Trakt write bodies out.
+var MyTV = (function () {
+	'use strict';
+
+	// RFC 4180: quoted fields, doubled quotes, CRLF or LF. Returns objects keyed by the header row.
+	function parseCsv(text) {
+		var rows = [], row = [], field = '', q = false, i = 0, s = String(text || '').replace(/^\uFEFF/, '');
+		for (; i < s.length; i++) {
+			var c = s[i];
+			if (q) {
+				if (c === '"') { if (s[i + 1] === '"') { field += '"'; i++; } else q = false; }
+				else field += c;
+			} else if (c === '"') q = true;
+			else if (c === ',') { row.push(field); field = ''; }
+			else if (c === '\n' || c === '\r') {
+				if (c === '\r' && s[i + 1] === '\n') i++;
+				row.push(field); field = '';
+				if (row.length > 1 || row[0] !== '') rows.push(row);
+				row = [];
+			} else field += c;
+		}
+		row.push(field);
+		if (row.length > 1 || row[0] !== '') rows.push(row);
+		var head = rows.shift() || [];
+		return rows.map(function (r) { var o = {}; head.forEach(function (h, k) { o[h] = r[k] === undefined ? '' : r[k]; }); return o; });
+	}
+
+	var ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
+	function num(v) { return /^\d+$/.test(String(v)) ? Number(v) : null; }
+	function epKey(show, season, episode) { return show + ':' + season + ':' + episode; }
+
+	// What Trakt already has, from GET /sync/watched/shows: a Set of "show:season:episode".
+	function watchedKeys(traktWatched) {
+		var keys = new Set();
+		(traktWatched || []).forEach(function (w) {
+			var id = w && w.show && w.show.ids && w.show.ids.trakt;
+			(w.seasons || []).forEach(function (se) {
+				(se.episodes || []).forEach(function (ep) { if (id) keys.add(epKey(id, se.number, ep.number)); });
+			});
+		});
+		return keys;
+	}
+
+	// The whole import, planned. Television Time's lists: `watchlist`, and
+	// `television-time-archive`, which the manager used for shows given up on
+	// (Trakt's Dropped). Episodes Trakt already has are skipped, so a re-run
+	// after a failure sends only what is missing and never doubles a play.
+	// Each history batch holds at most `batchSize` episodes (a show may span
+	// two batches). Malformed rows are counted, never sent.
+	function planImport(backup, traktWatched, batchSize) {
+		var size = batchSize || 500;
+		var have = watchedKeys(traktWatched);
+		var seen = new Set(), bad = 0, already = 0;
+		var byShow = new Map();
+		(backup.watched || []).forEach(function (r) {
+			var show = num(r.show_trakt_id), season = num(r.season), episode = num(r.episode);
+			if (!show || season === null || episode === null || !ISO.test(r.watched_at || '')) { bad++; return; }
+			var key = epKey(show, season, episode);
+			if (seen.has(key)) return; // Television Time has no rewatches; a repeat row is not one
+			seen.add(key);
+			if (have.has(key)) { already++; return; }
+			if (!byShow.has(show)) byShow.set(show, []);
+			byShow.get(show).push({ season: season, number: episode, watched_at: r.watched_at });
+		});
+		var batches = [], cur = [], curN = 0;
+		function flush() { if (curN) { batches.push({ shows: cur, episodes: curN }); cur = []; curN = 0; } }
+		byShow.forEach(function (eps, show) {
+			eps.sort(function (a, b) { return a.season - b.season || a.number - b.number; });
+			var start = 0;
+			while (start < eps.length) {
+				if (curN >= size) flush();
+				var take = eps.slice(start, start + (size - curN));
+				start += take.length;
+				var seasons = [];
+				take.forEach(function (e) {
+					var last = seasons[seasons.length - 1];
+					if (!last || last.number !== e.season) { last = { number: e.season, episodes: [] }; seasons.push(last); }
+					last.episodes.push({ number: e.number, watched_at: e.watched_at });
+				});
+				cur.push({ ids: { trakt: show }, seasons: seasons });
+				curN += take.length;
+			}
+		});
+		flush();
+		var lists = { watchlist: [], dropped: [] };
+		var listSeen = { watchlist: new Set(), dropped: new Set() };
+		(backup.listItems || []).forEach(function (r) {
+			var which = r.list_id === 'watchlist' ? 'watchlist' : r.list_id === 'television-time-archive' ? 'dropped' : null;
+			var id = num(r.show_trakt_id);
+			if (!which) return;
+			if (!id) { bad++; return; }
+			if (listSeen[which].has(id)) return;
+			listSeen[which].add(id);
+			lists[which].push({ ids: { trakt: id } });
+		});
+		var toSend = batches.reduce(function (n, b) { return n + b.episodes; }, 0);
+		return { batches: batches, toSend: toSend, already: already, bad: bad, shows: byShow.size, watchlist: lists.watchlist, dropped: lists.dropped };
+	}
+
+	// Lists cut into pieces of `n` (the watchlist and dropped writes).
+	function chunks(list, n) {
+		var out = [];
+		for (var i = 0; i < list.length; i += n) out.push(list.slice(i, i + n));
+		return out;
+	}
+
+	// The backup's files by name, from a .zip (Television Time's export) or loose CSVs.
+	var BACKUP_FILES = ['watched-episodes.csv', 'list-items.csv'];
+	function backupFrom(files) {
+		var watched = files['watched-episodes.csv'], items = files['list-items.csv'];
+		if (watched == null) return { error: "That isn't a Television Time backup: it has no watched-episodes.csv." };
+		return { watched: parseCsv(watched), listItems: items == null ? [] : parseCsv(items) };
+	}
+
+	return { parseCsv: parseCsv, watchedKeys: watchedKeys, planImport: planImport, chunks: chunks, backupFrom: backupFrom, BACKUP_FILES: BACKUP_FILES };
+})();
+</script>
 
 <script>
 	// The login and the Admin tab: the same Tasks and Quick Links cards as the
@@ -451,6 +576,7 @@
 		tasksState = 'idle';
 		stopTraktPoll();
 		trakt = { phase: 'idle', status: null, error: '', code: null, url: null };
+		ttImport = { backup: null, fileName: '', error: '', running: false, log: [] };
 		try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch (e) { /* ignore */ }
 	}
 
@@ -1104,6 +1230,131 @@
 		catch (err) { setTrakt({ phase: 'idle', error: err.message }); }
 	}
 
+	// ---- Television Time import (on the Trakt card, once connected) -------------
+	// The manager picks the app's backup (.zip, or its CSVs); the page reads it
+	// here (nothing is uploaded but the Trakt writes), plans the import with
+	// MyTV.planImport, then sends it one write at a time through tvtrakt:
+	// history in batches, then the watchlist, then Archive as Dropped. It first
+	// reads what Trakt already has and skips it, so a run that stopped part way
+	// (or a second backup later) only sends what is missing. An unanswered
+	// history write is NEVER retried (Trakt would record a second play): the
+	// run stops and says to run it again, which re-reads Trakt first.
+	let ttImport = { backup: null, fileName: '', error: '', running: false, log: [] };
+	const TRAKT_WRITE_GAP_MS = 1200; // Trakt allows about one write a second
+
+	// A .zip's files as text, by name. Stored and deflated entries only (what
+	// Television Time writes); DecompressionStream does the inflating.
+	async function readZip(file) {
+		const buf = new Uint8Array(await file.arrayBuffer());
+		const dv = new DataView(buf.buffer);
+		let eocd = -1;
+		for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+		if (eocd < 0) throw new Error("That file isn't a readable .zip.");
+		const count = dv.getUint16(eocd + 10, true);
+		let p = dv.getUint32(eocd + 16, true);
+		const out = {};
+		for (let n = 0; n < count; n++) {
+			if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('The .zip is damaged.');
+			const method = dv.getUint16(p + 10, true), size = dv.getUint32(p + 20, true);
+			const nameLen = dv.getUint16(p + 28, true), extraLen = dv.getUint16(p + 30, true), commentLen = dv.getUint16(p + 32, true);
+			const local = dv.getUint32(p + 42, true);
+			const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nameLen)).split('/').pop();
+			p += 46 + nameLen + extraLen + commentLen;
+			if (!MyTV.BACKUP_FILES.includes(name)) continue;
+			const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
+			const data = buf.subarray(start, start + size);
+			if (method === 0) out[name] = new TextDecoder().decode(data);
+			else if (method === 8) out[name] = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+			else throw new Error(`The .zip uses a compression this page can't read (${method}).`);
+		}
+		return out;
+	}
+
+	async function pickBackup(fileList) {
+		ttImport = { backup: null, fileName: '', error: '', running: false, log: [] };
+		try {
+			const files = {};
+			for (const f of fileList) {
+				if (/\.zip$/i.test(f.name)) Object.assign(files, await readZip(f));
+				else if (MyTV.BACKUP_FILES.includes(f.name)) files[f.name] = await f.text();
+			}
+			const backup = MyTV.backupFrom(files);
+			if (backup.error) throw new Error(backup.error);
+			ttImport.backup = backup;
+			ttImport.fileName = [...fileList].map((f) => f.name).join(', ');
+		} catch (err) { ttImport.error = err.message; }
+		setTrakt({});
+	}
+
+	const sleepMs = (ms) => new Promise((ok) => setTimeout(ok, ms));
+	function importLog(line) { ttImport.log.push(line); setTrakt({}); }
+
+	async function runImport() {
+		if (ttImport.running || !ttImport.backup) return;
+		ttImport.running = true;
+		ttImport.log = [];
+		ttImport.error = '';
+		importLog('Reading what Trakt already has…');
+		try {
+			const watched = await postTrakt({ action: 'get', path: '/sync/watched/shows' });
+			if (watched.status !== 200) throw new Error(`Trakt answered HTTP ${watched.status} when asked for your history.`);
+			const plan = MyTV.planImport(ttImport.backup, watched.body, 500);
+			importLog(`${plan.toSend.toLocaleString()} episodes to add across ${plan.shows} shows${plan.already ? ` (${plan.already.toLocaleString()} already on Trakt, skipped)` : ''}${plan.bad ? `; ${plan.bad} unreadable rows ignored` : ''}.`);
+			let added = 0, missing = 0;
+			const historyLine = ttImport.log.length;
+			if (plan.batches.length) importLog('History: starting…');
+			for (let i = 0; i < plan.batches.length; i++) {
+				const b = plan.batches[i];
+				const r = await postTrakt({ action: 'history-add', shows: b.shows });
+				const body = r.body || {};
+				added += (body.added && body.added.episodes) || 0;
+				const nf = body.not_found || {};
+				missing += ((nf.shows || []).length + (nf.seasons || []).length + (nf.episodes || []).length);
+				ttImport.log[historyLine] = `History: batch ${i + 1} of ${plan.batches.length}, ${added.toLocaleString()} episodes added${missing ? `, ${missing} not found on Trakt` : ''}.`;
+				setTrakt({});
+				await sleepMs(TRAKT_WRITE_GAP_MS);
+			}
+			for (const [action, list, label] of [['watchlist-add', plan.watchlist, 'Watchlist'], ['drop', plan.dropped, 'Dropped']]) {
+				let done = 0, existing = 0, nf = 0;
+				for (const piece of MyTV.chunks(list, 100)) {
+					const r = await postTrakt({ action, shows: piece });
+					const body = r.body || {};
+					done += (body.added && body.added.shows) || 0;
+					existing += (body.existing && body.existing.shows) || 0;
+					nf += ((body.not_found && body.not_found.shows) || []).length;
+					await sleepMs(TRAKT_WRITE_GAP_MS);
+				}
+				importLog(`${label}: ${done} added${existing ? `, ${existing} already there` : ''}${nf ? `, ${nf} not found on Trakt` : ''} (of ${list.length}).`);
+			}
+			importLog('Done.');
+		} catch (err) {
+			ttImport.error = `${err.message} The import stopped here. Run it again: it re-reads Trakt first and only sends what is still missing.`;
+		}
+		ttImport.running = false;
+		setTrakt({});
+	}
+
+	function importSection() {
+		const wrap = el('div', { class: 'trakt-import' }, [el('h3', { text: 'Import a Television Time backup' })]);
+		const input = el('input', { type: 'file', accept: '.zip,.csv', multiple: 'multiple', 'aria-label': 'Television Time backup' });
+		input.disabled = ttImport.running;
+		input.addEventListener('change', () => { if (input.files.length) pickBackup(input.files); });
+		wrap.appendChild(input);
+		if (ttImport.backup) {
+			const b = ttImport.backup;
+			const lists = { watchlist: 0, archive: 0 };
+			b.listItems.forEach((r) => { if (r.list_id === 'watchlist') lists.watchlist++; else if (r.list_id === 'television-time-archive') lists.archive++; });
+			wrap.appendChild(el('p', { class: 'ql-note', text: `${ttImport.fileName}: ${b.watched.length.toLocaleString()} watched episodes, ${lists.watchlist} watchlist rows, ${lists.archive} archived shows (they become Dropped).` }));
+			const go = el('button', { type: 'button', class: 'task-add-btn', text: ttImport.running ? 'Importing…' : 'Import to Trakt' });
+			go.disabled = ttImport.running;
+			go.addEventListener('click', runImport);
+			wrap.appendChild(el('div', { class: 'ql-actions' }, [go]));
+		}
+		if (ttImport.log.length) wrap.appendChild(el('ul', { class: 'trakt-log' }, ttImport.log.map((l) => el('li', { text: l }))));
+		if (ttImport.error) wrap.appendChild(el('p', { class: 'ql-errors trakt-error', text: ttImport.error }));
+		return wrap;
+	}
+
 	function buildTraktCard() {
 		const head = el('h2', { class: 'card-heading', text: 'Trakt' });
 		const card = el('div', { class: 'card' }, [head]);
@@ -1127,6 +1378,7 @@
 			const who = st.username ? `Connected as ${st.username}${st.vip ? ' (VIP)' : ''}.` : `Connected${st.error ? ` (couldn't read the account: ${st.error})` : ''}.`;
 			card.appendChild(el('p', { class: 'trakt-line', text: who }));
 			card.appendChild(el('div', { class: 'ql-actions' }, [btn('Disconnect', disconnectTrakt)]));
+			card.appendChild(importSection());
 		} else {
 			card.appendChild(el('p', { class: 'trakt-line', text: 'Not connected. myTV keeps your watch history on Trakt.' }));
 			card.appendChild(el('div', { class: 'ql-actions' }, [btn(trakt.phase === 'starting' ? 'Starting…' : 'Connect Trakt', connectTrakt, trakt.phase === 'starting')]));

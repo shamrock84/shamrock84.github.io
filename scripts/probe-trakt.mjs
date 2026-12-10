@@ -8,7 +8,18 @@
 // Prints each answer's status, pagination/limit headers and a trimmed body.
 //
 // RUN log (record what each run settled here, as probe-hardcover.mjs does):
-//   (none yet)
+//   RUN 1 (2026-12-10, a new, empty free account): every path answered 200.
+//     - The device flow with PKCE (no client secret) links the account.
+//     - Access tokens last 7 days (expires_at was the link time + 7 days),
+//       matching the docs, not the 24 hours a Trakt PR mentioned.
+//     - /users/settings carries the free account's limits: watchlist 500,
+//       5 lists of 1,000, collection 1,000, favorites 100. Watch history has
+//       no listed limit. Timezone defaults to Europe/London.
+//     - /shows/:id/progress/watched gives aired/completed per show, season and
+//       episode, plus next_episode with title, overview, first_aired, runtime.
+//     - Episodes carry images (media.trakt.tv/... screenshot .webp), so Trakt
+//       now serves pictures itself; show posters are still to check.
+//     - No x-ratelimit header came back on GETs.
 
 const API_BASE = process.env.MYFFL_API_BASE || 'https://shamrock84-github-io.vercel.app';
 
