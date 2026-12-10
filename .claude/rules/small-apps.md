@@ -3,6 +3,7 @@ paths:
   - "mybooks.html"
   - "mytv.html"
   - "api/_lib/trakt.mjs"
+  - "api/_lib/tvshows.mjs"
   - "scripts/probe-trakt.mjs"
   - "vikings.html"
   - "bangers.html"
@@ -60,6 +61,6 @@ paths:
 
 ## myTV (`test-mytv.mjs`)
 
-- **Trakt is the backend** (`api/_lib/trakt.mjs` via `api/fam.js` `resource=tvtrakt`, POST, login-gated): it keeps the history; the page will read and write through it. Shows tab is still a skeleton. `TV_TASKS=1` wins over the other task flags.
+- **Trakt is the backend** (`api/_lib/trakt.mjs` via `api/fam.js` `resource=tvtrakt`, POST, login-gated): it keeps the history; the page reads and writes only through it. **The Shows tab is one `action: 'shows'` call** (`_lib/tvshows.mjs`, model cached 10 min in `tv:shows:cache`; every write and Disconnect deletes it). **Settle the token (`accessToken`) before parallel Trakt reads**, or each spends the single-use refresh token. `TV_TASKS=1` wins over the other task flags.
 - **Sign-in is the device flow with PKCE: no client secret, only Vercel's `TRAKT_CLIENT_ID`.** Tokens live in Upstash (`tv:trakt:*`) and never reach the page. **Refresh tokens are single-use: save the new pair before anything else.** Read Trakt's real answers with `probe-trakt.yml` (through the link, so only `SITE_PASSWORD`); `action: 'get'` is GET-only on allowlisted paths (`validReadPath`).
 - **The only writes are `history-add`, `watchlist-add` and `drop`**, validated and rebuilt (`validateHistoryAdd`, `validateShowIds`). **Never retry an unanswered history write: Trakt records a second play.** The Television Time import (Admin, `MyTV.planImport` in the `mytv-logic` block) re-reads Trakt and skips what it has, so re-running it is the recovery. **Trakt pages its sync lists even unasked (100 a page): read every page** (`hasMorePages`), or a re-run doubles shows 101+. Archive maps to Dropped.
