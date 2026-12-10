@@ -1,0 +1,44 @@
+name: Probe Trakt API (manual, read-only)
+
+# Deliberately workflow_dispatch ONLY — never add a schedule trigger here, the
+# same rule the other manual workflows follow.
+#
+# Shows what Trakt answers for the manager's account, read through myTV's own
+# link on api/fam.js (resource=tvtrakt), since api.trakt.tv is unreachable
+# from the sandbox this repo is edited in. See scripts/probe-trakt.mjs's
+# header. Connect Trakt on myTV's Admin tab first.
+#
+# Input: SITE_PASSWORD (repository secret), the Admin login. The Trakt tokens
+# never leave the store, so no Trakt secret is needed here.
+#
+# Read-only: about a dozen GETs.
+on:
+  workflow_dispatch: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      # Blobless + sparse checkout: skips mfl/PSD and images/, which no
+      # workflow here reads. Same five directories everywhere on purpose;
+      # see sync-fantasy-rosters.yml for the reasoning and the numbers.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Probe Trakt
+        env:
+          SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+        run: node scripts/probe-trakt.mjs

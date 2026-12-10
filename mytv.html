@@ -13,13 +13,14 @@
 		myTV: the shows the manager is watching, episode by episode, the way
 		myBooks (mybooks.html) does books.
 
-		A skeleton for now. The Shows tab draws its cards empty: there is no
-		data source yet. The plan, mirroring myBooks: a scheduled workflow reads
-		the source (Trakt, most likely) and commits data/tv.json, which this
-		tab only reads and needs no login for; a logged-in write path, if any,
-		rides api/fam.js like myBooks' Hardcover calls (the 12-function cap).
+		myTV is meant to replace the Television Time app, with Trakt as its
+		backend: Trakt keeps the history and works out progress and next
+		episodes; this page reads and writes it through api/fam.js
+		`resource=tvtrakt` (api/_lib/trakt.mjs), never directly, so the Trakt
+		login stays on the server. The Shows tab is still a skeleton.
 
-		Logged in, an Admin tab adds the Tasks and Quick Links cards the other
+		Logged in, an Admin tab has the Trakt card (connect the account,
+		Trakt's device flow) and the Tasks and Quick Links cards the other
 		small sites have (the last script block, copied from mybooks.html;
 		api/fam.js, keys tv:*, `?resource=tvtasks|tvquicklinks`).
 
@@ -234,6 +235,10 @@
 		.ql-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.8rem; }
 		.ql-errors { color: var(--ir-text); font-size: 0.85rem; margin: 0.5rem 0 0; padding-left: 1.1rem; }
 		.ql-note { color: var(--muted); font-size: 0.8rem; margin: 0.6rem 0 0; }
+		/* The Trakt card (Admin): the device-flow code is shown big enough to type from a phone. */
+		.trakt-line { margin: 0; font-size: 0.9rem; }
+		.trakt-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 2rem; font-weight: 700; letter-spacing: 0.2em; color: var(--accent); margin: 0.5rem 0; }
+		p.trakt-error { padding-left: 0; }
 		/* Tasks card: the same look as myffl.html's, under its own names. */
 		.task-add-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.6rem 0 0.8rem; }
 		.task-add-row .task-input:first-child { flex: 2 1 12rem; }
@@ -444,6 +449,8 @@
 		authToken = null;
 		tasks = {};
 		tasksState = 'idle';
+		stopTraktPoll();
+		trakt = { phase: 'idle', status: null, error: '', code: null, url: null };
 		try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch (e) { /* ignore */ }
 	}
 
@@ -1030,14 +1037,114 @@
 		return row;
 	}
 
-	// Admin: Tasks first, then Quick Links, as on the other sites.
+	// ---- Trakt card ------------------------------------------------------------
+	// Connects the manager's Trakt account, myTV's backend (api/_lib/trakt.mjs
+	// through api/fam.js `resource=tvtrakt`, login-gated). Trakt's device flow:
+	// Connect asks the server for a short code, the manager types it at
+	// trakt.tv/activate, and the page polls the server at Trakt's interval
+	// until it reports linked. The Trakt tokens never reach the page.
+	let traktCardEl = null;
+	let trakt = { phase: 'idle', status: null, error: '', code: null, url: null };
+	let traktPollTimer = null;
+
+	async function postTrakt(body) {
+		const res = await fetch(API_URL, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+			body: JSON.stringify({ resource: 'tvtrakt', ...body }),
+		});
+		const out = await res.json().catch(() => ({}));
+		if (res.status === 401) { expireSession(); throw new Error('Your session expired.'); }
+		if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+		return out;
+	}
+	function setTrakt(next) {
+		trakt = { ...trakt, ...next };
+		if (traktCardEl && traktCardEl.isConnected) {
+			const fresh = buildTraktCard();
+			traktCardEl.replaceWith(fresh);
+			traktCardEl = fresh;
+		}
+	}
+	function stopTraktPoll() { clearTimeout(traktPollTimer); traktPollTimer = null; }
+	async function loadTraktStatus() {
+		setTrakt({ phase: 'loading', error: '' });
+		try { setTrakt({ phase: 'idle', status: await postTrakt({ action: 'status' }) }); }
+		catch (err) { setTrakt({ phase: 'idle', error: err.message }); }
+	}
+	async function connectTrakt() {
+		stopTraktPoll();
+		setTrakt({ phase: 'starting', error: '' });
+		try {
+			const r = await postTrakt({ action: 'start' });
+			setTrakt({ phase: 'linking', code: r.userCode, url: r.verificationUrl || 'https://trakt.tv/activate' });
+			const deadline = Date.now() + (Number(r.expiresIn) || 600) * 1000;
+			let wait = Math.max(5, Number(r.interval) || 5) * 1000;
+			const tick = async () => {
+				// Leaving the Admin tab (or logging out) stops the polling; Connect starts over.
+				if (!isLoggedIn() || tab !== 'admin' || trakt.phase !== 'linking') return;
+				if (Date.now() > deadline) { setTrakt({ phase: 'idle', error: 'The code expired before it was entered. Connect again for a new one.' }); return; }
+				try {
+					const p = await postTrakt({ action: 'poll' });
+					if (p.state === 'linked') { await loadTraktStatus(); return; }
+					if (p.state === 'denied') { setTrakt({ phase: 'idle', error: 'Trakt says the request was declined.' }); return; }
+					if (p.state === 'expired' || p.state === 'none') { setTrakt({ phase: 'idle', error: 'The code expired or was already used. Connect again for a new one.' }); return; }
+					if (p.state === 'slow_down') wait += 5000;
+				} catch (err) { setTrakt({ phase: 'idle', error: err.message }); return; }
+				traktPollTimer = setTimeout(tick, wait);
+			};
+			traktPollTimer = setTimeout(tick, wait);
+		} catch (err) { setTrakt({ phase: 'idle', error: err.message }); }
+	}
+	async function disconnectTrakt() {
+		if (!confirm('Disconnect Trakt? myTV forgets the saved login; your history stays on Trakt.')) return;
+		stopTraktPoll();
+		setTrakt({ phase: 'loading', error: '' });
+		try { await postTrakt({ action: 'disconnect' }); setTrakt({ phase: 'idle', status: { connected: false } }); }
+		catch (err) { setTrakt({ phase: 'idle', error: err.message }); }
+	}
+
+	function buildTraktCard() {
+		const head = el('h2', { class: 'card-heading', text: 'Trakt' });
+		const card = el('div', { class: 'card' }, [head]);
+		makeCollapsible(card, head, 'trakt');
+		const st = trakt.status;
+		const btn = (text, onClick, disabled) => {
+			const b = el('button', { type: 'button', class: 'task-add-btn', text });
+			b.disabled = !!disabled;
+			b.addEventListener('click', onClick);
+			return b;
+		};
+		if (trakt.phase === 'loading' || (!st && !trakt.error && trakt.phase === 'idle')) {
+			card.appendChild(el('p', { class: 'ql-note', text: 'Checking the Trakt connection…' }));
+		} else if (trakt.phase === 'linking') {
+			const link = el('a', { href: trakt.url, target: '_blank', rel: 'noopener', text: trakt.url.replace(/^https?:\/\//, '') });
+			card.appendChild(el('p', { class: 'trakt-line' }, [document.createTextNode('Go to '), link, document.createTextNode(' and enter this code:')]));
+			card.appendChild(el('div', { class: 'trakt-code', text: trakt.code }));
+			card.appendChild(el('p', { class: 'ql-note', text: 'Waiting for you to approve it on Trakt…' }));
+			card.appendChild(el('div', { class: 'ql-actions' }, [btn('Cancel', () => { stopTraktPoll(); setTrakt({ phase: 'idle' }); })]));
+		} else if (st && st.connected) {
+			const who = st.username ? `Connected as ${st.username}${st.vip ? ' (VIP)' : ''}.` : `Connected${st.error ? ` (couldn't read the account: ${st.error})` : ''}.`;
+			card.appendChild(el('p', { class: 'trakt-line', text: who }));
+			card.appendChild(el('div', { class: 'ql-actions' }, [btn('Disconnect', disconnectTrakt)]));
+		} else {
+			card.appendChild(el('p', { class: 'trakt-line', text: 'Not connected. myTV keeps your watch history on Trakt.' }));
+			card.appendChild(el('div', { class: 'ql-actions' }, [btn(trakt.phase === 'starting' ? 'Starting…' : 'Connect Trakt', connectTrakt, trakt.phase === 'starting')]));
+		}
+		if (trakt.error) card.appendChild(el('p', { class: 'ql-errors trakt-error', text: trakt.error }));
+		return card;
+	}
+
+	// Admin: Trakt first (setup), then Tasks and Quick Links as on the other sites.
 	function adminView() {
+		traktCardEl = buildTraktCard();
+		if (trakt.phase !== 'linking') loadTraktStatus();
 		tasksCardEl = buildTasksCard();
 		loadTasks(); // first load, or a quiet refresh when the tab is reopened
 		qlDraft = null; // a fresh copy of what is saved each time the tab opens
 		qlErrors = [];
 		qlCardEl = buildQuickLinksCard();
-		return [tasksCardEl, qlCardEl];
+		return [traktCardEl, tasksCardEl, qlCardEl];
 	}
 
 	// Coming back to the page (switching apps on a phone or iPad, or restoring
