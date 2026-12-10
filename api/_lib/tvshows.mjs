@@ -33,9 +33,9 @@
 //    otherwise Caught up (waiting for new episodes).
 //  - Dropped shows appear only on Dropped, never in Watching, Airing soon or
 //    the counts of the others.
-//  - History counts plays (rewatches too) in the year (UTC) they happened.
+//  - History counts plays (rewatches too) in the CT year they happened.
 //    Television Time's bulk adds (2,570 episodes on 2017-10-30, others in
-//    2018 and 2020) are import days, not viewing: any UTC day with more than
+//    2018 and 2020) are import days, not viewing: any CT day with more than
 //    BULK_DAY episodes is left out of the per-year counts and reported as
 //    a separate total.
 //  - Posters: TMDB's, by the show's TMDB id, when TMDB_API_TOKEN is set
@@ -46,6 +46,12 @@
 import { traktGet, traktWrite, accessToken } from './trakt.mjs';
 
 export const SHOWS_CACHE_KEY = 'tv:shows:cache';
+// Days and years are Central Time (the manager's), as on the page (mytv.html
+// TIME_ZONE): a 10pm CT episode counts on its own day, not the UTC next one.
+export const TIME_ZONE = 'America/Chicago';
+const ymdFormat = new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' });
+export function ctDay(t) { return ymdFormat.format(new Date(t)); }
+const ctYear = (t) => Number(ctDay(t).slice(0, 4));
 export const CALENDAR_DAYS = 16;
 export const CACHE_SECONDS = 10 * 60;
 export const RECENT_DAYS = 365;
@@ -97,7 +103,8 @@ export const HISTORY_KEY = 'tv:history';
 export const HISTORY_PAGE = 250;
 const HISTORY_CONCURRENCY = 8;
 const RECENT_KEEP = 40;
-const INDEX_VERSION = 1;
+// 2: perDay keyed by CT day (1 was UTC); an older index is rebuilt on load.
+const INDEX_VERSION = 2;
 
 export function emptyIndex() {
   return { v: INDEX_VERSION, total: 0, newestAt: null, newestIds: [], shows: {}, perDay: {}, recent: [] };
@@ -124,7 +131,7 @@ export function indexPlays(index, items) {
     if (p.title) sh.t = p.title;
     const k = `${p.season}.${p.number}`;
     sh.e[k] = (sh.e[k] || 0) + 1;
-    const day = p.at.slice(0, 10);
+    const day = ctDay(p.at);
     index.perDay[day] = (index.perDay[day] || 0) + 1;
     index.total++;
     index.recent.push({ hid: p.hid, show: p.show, title: p.title, season: p.season, number: p.number, at: p.at });
@@ -149,7 +156,7 @@ export function unindexPlay(index, hid) {
   const sh = index.shows[r.show];
   const k = `${r.season}.${r.number}`;
   if (sh && sh.e[k]) { if (--sh.e[k] <= 0) delete sh.e[k]; }
-  const day = r.at.slice(0, 10);
+  const day = ctDay(r.at);
   if (index.perDay[day]) { if (--index.perDay[day] <= 0) delete index.perDay[day]; }
   index.total = Math.max(0, index.total - 1);
   index.newestIds = index.newestIds.filter((x) => x !== hid);
@@ -264,7 +271,7 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
   }
   out.upcoming.sort((a, b) => (a.firstAired || '').localeCompare(b.firstAired || ''));
 
-  // History: plays per year (UTC day of the play), without the bulk-add days.
+  // History: plays per year (CT day of the play), without the bulk-add days.
   const days = Object.entries(index.perDay);
   const bulkDays = days.filter(([, n]) => n > BULK_DAY).map(([d, n]) => ({ day: d, episodes: n })).sort((a, b) => a.day.localeCompare(b.day));
   const bulk = new Set(bulkDays.map((b) => b.day));
@@ -283,7 +290,7 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
     totalEpisodes: index.total,
     recent,
   };
-  const thisYear = String(new Date(now).getUTCFullYear());
+  const thisYear = String(ctYear(now));
   out.stats = {
     watching: out.watching.length,
     episodesThisYear: perYear[thisYear] || 0,
@@ -397,13 +404,13 @@ async function savePatched(kv, model, now) {
 }
 
 function restats(model, now) {
-  const thisYear = new Date(now).getUTCFullYear();
+  const thisYear = ctYear(now);
   const y = (model.history.perYear || []).find((e) => e.year === thisYear);
   model.stats = { watching: model.watching.length, episodesThisYear: y ? y.episodes : 0, finished: model.finished.length, watchlist: model.watchlist.length };
 }
 
 function countThisYear(model, now, delta) {
-  const year = new Date(now).getUTCFullYear();
+  const year = ctYear(now);
   const per = model.history.perYear;
   let e = per.find((x) => x.year === year);
   if (!e) { e = { year, episodes: 0 }; per.push(e); per.sort((a, b) => a.year - b.year); }
