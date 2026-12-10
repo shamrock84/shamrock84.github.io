@@ -29,7 +29,7 @@
 //       empty account but a re-run would have re-sent shows 101+ as rewatches.
 //     - watched_at is stored to the minute (23:17:51 came back 23:17:00).
 //     - /calendars/my/shows answered 32 airings for the next 14 days.
-//   RUN 3 (2026-12-11, the Shows tab showing no History): /sync/watched/shows
+//   RUN 3 (2026-12-10, the Shows tab showing no History): /sync/watched/shows
 //     no longer carries `seasons` at all: not by default, not with
 //     extended=full, seasons or full,seasons, and not under /users/:id/watched.
 //     Each item is only plays, last_watched_at, reset_at and the show. So
@@ -38,6 +38,12 @@
 //     limit=1000 and limit=10000 gave 47). tvshows.mjs keeps an index of it
 //     (tv:history), and the import plans against it too: planned against the
 //     watched list, a re-run would have re-sent every episode.
+//   RUN 4 (2026-12-10, after the history index shipped): the first load
+//     built the index from all 47 pages in ~3 seconds (the whole probe step
+//     took 3s). History: 11,668 plays; bulk-add days 2017-10-30 (2,570),
+//     2018-06-25 (688), 2019-11-06 (228), 2020-08-28 (461). Cards: Watching 19,
+//     Stalled 22, Caught up 102, Finished 30 (before: 63 / 58 / 41 / 11, from
+//     episode counts of 0).
 //   Inputs since RUN 3: `paths` (space-separated, replaces the default list)
 //   and `shows` (summarises the Shows tab's model).
 
