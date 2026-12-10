@@ -73,7 +73,8 @@ async function main() {
     '/shows/breaking-bad/seasons?extended=episodes',
   ];
   // PROBE_PATHS (the workflow's `paths` input) replaces the list above.
-  const asked = (process.env.PROBE_PATHS || '').split(',').map((p) => p.trim()).filter(Boolean);
+  // Space-separated: a path's own query may hold commas (extended=full,images).
+  const asked = (process.env.PROBE_PATHS || '').split(/\s+/).filter(Boolean);
   if (asked.length) paths.splice(0, paths.length, ...asked);
   // PROBE_SHOWS: what the Shows tab is served, in counts (from the cache if warm).
   if (process.env.PROBE_SHOWS === 'true') {

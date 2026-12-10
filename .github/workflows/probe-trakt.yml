@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       paths:
-        description: 'Comma-separated Trakt paths to GET instead of the default list (optional)'
+        description: 'Space-separated Trakt paths to GET instead of the default list (optional)'
         required: false
         default: ''
       shows:
