@@ -17,7 +17,8 @@
 //       (HISTORY_KEY, below): per-show episode counts and History
 //   /users/hidden/dropped?type=show           Dropped (Television Time's Archive)
 //   /sync/watchlist/shows?extended=full,images
-//   /calendars/my/shows/<today>/14            Airing soon
+//   /calendars/my/shows/<yesterday UTC>/16    Airing soon (the page keeps
+//       local today and the 13 days after)
 //   /shows/:id/progress/watched               next episode, for shows in progress
 // buildShowsModel turns those answers into the cards; it is pure, so
 // test-mytv.mjs runs it on fixtures.
@@ -45,6 +46,7 @@
 import { traktGet, traktWrite, accessToken } from './trakt.mjs';
 
 export const SHOWS_CACHE_KEY = 'tv:shows:cache';
+export const CALENDAR_DAYS = 16;
 export const CACHE_SECONDS = 10 * 60;
 export const RECENT_DAYS = 365;
 export const MAX_PROGRESS = 60;
@@ -324,13 +326,15 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
   // expired token would have each of them spend the single-use refresh token
   // at once. memoKv keeps the fresh pair, so they all reuse it.
   await accessToken(ctx);
-  const today = new Date(now).toISOString().slice(0, 10);
+  // From the UTC day before, for 16 days: the page shows local days, and the
+  // viewer's today and next 13 days fall inside that in any time zone.
+  const calendarStart = new Date(now - DAY_MS).toISOString().slice(0, 10);
   const [{ index, rebuilt }, watched, dropped, watchlist, calendarAnswer] = await Promise.all([
     syncHistoryIndex(ctx),
     getAll(ctx, '/sync/watched/shows?extended=full,images'),
     getAll(ctx, '/users/hidden/dropped?type=show'),
     getAll(ctx, '/sync/watchlist/shows?extended=full,images'),
-    traktGet({ ...ctx, path: `/calendars/my/shows/${today}/14?extended=images` }),
+    traktGet({ ...ctx, path: `/calendars/my/shows/${calendarStart}/${CALENDAR_DAYS}?extended=images` }),
   ]);
   const calendar = calendarAnswer.status === 200 && Array.isArray(calendarAnswer.body) ? calendarAnswer.body : [];
 
@@ -381,6 +385,15 @@ function findRow(model, id) {
     if (i >= 0) return { list, index: i, row: model[list][i] };
   }
   return null;
+}
+
+// A patched model keeps its first expiry: re-saving it for a full
+// CACHE_SECONDS each time let a busy evening of ✓s keep one calendar (and
+// everything else read with it) alive past midnight.
+async function savePatched(kv, model, now) {
+  const left = Math.ceil(CACHE_SECONDS - (now - Date.parse(model.builtAt)) / 1000);
+  if (left >= 1) await kv.set(SHOWS_CACHE_KEY, model, left).catch(() => {});
+  else await kv.del(SHOWS_CACHE_KEY).catch(() => {});
 }
 
 function restats(model, now) {
@@ -470,7 +483,7 @@ export async function markWatched({ kv, fetchFn, clientId, tmdbToken, show, seas
   model.history.recent = [{ id: show, title, season, number, at: watchedAt, historyId, prevLastWatched }, ...model.history.recent].slice(0, 12);
   countThisYear(model, now, 1);
   restats(model, now);
-  await kv.set(SHOWS_CACHE_KEY, model, CACHE_SECONDS).catch(() => {});
+  await savePatched(kv, model, now);
   return { model: { ...model, cached: false }, historyId, behind };
 }
 
@@ -506,7 +519,7 @@ export async function unmarkWatched({ kv, fetchFn, clientId, tmdbToken, show, se
   model.history.recent = model.history.recent.filter((r) => r.historyId !== historyId);
   countThisYear(model, now, -1);
   restats(model, now);
-  await kv.set(SHOWS_CACHE_KEY, model, CACHE_SECONDS).catch(() => {});
+  await savePatched(kv, model, now);
   return { model: { ...model, cached: false }, behind };
 }
 
@@ -620,6 +633,6 @@ export async function addToWatchlist({ kv, fetchFn, clientId, tmdbToken, show, n
     cached.watchlist.unshift(row);
     restats(cached, now);
   }
-  await kv.set(SHOWS_CACHE_KEY, cached, CACHE_SECONDS).catch(() => {});
+  await savePatched(kv, cached, now);
   return { model: { ...cached, cached: false }, added: !!added };
 }

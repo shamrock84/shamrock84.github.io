@@ -672,16 +672,17 @@ var MyTV = (function () {
 		return groups;
 	}
 	// Airing soon's pages: AIRING_DAYS local calendar days each, page 0 from
-	// today, over the AIRING_SPAN days Trakt's calendar is read for
-	// (tvshows.mjs, /calendars/my/shows/<today>/14). Page 0 also takes anything
-	// before local midnight (the calendar starts on the UTC day).
+	// local midnight today, over AIRING_SPAN days. Nothing before today's local
+	// midnight is shown: the server reads the calendar from the UTC day before
+	// (tvshows.mjs) so today is whole in any time zone, and in the US last
+	// night's prime time falls inside it (it showed as yesterday once).
 	var AIRING_DAYS = 3, AIRING_SPAN = 14;
 	function localMidnight(t, plusDays) { var d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + (plusDays || 0)).getTime(); }
 	function airingPage(items, now, page) {
 		var pages = Math.ceil(AIRING_SPAN / AIRING_DAYS);
 		page = Math.max(0, Math.min(pages - 1, page || 0));
 		var first = page * AIRING_DAYS, last = Math.min(AIRING_SPAN, first + AIRING_DAYS) - 1;
-		var from = page === 0 ? -Infinity : localMidnight(now, first);
+		var from = localMidnight(now, first);
 		var to = localMidnight(now, last + 1);
 		var short = function (t) { return new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
 		var lastDay = localMidnight(now, last);

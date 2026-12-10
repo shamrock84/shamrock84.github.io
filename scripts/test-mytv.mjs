@@ -94,7 +94,8 @@ const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 // ---- Trakt: the device flow and the refresh, against a fake Trakt and store ------
 function fakeKv() {
   const data = new Map();
-  return { data, get: async (k) => (data.has(k) ? structuredClone(data.get(k)) : null), set: async (k, v) => { data.set(k, structuredClone(v)); }, del: async (k) => { data.delete(k); } };
+  const ttls = new Map();
+  return { data, ttls, get: async (k) => (data.has(k) ? structuredClone(data.get(k)) : null), set: async (k, v, ttl) => { data.set(k, structuredClone(v)); ttls.set(k, ttl); }, del: async (k) => { data.delete(k); ttls.delete(k); } };
 }
 function fakeTrakt(routes) {
   const calls = [];
@@ -775,6 +776,10 @@ const play = (id, show, season, number, at, title = `Show ${show}`) => ({ id, wa
   assert.equal(plain(T.airingPage(items, now, 9)).page, 4, 'a page past the end is clamped');
   assert.equal(plain(T.airingPage(items, now, -2)).page, 0);
   assert.ok(html.includes('id="upcoming-pager"') && !html.includes('next 14 days'));
+  // Last night's airings (the calendar starts a UTC day early) are never shown as "Airing soon".
+  const lastNight = [{ firstAired: new Date(2026, 11, 9, 21).toISOString() }, { firstAired: new Date(2026, 11, 9, 23, 59).toISOString() }, ...items];
+  assert.equal(plain(T.airingPage(lastNight, now, 0)).items.length, 3, 'Dec 9 is gone on Dec 10');
+  assert.ok(!plain(T.groupByDay(plain(T.airingPage(lastNight, now, 0)).items, now)).some((g) => g.label.includes('Dec 9')));
 }
 
 // ---- Search and add (tvshows.mjs searchShows / addToWatchlist) -------------------------
@@ -845,6 +850,26 @@ const play = (id, show, season, number, at, title = `Show ${show}`) => ({ id, wa
   assert.ok(rr.includes('markWatched({ ...row, next: { season: 1, number: 1, title: null } })'), '✓ S01E01 is the watched button (one write, ✗ undo)');
   const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
   assert.ok(/TV_TRAKT_ACTIONS = \[[^\]]*'search', 'watchlist'/.test(src));
+}
+
+// ---- Airing soon's dates, server side ---------------------------------------------
+{
+  // The calendar is read from the UTC day before, for 16 days.
+  const kv = fakeKv();
+  await kv.set(TOKENS_KEY, { access_token: 'acc', refresh_token: 'r', expires_at: NOW + 7 * 86400000 });
+  const { fetchFn, calls } = fakeTrakt({ '/sync/watched/shows': () => [200, []], '/users/hidden/dropped': () => [200, []], '/sync/watchlist/shows': () => [200, []], '/sync/history/episodes': () => [200, []] });
+  const f = async (url, init) => (url.includes('/calendars/') ? (calls.push({ path: url.replace('https://api.trakt.tv', '') }), { status: 200, text: async () => '[]', headers: new Map() }) : fetchFn(url, init));
+  await loadShows({ kv, fetchFn: f, clientId: 'cid', now: Date.parse('2026-12-10T05:00:00Z') });
+  assert.ok(calls.some((c) => c.path === '/calendars/my/shows/2026-12-09/16?extended=images'), calls.map((c) => c.path).join(' '));
+  // A patched model keeps its first expiry, and an expired one isn't re-saved.
+  const t = await watchSetup({ progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6 } }] });
+  const built = Date.parse((await t.kv.get(SHOWS_CACHE_KEY)).builtAt);
+  await markWatched({ ...t.ctx, now: built + 4 * 60000, show: 1, season: 1, number: 5 });
+  assert.equal(t.kv.ttls.get(SHOWS_CACHE_KEY), 6 * 60, '10 minutes from when it was built, not from the ✓');
+  const t2 = await watchSetup({ progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6 } }] });
+  const built2 = Date.parse((await t2.kv.get(SHOWS_CACHE_KEY)).builtAt);
+  await markWatched({ ...t2.ctx, now: built2 + 11 * 60000, show: 1, season: 1, number: 5 });
+  assert.equal(await t2.kv.get(SHOWS_CACHE_KEY), null, 'past its time: dropped, so the next load reads Trakt afresh');
 }
 
 console.log('test-mytv: ok');
