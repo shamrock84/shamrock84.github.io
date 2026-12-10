@@ -72,6 +72,19 @@ async function main() {
     '/shows/breaking-bad/progress/watched',
     '/shows/breaking-bad/seasons?extended=episodes',
   ];
+  // PROBE_PATHS (the workflow's `paths` input) replaces the list above.
+  const asked = (process.env.PROBE_PATHS || '').split(',').map((p) => p.trim()).filter(Boolean);
+  if (asked.length) paths.splice(0, paths.length, ...asked);
+  // PROBE_SHOWS: what the Shows tab is served, in counts (from the cache if warm).
+  if (process.env.PROBE_SHOWS === 'true') {
+    const r = await call({ action: 'shows' });
+    const m = r.body || {};
+    const h = m.history || {};
+    const counts = Object.fromEntries(['watching', 'stalled', 'caughtUp', 'finished', 'dropped', 'watchlist', 'upcoming'].map((k) => [k, Array.isArray(m[k]) ? m[k].length : m[k]]));
+    console.log(`\n== shows -> server ${r.status}`, JSON.stringify({ error: m.error, builtAt: m.builtAt, cached: m.cached, progressRead: m.progressRead, posters: m.posters, counts, stats: m.stats }));
+    console.log('== shows.history', JSON.stringify({ perYear: h.perYear, bulkDays: h.bulkDays, bulkEpisodes: h.bulkEpisodes, totalEpisodes: h.totalEpisodes, recent: (h.recent || []).slice(0, 3) }));
+    console.log('== shows.watching[0..2]', JSON.stringify((m.watching || []).slice(0, 3).map((x) => ({ title: x.title, watched: x.watched, aired: x.aired, lastWatched: x.lastWatched, next: x.next }))));
+  }
   for (const path of paths) {
     const r = await call({ action: 'get', path });
     const b = r.body || {};
