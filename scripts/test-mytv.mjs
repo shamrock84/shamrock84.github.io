@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { buildShowsModel, loadShows, markWatched, unmarkWatched, SHOWS_CACHE_KEY, BULK_DAY } from '../api/_lib/tvshows.mjs';
+import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -576,6 +576,78 @@ const posts = (calls, path) => calls.filter((c) => c.method === 'POST' && c.path
   assert.ok(mw.includes('if (watchBusy !== null || !row.next) return;'));
   assert.equal((mw.match(/postTrakt\(/g) || []).length, 1, 'one write per click');
   assert.ok(mw.includes('lockedShows.add(row.id)'));
+}
+
+// ---- Posters from TMDB (tvshows.mjs addPosters) -----------------------------------
+function fakeTmdb(answers) {
+  const calls = [];
+  const fetchFn = async (url, init) => {
+    calls.push({ url, headers: init.headers });
+    const id = Number(url.match(/\/tv\/(\d+)/)[1]);
+    const a = answers[id];
+    if (a === 'throw') throw new Error('timeout');
+    const [status, body] = a || [404, { status_message: 'not found' }];
+    return { status, text: async () => JSON.stringify(body) };
+  };
+  return { fetchFn, calls };
+}
+const prow = (id, tmdb, poster = null) => ({ id, slug: `s${id}`, title: `T${id}`, tmdb, poster });
+{
+  // Bearer for the read access token, api_key for a v3 key; '' remembered for none; failures retried later.
+  const kv = fakeKv();
+  const model = { watching: [prow(1, 11)], upcoming: [prow(1, 11)], finished: [prow(2, 22, 'https://trakt/p.jpg')], watchlist: [prow(3, 33)], caughtUp: [prow(4, 44)], stalled: [], dropped: [prow(5, null)] };
+  const { fetchFn, calls } = fakeTmdb({ 11: [200, { poster_path: '/eleven.jpg' }], 22: [200, { poster_path: '/twenty2.jpg' }], 33: [200, { poster_path: null }], 44: 'throw' });
+  const stats = await addPosters(model, { kv, fetchFn, tmdbToken: 'eyJhbGciOiJIUzI1NiJ9.long.token' });
+  assert.equal(calls.length, 4, 'each TMDB id once, even when a show is on two cards; none without an id');
+  assert.ok(calls.every((c) => c.headers.Authorization === 'Bearer eyJhbGciOiJIUzI1NiJ9.long.token' && !c.url.includes('api_key')));
+  assert.equal(model.watching[0].poster, `${TMDB_IMAGE_BASE}/eleven.jpg`);
+  assert.equal(model.upcoming[0].poster, `${TMDB_IMAGE_BASE}/eleven.jpg`);
+  assert.equal(model.finished[0].poster, `${TMDB_IMAGE_BASE}/twenty2.jpg`, 'TMDB wins over Trakt');
+  assert.equal(model.watchlist[0].poster, null, 'TMDB has none: title tile');
+  assert.equal(model.caughtUp[0].poster, null, 'a failed lookup leaves it');
+  assert.deepEqual(await kv.get(POSTERS_KEY), { 11: '/eleven.jpg', 22: '/twenty2.jpg', 33: '' }, 'the failure is not remembered');
+  assert.deepEqual({ ...stats }, { source: 'tmdb', known: 3, fetched: 3, missing: 1, failed: 1 });
+  // The next load asks TMDB only for what it doesn't know yet.
+  const again = fakeTmdb({ 44: [200, { poster_path: '/forty4.jpg' }] });
+  const model2 = { watching: [prow(1, 11)], caughtUp: [prow(4, 44)], watchlist: [prow(3, 33)] };
+  await addPosters(model2, { kv, fetchFn: again.fetchFn, tmdbToken: 'eyJx' });
+  assert.deepEqual(again.calls.map((c) => c.url.match(/\/tv\/(\d+)/)[1]), ['44']);
+  assert.equal(model2.watching[0].poster, `${TMDB_IMAGE_BASE}/eleven.jpg`);
+  // A v3 API key goes in the query string.
+  const v3 = fakeTmdb({ 7: [200, { poster_path: '/s.jpg' }] });
+  await addPosters({ watching: [prow(7, 7)] }, { kv: fakeKv(), fetchFn: v3.fetchFn, tmdbToken: '0123456789abcdef0123456789abcdef' });
+  assert.ok(v3.calls[0].url.endsWith('/3/tv/7?api_key=0123456789abcdef0123456789abcdef') && !v3.calls[0].headers.Authorization);
+  // A poster path is only ever a plain file name.
+  const odd = fakeTmdb({ 8: [200, { poster_path: '//evil.example/x.jpg' }] });
+  const m8 = { watching: [prow(8, 8)] };
+  await addPosters(m8, { kv: fakeKv(), fetchFn: odd.fetchFn, tmdbToken: 'eyJx' });
+  assert.equal(m8.watching[0].poster, null);
+  // No token: nothing asked, Trakt's poster kept.
+  const none = fakeTmdb({});
+  const m9 = { finished: [prow(9, 9, 'https://trakt/p.jpg')] };
+  assert.equal((await addPosters(m9, { kv: fakeKv(), fetchFn: none.fetchFn, tmdbToken: null })).source, 'trakt');
+  assert.equal(none.calls.length, 0);
+  assert.equal(m9.finished[0].poster, 'https://trakt/p.jpg');
+}
+{
+  // At most MAX_POSTER_FETCH a load, Watching first.
+  const finished = Array.from({ length: MAX_POSTER_FETCH + 20 }, (_, i) => prow(100 + i, 1000 + i));
+  const answers = {}; for (let i = 0; i < MAX_POSTER_FETCH + 21; i++) answers[1000 + i] = [200, { poster_path: `/${i}.jpg` }];
+  answers[5] = [200, { poster_path: '/w.jpg' }];
+  const { fetchFn, calls } = fakeTmdb(answers);
+  const model = { finished, watching: [prow(1, 5)] };
+  const stats = await addPosters(model, { kv: fakeKv(), fetchFn, tmdbToken: 'eyJx' });
+  assert.equal(calls.length, MAX_POSTER_FETCH);
+  assert.equal(model.watching[0].poster, `${TMDB_IMAGE_BASE}/w.jpg`, 'Watching is fetched first');
+  assert.equal(stats.missing, 21);
+}
+{
+  // The endpoint hands the optional token on; loadShows and the rebuild paths use it.
+  const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
+  assert.ok(src.includes("tmdbToken: (process.env.TMDB_API_TOKEN || '').trim() || null"));
+  const lib = readFileSync(new URL('../api/_lib/tvshows.mjs', import.meta.url), 'utf8');
+  assert.equal((lib.match(/loadShows\(\{ kv, fetchFn, clientId, tmdbToken, refresh: true, now \}\)/g) || []).length, 2);
+  assert.ok(lib.includes('model.posters = await addPosters(model, { kv, fetchFn, tmdbToken });'));
 }
 
 console.log('test-mytv: ok');

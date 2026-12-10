@@ -34,9 +34,10 @@
 //    2018 and 2020) are import days, not viewing: any UTC day with more than
 //    BULK_DAY episodes is left out of the per-year counts and reported as
 //    a separate total.
-//  - Posters: Trakt now serves images (probe RUN 1 saw episode screenshots);
-//    the show's images.poster[0] when present, else none (the page draws a
-//    title tile). Trakt gives them without a scheme.
+//  - Posters: TMDB's, by the show's TMDB id, when TMDB_API_TOKEN is set
+//    (addPosters, at the end of this file); otherwise, or where TMDB has none,
+//    Trakt's images.poster[0] (served without a scheme) if any, else the page
+//    draws a title tile.
 
 import { traktGet, traktWrite, accessToken } from './trakt.mjs';
 
@@ -47,6 +48,10 @@ export const MAX_PROGRESS = 60;
 export const BULK_DAY = 150;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PROGRESS_CONCURRENCY = 6;
+export const POSTERS_KEY = 'tv:posters';
+export const MAX_POSTER_FETCH = 250;
+const POSTER_CONCURRENCY = 8;
+export const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/w342';
 
 const idOf = (item) => item && item.show && item.show.ids && item.show.ids.trakt;
 
@@ -63,6 +68,7 @@ function brief(show) {
     title: show.title || '(untitled)',
     year: show.year || null,
     poster: posterOf(show),
+    tmdb: (show.ids && Number.isInteger(show.ids.tmdb) && show.ids.tmdb > 0) ? show.ids.tmdb : null,
   };
 }
 
@@ -189,7 +195,7 @@ function memoKv(kv) {
   };
 }
 
-export async function loadShows({ kv, fetchFn, clientId, refresh = false, now = Date.now() }) {
+export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = false, now = Date.now() }) {
   if (!refresh) {
     const cached = await kv.get(SHOWS_CACHE_KEY);
     if (cached && cached.builtAt) return { ...cached, cached: true };
@@ -222,6 +228,7 @@ export async function loadShows({ kv, fetchFn, clientId, refresh = false, now = 
   }));
   const model = buildShowsModel({ watched, dropped, watchlist, calendar, progress, now });
   model.progressRead = ids.length;
+  model.posters = await addPosters(model, { kv, fetchFn, tmdbToken });
   await kv.set(SHOWS_CACHE_KEY, model, CACHE_SECONDS).catch(() => {});
   return { ...model, cached: false };
 }
@@ -294,7 +301,7 @@ async function readProgress(ctx, id, ok) {
 const sameEp = (ne, season, number) => !!ne && ne.season === season && ne.number === number;
 const isEpisodeNumber = (v) => Number.isInteger(v) && v >= 0 && v < 10000;
 
-export async function markWatched({ kv, fetchFn, clientId, show, season, number, now = Date.now(), retryMs }) {
+export async function markWatched({ kv, fetchFn, clientId, tmdbToken, show, season, number, now = Date.now(), retryMs }) {
   if (!(Number.isInteger(show) && show > 0) || !isEpisodeNumber(season) || !isEpisodeNumber(number)) {
     throw Object.assign(new Error('Nothing was sent to Trakt — show, season and number must be whole numbers.'), { status: 400 });
   }
@@ -321,7 +328,7 @@ export async function markWatched({ kv, fetchFn, clientId, show, season, number,
   if (top && top.episode && top.episode.season === season && top.episode.number === number && Number.isInteger(top.id)) historyId = top.id;
 
   if (!cached || !cached.builtAt) {
-    const model = await loadShows({ kv, fetchFn, clientId, refresh: true, now });
+    const model = await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now });
     return { model, historyId, behind: false, rebuilt: true };
   }
   const model = cached;
@@ -344,7 +351,7 @@ export async function markWatched({ kv, fetchFn, clientId, show, season, number,
   return { model: { ...model, cached: false }, historyId, behind };
 }
 
-export async function unmarkWatched({ kv, fetchFn, clientId, show, season, number, historyId, now = Date.now(), retryMs }) {
+export async function unmarkWatched({ kv, fetchFn, clientId, tmdbToken, show, season, number, historyId, now = Date.now(), retryMs }) {
   if (!(Number.isInteger(show) && show > 0) || !isEpisodeNumber(season) || !isEpisodeNumber(number) || !(Number.isInteger(historyId) && historyId > 0)) {
     throw Object.assign(new Error('Nothing was sent to Trakt — Undo needs the show, the episode and its history id.'), { status: 400 });
   }
@@ -355,7 +362,7 @@ export async function unmarkWatched({ kv, fetchFn, clientId, show, season, numbe
   await kv.del(SHOWS_CACHE_KEY).catch(() => {});
   if (!deleted) throw Object.assign(new Error('Trakt had no such play to remove (already undone?). Refresh to see where things stand.'), { status: 409 });
   if (!cached || !cached.builtAt) {
-    return { model: await loadShows({ kv, fetchFn, clientId, refresh: true, now }), behind: false, rebuilt: true };
+    return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), behind: false, rebuilt: true };
   }
   const model = cached;
   const found = findRow(model, show);
@@ -377,3 +384,58 @@ export async function unmarkWatched({ kv, fetchFn, clientId, show, season, numbe
 }
 
 function epName(season, number) { return `S${String(season).padStart(2, '0')}E${String(number).padStart(2, '0')}`; }
+
+// ---- Posters from TMDB ---------------------------------------------------------
+// Trakt's show data carries each show's TMDB id; TMDB has the posters. A
+// poster path hardly ever changes, so each is looked up once and kept for good
+// in POSTERS_KEY ({ <tmdb id>: '/abc.jpg' | '' }; '' = TMDB has none, so it
+// isn't asked again). A load fetches at most MAX_POSTER_FETCH missing ones,
+// the cards people look at first; the rest fill in on later loads.
+//
+// TMDB_API_TOKEN (Vercel) is either the API Read Access Token (a long JWT,
+// sent as a Bearer header) or the v3 API key (32 hex characters, sent as
+// ?api_key=). Without it, or when TMDB fails, the Trakt poster (if any)
+// stays and the page draws its title tile. Images load from TMDB's image CDN,
+// which needs no key.
+const POSTER_ORDER = ['watching', 'upcoming', 'finished', 'watchlist', 'caughtUp', 'stalled', 'dropped'];
+
+function tmdbRequest(token, path) {
+  const t = String(token || '').trim();
+  if (/^[0-9a-f]{32}$/i.test(t)) return { url: `https://api.themoviedb.org/3${path}${path.includes('?') ? '&' : '?'}api_key=${t}`, headers: { accept: 'application/json' } };
+  return { url: `https://api.themoviedb.org/3${path}`, headers: { accept: 'application/json', Authorization: `Bearer ${t}` } };
+}
+
+export async function addPosters(model, { kv, fetchFn, tmdbToken }) {
+  const rows = POSTER_ORDER.flatMap((k) => model[k] || []);
+  const stats = { source: tmdbToken ? 'tmdb' : 'trakt', known: 0, fetched: 0, missing: 0, failed: 0 };
+  if (!tmdbToken) return stats;
+  const saved = (await kv.get(POSTERS_KEY).catch(() => null)) || {};
+  const want = [];
+  for (const r of rows) if (r.tmdb && !(r.tmdb in saved) && !want.includes(r.tmdb)) want.push(r.tmdb);
+  const batch = want.slice(0, MAX_POSTER_FETCH);
+  let i = 0;
+  let changed = false;
+  await Promise.all(Array.from({ length: POSTER_CONCURRENCY }, async () => {
+    while (i < batch.length) {
+      const id = batch[i++];
+      try {
+        const { url, headers } = tmdbRequest(tmdbToken, `/tv/${id}`);
+        const res = await fetchFn(url, { headers, signal: AbortSignal.timeout(5000) });
+        if (res.status === 404) { saved[id] = ''; changed = true; stats.fetched++; continue; }
+        if (res.status !== 200) { stats.failed++; continue; }
+        const body = JSON.parse(await res.text());
+        saved[id] = typeof body.poster_path === 'string' && /^\/[\w.-]+$/.test(body.poster_path) ? body.poster_path : '';
+        changed = true;
+        stats.fetched++;
+      } catch (e) {
+        stats.failed++; // tried again on a later load
+      }
+    }
+  }));
+  if (changed) await kv.set(POSTERS_KEY, saved).catch(() => {});
+  for (const r of rows) {
+    if (r.tmdb && saved[r.tmdb]) { r.poster = TMDB_IMAGE_BASE + saved[r.tmdb]; stats.known++; }
+  }
+  stats.missing = Math.max(0, want.length - batch.length) + stats.failed;
+  return stats;
+}

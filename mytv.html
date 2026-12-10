@@ -22,7 +22,7 @@
 		The Shows tab needs the login (Trakt is private): one `action: 'shows'` call answers the whole model, built
 		server-side and cached ten minutes (api/_lib/tvshows.mjs, whose header
 		has the rules: what counts as Watching, Stalled, Caught up, Finished;
-		why bulk-add days are left out of History). The header's refresh
+		why bulk-add days are left out of History; posters from TMDB). The header's refresh
 		button skips that cache. Each Watching row's ✓ marks its next episode
 		watched (`action: 'watched'`); for 10 seconds after, that ✓ is an ✗
 		that undoes it, removing that one play

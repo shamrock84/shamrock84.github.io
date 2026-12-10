@@ -431,7 +431,8 @@ async function handleTvTrakt(req, res, fetchFn) {
     set: (k, v, ttl) => storeSet(store, k, v, ttl),
     del: (k) => storeRelease(store, k),
   };
-  const ctx = { kv, fetchFn, clientId };
+  // TMDB_API_TOKEN is optional: posters for the Shows tab (tvshows.mjs addPosters).
+  const ctx = { kv, fetchFn, clientId, tmdbToken: (process.env.TMDB_API_TOKEN || '').trim() || null };
   res.setHeader('Cache-Control', 'no-store');
   try {
     if (action === 'start') res.status(200).json(await startLink(ctx));
