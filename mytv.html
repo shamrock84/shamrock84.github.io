@@ -444,6 +444,21 @@ var MyTV = (function () {
 		return { batches: batches, toSend: toSend, already: already, bad: bad, shows: byShow.size, watchlist: lists.watchlist, dropped: lists.dropped };
 	}
 
+	// Whether a paged Trakt read has another page. Trakt pages its sync lists
+	// even when no page is asked for (probe-trakt.mjs RUN 2: /sync/watched/shows
+	// came back as page 1 of 5, 100 shows a page), so a reader that takes one
+	// answer sees only the first 100. Trusts x-pagination-page-count when it is
+	// there; without it, a full page means there may be more.
+	function hasMorePages(headers, page, got, limit) {
+		var count = Number(headers && headers['x-pagination-page-count']);
+		if (count > 0 || (headers && headers['x-pagination-page-count'] === '0')) return page < count;
+		return got >= limit;
+	}
+	// A path with page and limit set (keeps any query it already has).
+	function pagedPath(path, page, limit) {
+		return path + (path.indexOf('?') >= 0 ? '&' : '?') + 'page=' + page + '&limit=' + limit;
+	}
+
 	// Lists cut into pieces of `n` (the watchlist and dropped writes).
 	function chunks(list, n) {
 		var out = [];
@@ -452,14 +467,22 @@ var MyTV = (function () {
 	}
 
 	// The backup's files by name, from a .zip (Television Time's export) or loose CSVs.
-	var BACKUP_FILES = ['watched-episodes.csv', 'list-items.csv'];
+	var BACKUP_FILES = ['watched-episodes.csv', 'list-items.csv', 'shows.csv'];
 	function backupFrom(files) {
 		var watched = files['watched-episodes.csv'], items = files['list-items.csv'];
 		if (watched == null) return { error: "That isn't a Television Time backup: it has no watched-episodes.csv." };
-		return { watched: parseCsv(watched), listItems: items == null ? [] : parseCsv(items) };
+		var titles = {};
+		if (files['shows.csv'] != null) parseCsv(files['shows.csv']).forEach(function (r) { if (r.trakt_id) titles[r.trakt_id] = r.title + (r.year ? ' (' + r.year + ')' : ''); });
+		return { watched: parseCsv(watched), listItems: items == null ? [] : parseCsv(items), titles: titles };
 	}
 
-	return { parseCsv: parseCsv, watchedKeys: watchedKeys, planImport: planImport, chunks: chunks, backupFrom: backupFrom, BACKUP_FILES: BACKUP_FILES };
+	// The not_found shows of a Trakt write answer, named from the backup's shows.csv.
+	function notFoundNames(answer, titles) {
+		var nf = (answer && answer.not_found && answer.not_found.shows) || [];
+		return nf.map(function (s) { var id = s && s.ids && s.ids.trakt; return (titles && titles[id]) || ('Trakt id ' + id); });
+	}
+
+	return { parseCsv: parseCsv, watchedKeys: watchedKeys, planImport: planImport, chunks: chunks, backupFrom: backupFrom, BACKUP_FILES: BACKUP_FILES, hasMorePages: hasMorePages, pagedPath: pagedPath, notFoundNames: notFoundNames };
 })();
 </script>
 
@@ -1296,9 +1319,17 @@ var MyTV = (function () {
 		ttImport.error = '';
 		importLog('Reading what Trakt already has…');
 		try {
-			const watched = await postTrakt({ action: 'get', path: '/sync/watched/shows' });
-			if (watched.status !== 200) throw new Error(`Trakt answered HTTP ${watched.status} when asked for your history.`);
-			const plan = MyTV.planImport(ttImport.backup, watched.body, 500);
+			// Every page: reading only the first would make a re-run re-send
+			// shows 101+ as rewatches (MyTV.hasMorePages).
+			const watched = [];
+			for (let page = 1; page <= 200; page++) {
+				const r = await postTrakt({ action: 'get', path: MyTV.pagedPath('/sync/watched/shows', page, 100) });
+				if (r.status !== 200 || !Array.isArray(r.body)) throw new Error(`Trakt answered HTTP ${r.status} when asked for page ${page} of your history.`);
+				watched.push(...r.body);
+				if (!MyTV.hasMorePages(r.headers, page, r.body.length, 100)) break;
+				if (page === 200) throw new Error('Your Trakt history has more pages than this page will read.');
+			}
+			const plan = MyTV.planImport(ttImport.backup, watched, 500);
 			importLog(`${plan.toSend.toLocaleString()} episodes to add across ${plan.shows} shows${plan.already ? ` (${plan.already.toLocaleString()} already on Trakt, skipped)` : ''}${plan.bad ? `; ${plan.bad} unreadable rows ignored` : ''}.`);
 			let added = 0, missing = 0;
 			const historyLine = ttImport.log.length;
@@ -1315,16 +1346,17 @@ var MyTV = (function () {
 				await sleepMs(TRAKT_WRITE_GAP_MS);
 			}
 			for (const [action, list, label] of [['watchlist-add', plan.watchlist, 'Watchlist'], ['drop', plan.dropped, 'Dropped']]) {
-				let done = 0, existing = 0, nf = 0;
+				let done = 0, existing = 0;
+				const missingNames = [];
 				for (const piece of MyTV.chunks(list, 100)) {
 					const r = await postTrakt({ action, shows: piece });
 					const body = r.body || {};
 					done += (body.added && body.added.shows) || 0;
 					existing += (body.existing && body.existing.shows) || 0;
-					nf += ((body.not_found && body.not_found.shows) || []).length;
+					missingNames.push(...MyTV.notFoundNames(body, ttImport.backup.titles));
 					await sleepMs(TRAKT_WRITE_GAP_MS);
 				}
-				importLog(`${label}: ${done} added${existing ? `, ${existing} already there` : ''}${nf ? `, ${nf} not found on Trakt` : ''} (of ${list.length}).`);
+				importLog(`${label}: ${done} added${existing ? `, ${existing} already there` : ''}${missingNames.length ? `, ${missingNames.length} not found on Trakt (${missingNames.join('; ')})` : ''} (of ${list.length}).`);
 			}
 			importLog('Done.');
 		} catch (err) {

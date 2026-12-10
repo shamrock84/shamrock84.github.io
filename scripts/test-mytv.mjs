@@ -287,9 +287,27 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
   await assert.rejects(traktWrite({ ...ctx, action: 'history-remove', body: {} }), (e) => e.status === 400, 'no other writes exist');
 }
 {
-  assert.ok(html.includes("action: 'history-add'") && html.includes("action, shows: piece") && html.includes("action: 'get', path: '/sync/watched/shows'"), 'the import reads Trakt first, then writes');
+  assert.ok(html.includes("action: 'history-add'") && html.includes("action, shows: piece") && html.includes("path: MyTV.pagedPath('/sync/watched/shows'"), 'the import reads Trakt first, then writes');
   assert.ok(/DecompressionStream\('deflate-raw'\)/.test(html), 'the backup .zip is read in the browser');
   assert.ok(!/retry/i.test(html.slice(html.indexOf('async function runImport'), html.indexOf('function importSection'))), 'the import never retries a write');
+}
+
+// ---- Paging: a re-run must read ALL of what Trakt has (probe-trakt RUN 2) ---------
+{
+  // Trakt pages /sync/watched/shows at 100 even unasked; the first import read one page.
+  assert.equal(T.hasMorePages({ 'x-pagination-page-count': '5' }, 1, 100, 100), true);
+  assert.equal(T.hasMorePages({ 'x-pagination-page-count': '5' }, 5, 48, 100), false);
+  assert.equal(T.hasMorePages({ 'x-pagination-page-count': '0' }, 1, 0, 100), false, 'an empty account');
+  assert.equal(T.hasMorePages({}, 1, 100, 100), true, 'no header: a full page may have more');
+  assert.equal(T.hasMorePages({}, 1, 40, 100), false);
+  assert.equal(T.pagedPath('/sync/watched/shows', 2, 100), '/sync/watched/shows?page=2&limit=100');
+  assert.equal(T.pagedPath('/sync/watched/shows?extended=noseasons', 3, 100), '/sync/watched/shows?extended=noseasons&page=3&limit=100');
+  const run = html.slice(html.indexOf('async function runImport'), html.indexOf('function importSection'));
+  assert.ok(run.includes("MyTV.pagedPath('/sync/watched/shows', page, 100)") && run.includes('MyTV.hasMorePages(r.headers'), 'the import pages through the whole history before planning');
+  assert.ok(!run.includes("path: '/sync/watched/shows' }"), 'never a single unpaged read');
+  // A not-found show is named from the backup's shows.csv.
+  const b = T.backupFrom({ 'watched-episodes.csv': 'show_trakt_id,season,episode,watched_at\n', 'shows.csv': 'trakt_id,title,year,slug,tvdb_id,imdb_id,tmdb_id\n61,"The Challenge, Again",1998,x,1,tt,2\n' });
+  assert.deepEqual(plain(T.notFoundNames({ not_found: { shows: [{ ids: { trakt: 61 } }, { ids: { trakt: 7 } }] } }, b.titles)), ['The Challenge, Again (1998)', 'Trakt id 7']);
 }
 
 console.log('test-mytv: ok');
