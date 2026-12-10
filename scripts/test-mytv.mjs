@@ -756,4 +756,25 @@ const play = (id, show, season, number, at, title = `Show ${show}`) => ({ id, wa
   assert.ok(!/item\.seasons|\.seasons \|\| \[\]/.test(lib), 'nothing reads the watched list\'s seasons any more');
 }
 
+// ---- Airing soon: three local days a page ------------------------------------------
+{
+  const now = new Date(2026, 11, 10, 15).getTime();           // Thu Dec 10, 3pm local
+  const at = (d, h) => ({ firstAired: new Date(2026, 11, d, h).toISOString() });
+  const items = [at(10, 1), at(10, 21), at(12, 23), at(13, 0), at(15, 20), at(23, 20), at(24, 2)];
+  const p0 = plain(T.airingPage(items, now, 0));
+  assert.equal(p0.pages, 5, '14 days in pages of 3');
+  assert.equal(p0.label, 'Next 3 days');
+  assert.equal(p0.items.length, 3, 'today (aired or not) through the end of Dec 12');
+  const p1 = plain(T.airingPage(items, now, 1));
+  assert.equal(p1.label, 'Dec 13 – Dec 15');
+  assert.equal(p1.items.length, 2, 'from local midnight on the 13th');
+  assert.equal(plain(T.airingPage(items, now, 2)).items.length, 0);
+  const p4 = plain(T.airingPage(items, now, 4));
+  assert.equal(p4.label, 'Dec 22 – Dec 23', 'the last page holds the last two days');
+  assert.equal(p4.items.length, 1, 'nothing past the 14 days');
+  assert.equal(plain(T.airingPage(items, now, 9)).page, 4, 'a page past the end is clamped');
+  assert.equal(plain(T.airingPage(items, now, -2)).page, 0);
+  assert.ok(html.includes('id="upcoming-pager"') && !html.includes('next 14 days'));
+}
+
 console.log('test-mytv: ok');
