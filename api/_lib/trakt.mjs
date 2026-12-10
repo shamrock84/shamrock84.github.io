@@ -186,8 +186,9 @@ export async function unlink({ kv, fetchFn, clientId }) {
 }
 
 // ---- Writes ------------------------------------------------------------------
-// Three narrow writes, for the Television Time import and (later) the page's
-// "watched" button. The Trakt body is rebuilt from the validated values only,
+// Four narrow writes: the Television Time import (history-add, watchlist-add,
+// drop) and the Shows tab's watched button and its Undo (history-add,
+// history-remove; api/_lib/tvshows.mjs markWatched/unmarkWatched). The Trakt body is rebuilt from the validated values only,
 // never passed through. Trakt allows about one write a second per user, so
 // callers send them one at a time, spaced.
 //
@@ -255,12 +256,22 @@ export function validateShowIds(body) {
   return { value: { shows: out } };
 }
 
-const WRITE_PATHS = { 'history-add': '/sync/history', 'watchlist-add': '/sync/watchlist', drop: '/users/hidden/dropped' };
+// { ids: [historyId] }: the Shows tab's Undo. One play, by the history id
+// Trakt gave it, never by episode: removing by episode would erase every
+// play of it, rewatches included.
+export function validateHistoryIds(body) {
+  const ids = body && body.ids;
+  if (!Array.isArray(ids) || ids.length !== 1 || !isId(ids[0])) return { error: 'ids must hold exactly one history id.' };
+  return { value: { ids: [ids[0]] } };
+}
+
+const WRITE_PATHS = { 'history-add': '/sync/history', 'history-remove': '/sync/history/remove', 'watchlist-add': '/sync/watchlist', drop: '/users/hidden/dropped' };
+const VALIDATORS = { 'history-add': validateHistoryAdd, 'history-remove': validateHistoryIds, 'watchlist-add': validateShowIds, drop: validateShowIds };
 
 export async function traktWrite({ kv, fetchFn, clientId, action, body, now = Date.now() }) {
   const path = WRITE_PATHS[action];
   if (!path) throw traktError(400, `Unknown write: ${action}`);
-  const { value, error } = action === 'history-add' ? validateHistoryAdd(body) : validateShowIds(body);
+  const { value, error } = VALIDATORS[action](body);
   if (error) throw traktError(400, `Nothing was sent to Trakt — ${error}`);
   const token = await accessToken({ kv, fetchFn, clientId, now });
   const r = await traktFetch(fetchFn, clientId, path, { method: 'POST', body: value, accessToken: token, timeoutMs: WRITE_TIMEOUT_MS });

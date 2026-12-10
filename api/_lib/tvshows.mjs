@@ -38,7 +38,7 @@
 //    the show's images.poster[0] when present, else none (the page draws a
 //    title tile). Trakt gives them without a scheme.
 
-import { traktGet, accessToken } from './trakt.mjs';
+import { traktGet, traktWrite, accessToken } from './trakt.mjs';
 
 export const SHOWS_CACHE_KEY = 'tv:shows:cache';
 export const CACHE_SECONDS = 10 * 60;
@@ -80,6 +80,25 @@ function watchedEpisodes(item) {
   return { regular, times };
 }
 
+// Which card one (not dropped) show belongs on, and its row there. A progress
+// read, when there is one, wins over the sync list's counts.
+export const SHOW_LISTS = ['watching', 'stalled', 'caughtUp', 'finished'];
+export function placeShow(row, p, now) {
+  const aired = p && Number(p.aired) ? Number(p.aired) : row.aired;
+  const done = p && p.completed != null ? Number(p.completed) : row.watched;
+  const base = { ...row, aired, watched: done };
+  delete base.next;
+  if (aired > 0 && done >= aired) {
+    const ended = row.status === 'ended' || row.status === 'canceled';
+    return { list: ended ? 'finished' : 'caughtUp', row: base };
+  }
+  const recent = row.lastWatched && now - Date.parse(row.lastWatched) <= RECENT_DAYS * DAY_MS;
+  if (!recent) return { list: 'stalled', row: base };
+  const ne = p && p.next_episode;
+  const next = ne ? { season: ne.season, number: ne.number, title: ne.title || null, firstAired: ne.first_aired || null } : (row.next || null);
+  return { list: 'watching', row: { ...base, next } };
+}
+
 export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], progress = {}, now = Date.now() }) {
   const droppedIds = new Set(dropped.map(idOf).filter(Boolean));
   const out = { watching: [], stalled: [], caughtUp: [], finished: [], dropped: [], watchlist: [], upcoming: [], history: null, stats: null, builtAt: new Date(now).toISOString() };
@@ -92,18 +111,8 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
     for (const t of times) allTimes.push({ ...t, id, title: show.title || '' });
     const row = { ...brief(show), watched: regular, aired: Number(show.aired_episodes) || 0, status: show.status || null, lastWatched: item.last_watched_at || null };
     if (droppedIds.has(id)) { out.dropped.push(row); continue; }
-    const p = progress[id];
-    const aired = p && Number(p.aired) ? Number(p.aired) : row.aired;
-    const done = p && p.completed != null ? Number(p.completed) : row.watched;
-    if (aired > 0 && done >= aired) {
-      const ended = row.status === 'ended' || row.status === 'canceled';
-      (ended ? out.finished : out.caughtUp).push({ ...row, aired, watched: done });
-      continue;
-    }
-    const recent = row.lastWatched && now - Date.parse(row.lastWatched) <= RECENT_DAYS * DAY_MS;
-    if (!recent) { out.stalled.push(row); continue; }
-    const next = p && p.next_episode ? { season: p.next_episode.season, number: p.next_episode.number, title: p.next_episode.title || null, firstAired: p.next_episode.first_aired || null } : null;
-    out.watching.push({ ...row, aired, watched: done, next });
+    const placed = placeShow(row, progress[id], now);
+    out[placed.list].push(placed.row);
   }
   // Dropped shows never watched (Archive-only) still belong on Dropped.
   const inDropped = new Set(out.dropped.map((r) => r.id));
@@ -216,3 +225,155 @@ export async function loadShows({ kv, fetchFn, clientId, refresh = false, now = 
   await kv.set(SHOWS_CACHE_KEY, model, CACHE_SECONDS).catch(() => {});
   return { ...model, cached: false };
 }
+
+// ---- The watched button and its Undo --------------------------------------
+// markWatched records one episode as watched now, then patches the cached
+// model in place (the show's row and card, the totals, History) so the page
+// moves on to the next episode without the full read loadShows does. With no
+// cached model (expired) it rebuilds from Trakt after the write instead.
+//
+// NEVER retried: an unanswered history-add may still have been recorded, and
+// a second one is a second play. A write that fails says so and leaves the
+// checking to the person (the refresh button).
+//
+// Undo removes the one play by its Trakt history id, read back right after
+// the write (/sync/history/shows/:id, newest first; accepted only if it is
+// the episode just sent). No id, no Undo: removing by episode would erase
+// every play of it, rewatches included.
+//
+// Trakt may serve a progress read from just before the write. If the read
+// still shows the episode as next (or, after Undo, not as next), it is read
+// once more; still behind, the counts are adjusted by one, the next episode
+// is left unknown, and the answer says `behind: true` so the page can say so.
+const BEHIND_RETRY_MS = 1500;
+
+function findRow(model, id) {
+  for (const list of [...SHOW_LISTS, 'dropped']) {
+    const i = (model[list] || []).findIndex((r) => r.id === id);
+    if (i >= 0) return { list, index: i, row: model[list][i] };
+  }
+  return null;
+}
+
+function restats(model, now) {
+  const thisYear = new Date(now).getUTCFullYear();
+  const y = (model.history.perYear || []).find((e) => e.year === thisYear);
+  model.stats = { watching: model.watching.length, episodesThisYear: y ? y.episodes : 0, finished: model.finished.length, watchlist: model.watchlist.length };
+}
+
+function countThisYear(model, now, delta) {
+  const year = new Date(now).getUTCFullYear();
+  const per = model.history.perYear;
+  let e = per.find((x) => x.year === year);
+  if (!e) { e = { year, episodes: 0 }; per.push(e); per.sort((a, b) => a.year - b.year); }
+  e.episodes = Math.max(0, e.episodes + delta);
+  model.history.totalEpisodes = Math.max(0, model.history.totalEpisodes + delta);
+}
+
+// Re-place one show from a progress read (or the fallback) and keep its card sorted.
+function replace(model, found, row, p, now) {
+  model[found.list].splice(found.index, 1);
+  const placed = placeShow(row, p, now);
+  const list = model[placed.list];
+  const at = list.findIndex((r) => (r.lastWatched || '') < (placed.row.lastWatched || ''));
+  list.splice(at < 0 ? list.length : at, 0, placed.row);
+  return placed;
+}
+
+async function readProgress(ctx, id, ok) {
+  const path = `/shows/${id}/progress/watched?hidden=false&specials=false`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, ctx.retryMs ?? BEHIND_RETRY_MS));
+    const r = await traktGet({ ...ctx, path }).catch(() => null);
+    const p = r && r.status === 200 && r.body ? r.body : null;
+    if (p && ok(p)) return { p, behind: false };
+  }
+  return { p: null, behind: true };
+}
+
+const sameEp = (ne, season, number) => !!ne && ne.season === season && ne.number === number;
+const isEpisodeNumber = (v) => Number.isInteger(v) && v >= 0 && v < 10000;
+
+export async function markWatched({ kv, fetchFn, clientId, show, season, number, now = Date.now(), retryMs }) {
+  if (!(Number.isInteger(show) && show > 0) || !isEpisodeNumber(season) || !isEpisodeNumber(number)) {
+    throw Object.assign(new Error('Nothing was sent to Trakt — show, season and number must be whole numbers.'), { status: 400 });
+  }
+  const ctx = { kv: memoKv(kv), fetchFn, clientId, now, retryMs };
+  const watchedAt = new Date(Math.floor(now / 1000) * 1000).toISOString();
+  let answer;
+  try {
+    answer = await traktWrite({ ...ctx, action: 'history-add', body: { shows: [{ ids: { trakt: show }, seasons: [{ number: season, episodes: [{ number, watched_at: watchedAt }] }] }] } });
+  } catch (err) {
+    if (err.status) throw err;
+    // No answer: it may have been recorded. Never retried (see above).
+    throw Object.assign(new Error(`Trakt didn't answer (${err.message}), so it may or may not have recorded it. Refresh to check before marking it again.`), { status: 504 });
+  }
+  const added = (answer.body && answer.body.added && answer.body.added.episodes) || 0;
+  if (!added) throw Object.assign(new Error(`Trakt didn't add ${epName(season, number)} (it may not exist on Trakt).`), { status: 422 });
+  // The write changed Trakt: whatever happens next, the old cache is wrong.
+  const cached = await kv.get(SHOWS_CACHE_KEY);
+  await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+
+  // The play's history id, for Undo.
+  let historyId = null;
+  const h = await traktGet({ ...ctx, path: `/sync/history/shows/${show}?limit=1` }).catch(() => null);
+  const top = h && h.status === 200 && Array.isArray(h.body) ? h.body[0] : null;
+  if (top && top.episode && top.episode.season === season && top.episode.number === number && Number.isInteger(top.id)) historyId = top.id;
+
+  if (!cached || !cached.builtAt) {
+    const model = await loadShows({ kv, fetchFn, clientId, refresh: true, now });
+    return { model, historyId, behind: false, rebuilt: true };
+  }
+  const model = cached;
+  const found = findRow(model, show);
+  const { p, behind } = await readProgress(ctx, show, (pr) => !sameEp(pr.next_episode, season, number));
+  if (found && found.list !== 'dropped') {
+    const before = found.row;
+    const row = { ...before, lastWatched: watchedAt };
+    const fallback = behind ? { aired: before.aired, completed: Math.min(before.aired, before.watched + 1), next_episode: null } : p;
+    if (behind) row.next = null;
+    replace(model, found, row, fallback, now);
+  }
+  const title = found ? found.row.title : '';
+  // prevLastWatched lets Undo put the show's last watch (and its place in the card) back.
+  const prevLastWatched = found ? found.row.lastWatched || null : null;
+  model.history.recent = [{ id: show, title, season, number, at: watchedAt, historyId, prevLastWatched }, ...model.history.recent].slice(0, 12);
+  countThisYear(model, now, 1);
+  restats(model, now);
+  await kv.set(SHOWS_CACHE_KEY, model, CACHE_SECONDS).catch(() => {});
+  return { model: { ...model, cached: false }, historyId, behind };
+}
+
+export async function unmarkWatched({ kv, fetchFn, clientId, show, season, number, historyId, now = Date.now(), retryMs }) {
+  if (!(Number.isInteger(show) && show > 0) || !isEpisodeNumber(season) || !isEpisodeNumber(number) || !(Number.isInteger(historyId) && historyId > 0)) {
+    throw Object.assign(new Error('Nothing was sent to Trakt — Undo needs the show, the episode and its history id.'), { status: 400 });
+  }
+  const ctx = { kv: memoKv(kv), fetchFn, clientId, now, retryMs };
+  const answer = await traktWrite({ ...ctx, action: 'history-remove', body: { ids: [historyId] } });
+  const deleted = (answer.body && answer.body.deleted && answer.body.deleted.episodes) || 0;
+  const cached = await kv.get(SHOWS_CACHE_KEY);
+  await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+  if (!deleted) throw Object.assign(new Error('Trakt had no such play to remove (already undone?). Refresh to see where things stand.'), { status: 409 });
+  if (!cached || !cached.builtAt) {
+    return { model: await loadShows({ kv, fetchFn, clientId, refresh: true, now }), behind: false, rebuilt: true };
+  }
+  const model = cached;
+  const found = findRow(model, show);
+  const { p, behind } = await readProgress(ctx, show, (pr) => sameEp(pr.next_episode, season, number) || Number(pr.completed) < (found ? found.row.watched : Infinity));
+  if (found && found.list !== 'dropped') {
+    const before = found.row;
+    // The last watch before this play, kept on its Recently watched entry;
+    // without one (a later play, or the entry scrolled off) it stays as is.
+    const entry = model.history.recent.find((r) => r.historyId === historyId);
+    const lastWatched = entry && entry.prevLastWatched !== undefined && before.lastWatched === entry.at ? entry.prevLastWatched : before.lastWatched;
+    const fallback = behind ? { aired: before.aired, completed: Math.max(0, before.watched - 1), next_episode: { season, number, title: null } } : p;
+    replace(model, found, { ...before, lastWatched }, fallback, now);
+  }
+  model.history.recent = model.history.recent.filter((r) => r.historyId !== historyId);
+  countThisYear(model, now, -1);
+  restats(model, now);
+  await kv.set(SHOWS_CACHE_KEY, model, CACHE_SECONDS).catch(() => {});
+  return { model: { ...model, cached: false }, behind };
+}
+
+function epName(season, number) { return `S${String(season).padStart(2, '0')}E${String(number).padStart(2, '0')}`; }

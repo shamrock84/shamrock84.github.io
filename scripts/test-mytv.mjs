@@ -20,9 +20,9 @@ import handler, { TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY
 import { TASKS_KEY as VIKINGS_TASKS_KEY, QUICKLINKS_KEY as VIKINGS_QUICKLINKS_KEY } from '../api/vikings.js';
 import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KEY } from '../api/bangers.js';
 import { createToken } from '../api/_lib/auth.mjs';
-import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
+import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { buildShowsModel, loadShows, SHOWS_CACHE_KEY, BULK_DAY } from '../api/_lib/tvshows.mjs';
+import { buildShowsModel, loadShows, markWatched, unmarkWatched, SHOWS_CACHE_KEY, BULK_DAY } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -444,6 +444,133 @@ const range = (se, from, to, at) => Array.from({ length: to - from + 1 }, (_, i)
   assert.ok(shell.includes("if (!isLoggedIn()) { showsToken++; shows = null;"), 'logging out forgets the shows');
   const load = html.slice(html.indexOf('async function loadShows'), html.indexOf('function poster('));
   assert.ok(load.includes('if (!isLoggedIn()) return;') && load.includes('token !== showsToken'), 'no load logged out; a stale answer is dropped');
+}
+
+// ---- The watched button and Undo (tvshows.mjs markWatched / unmarkWatched) ------
+{
+  assert.deepEqual(validateHistoryIds({ ids: [42] }), { value: { ids: [42] } });
+  for (const bad of [{}, { ids: [] }, { ids: [1, 2] }, { ids: ['4'] }, { ids: [0] }, { ids: [1.5] }]) assert.ok(validateHistoryIds(bad).error, JSON.stringify(bad));
+}
+async function watchSetup({ progress = [], history = [{ id: 777, episode: { season: 1, number: 5 } }], added = 1, writeThrows = false, cache = true } = {}) {
+  const kv = fakeKv();
+  await kv.set(TOKENS_KEY, { access_token: 'acc', refresh_token: 'r', expires_at: NOW + 7 * 86400000 });
+  const watched = [
+    wshow(1, { title: 'The Bear', aired: 10, eps: range(1, 1, 4, daysAgo(3)) }),
+    wshow(2, { title: 'Ended', aired: 3, status: 'ended', eps: range(1, 1, 2, daysAgo(1)) }),
+  ];
+  const model = buildShowsModel({ watched, progress: {
+    1: { aired: 10, completed: 4, next_episode: { season: 1, number: 5, title: 'Five' } },
+    2: { aired: 3, completed: 2, next_episode: { season: 1, number: 3, title: 'Last' } },
+  }, now: NOW });
+  if (cache) await kv.set(SHOWS_CACHE_KEY, model);
+  let progressReads = 0;
+  const { fetchFn, calls } = fakeTrakt({
+    '/sync/history': () => { if (writeThrows) throw new Error('The operation was aborted due to timeout'); return [201, { added: { episodes: added }, not_found: { episodes: [] } }]; },
+    '/sync/history/remove': (b) => [200, { deleted: { episodes: b.ids[0] === 777 ? 1 : 0 }, not_found: { ids: [] } }],
+    '/sync/history/shows/1': () => [200, history],
+    '/sync/history/shows/2': () => [200, [{ id: 888, episode: { season: 1, number: 3 } }]],
+    '/shows/1/progress/watched': () => [200, progress[Math.min(progressReads++, progress.length - 1)]],
+    '/shows/2/progress/watched': () => [200, { aired: 3, completed: 3, next_episode: null }],
+    '/sync/watched/shows': () => [200, watched], '/users/hidden/dropped': () => [200, []], '/sync/watchlist/shows': () => [200, []],
+  });
+  const f = async (url, init) => (url.includes('/calendars/') ? { status: 200, text: async () => '[]', headers: new Map() } : fetchFn(url, init));
+  return { kv, calls, model, ctx: { kv, fetchFn: f, clientId: 'cid', now: NOW + 1234, retryMs: 0 }, reads: () => progressReads };
+}
+const posts = (calls, path) => calls.filter((c) => c.method === 'POST' && c.path === path);
+{
+  // The ordinary case: the row moves on to the next episode.
+  const t = await watchSetup({ progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6, title: 'Six' } }] });
+  const r = await markWatched({ ...t.ctx, show: 1, season: 1, number: 5 });
+  const sent = posts(t.calls, '/sync/history');
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].body, { shows: [{ ids: { trakt: 1 }, seasons: [{ number: 1, episodes: [{ number: 5, watched_at: new Date(Math.floor((NOW + 1234) / 1000) * 1000).toISOString() }] }] }] }, 'one episode, watched now, to the second');
+  assert.equal(r.historyId, 777);
+  assert.equal(r.behind, false);
+  const row = r.model.watching.find((x) => x.id === 1);
+  assert.deepEqual(row.next, { season: 1, number: 6, title: 'Six', firstAired: null });
+  assert.equal(row.watched, 5);
+  assert.equal(r.model.watching[0].id, 1, 'just watched sorts first');
+  assert.deepEqual(r.model.history.recent[0], { id: 1, title: 'The Bear', season: 1, number: 5, at: row.lastWatched, historyId: 777, prevLastWatched: t.model.watching.find((x) => x.id === 1).lastWatched });
+  assert.equal(r.model.stats.episodesThisYear, t.model.stats.episodesThisYear + 1);
+  assert.equal(r.model.history.totalEpisodes, t.model.history.totalEpisodes + 1);
+  assert.equal((await t.kv.get(SHOWS_CACHE_KEY)).watching.find((x) => x.id === 1).watched, 5, 'the cache is patched, not dropped');
+  assert.ok(!t.calls.some((c) => c.path.startsWith('/sync/watched/shows')), 'no full read');
+
+  // Undo: the one play removed by its history id; the row goes back.
+  const t2Calls = t.calls.length;
+  const progressBack = [{ aired: 10, completed: 4, next_episode: { season: 1, number: 5, title: 'Five' } }];
+  const u = await watchSetup({ progress: progressBack });
+  await u.kv.set(SHOWS_CACHE_KEY, await t.kv.get(SHOWS_CACHE_KEY));
+  const back = await unmarkWatched({ ...u.ctx, show: 1, season: 1, number: 5, historyId: 777 });
+  assert.deepEqual(posts(u.calls, '/sync/history/remove').map((c) => c.body), [{ ids: [777] }], 'removed by history id, never by episode');
+  const row2 = back.model.watching.find((x) => x.id === 1);
+  assert.equal(row2.watched, 4);
+  assert.equal(row2.lastWatched, t.model.watching.find((x) => x.id === 1).lastWatched, 'Undo restores the last watch');
+  assert.deepEqual(row2.next, { season: 1, number: 5, title: 'Five', firstAired: null });
+  assert.ok(!back.model.history.recent.some((x) => x.historyId === 777));
+  assert.equal(back.model.stats.episodesThisYear, t.model.stats.episodesThisYear);
+  assert.ok(t2Calls > 0);
+  await assert.rejects(unmarkWatched({ ...u.ctx, show: 1, season: 1, number: 5, historyId: 999 }), (e) => e.status === 409, 'nothing to remove');
+}
+{
+  // Trakt's progress still from before the write: read twice, then adjust by one and say so.
+  const stale = { aired: 10, completed: 4, next_episode: { season: 1, number: 5 } };
+  const t = await watchSetup({ progress: [stale, stale] });
+  const r = await markWatched({ ...t.ctx, show: 1, season: 1, number: 5 });
+  assert.equal(t.reads(), 2, 'one re-read');
+  assert.equal(r.behind, true);
+  const row = r.model.watching.find((x) => x.id === 1);
+  assert.equal(row.watched, 5);
+  assert.equal(row.next, null, 'next unknown rather than guessed');
+  // …but a second read that has caught up is used.
+  const t2 = await watchSetup({ progress: [stale, { aired: 10, completed: 5, next_episode: { season: 1, number: 6 } }] });
+  const r2 = await markWatched({ ...t2.ctx, show: 1, season: 1, number: 5 });
+  assert.equal(r2.behind, false);
+  assert.equal(r2.model.watching.find((x) => x.id === 1).next.number, 6);
+}
+{
+  // The last episode of an ended show moves it to Finished.
+  const t = await watchSetup();
+  const r = await markWatched({ ...t.ctx, show: 2, season: 1, number: 3 });
+  assert.ok(!r.model.watching.some((x) => x.id === 2));
+  assert.equal(r.model.finished[0].id, 2);
+  assert.equal(r.model.stats.finished, t.model.stats.finished + 1);
+  assert.equal(r.historyId, 888);
+}
+{
+  // No answer: one write only, never retried, and the error says to check first.
+  const t = await watchSetup({ writeThrows: true });
+  await assert.rejects(markWatched({ ...t.ctx, show: 1, season: 1, number: 5 }), (e) => e.status === 504 && /may or may not/.test(e.message));
+  assert.equal(posts(t.calls, '/sync/history').length, 1);
+  // Trakt added nothing (unknown episode): an error, cache kept.
+  const t2 = await watchSetup({ added: 0 });
+  await assert.rejects(markWatched({ ...t2.ctx, show: 1, season: 1, number: 99 }), (e) => e.status === 422);
+  assert.ok(await t2.kv.get(SHOWS_CACHE_KEY));
+  // A history read that isn't this episode gives no Undo.
+  const t3 = await watchSetup({ history: [{ id: 5, episode: { season: 1, number: 2 } }], progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6 } }] });
+  assert.equal((await markWatched({ ...t3.ctx, show: 1, season: 1, number: 5 })).historyId, null);
+  // Bad input never reaches Trakt.
+  const t4 = await watchSetup();
+  for (const bad of [{ show: '1', season: 1, number: 5 }, { show: 1, season: -1, number: 5 }, { show: 1, season: 1, number: 2.5 }]) {
+    await assert.rejects(markWatched({ ...t4.ctx, ...bad }), (e) => e.status === 400);
+  }
+  await assert.rejects(unmarkWatched({ ...t4.ctx, show: 1, season: 1, number: 5 }), (e) => e.status === 400, 'Undo needs a history id');
+  assert.equal(t4.calls.length, 0);
+  // No cached model (expired): rebuilt from Trakt after the write.
+  const t5 = await watchSetup({ cache: false, progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6 } }] });
+  const r5 = await markWatched({ ...t5.ctx, show: 1, season: 1, number: 5 });
+  assert.equal(r5.rebuilt, true);
+  assert.ok(t5.calls.some((c) => c.path.startsWith('/sync/watched/shows')));
+}
+{
+  const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
+  assert.ok(/TV_TRAKT_ACTIONS = \[[^\]]*'watched', 'unwatched'/.test(src));
+  assert.ok(!/TV_TRAKT_ACTIONS = \[[^\]]*'history-remove'/.test(src), 'no raw remove from the page: only Undo, by history id');
+  // The page: one write at a time, never retried, locked after an unclear failure.
+  const mw = html.slice(html.indexOf('async function markWatched'), html.indexOf('function undoButton'));
+  assert.ok(mw.includes('if (watchBusy !== null || !row.next) return;'));
+  assert.equal((mw.match(/postTrakt\(/g) || []).length, 1, 'one write per click');
+  assert.ok(mw.includes('lockedShows.add(row.id)'));
 }
 
 console.log('test-mytv: ok');
