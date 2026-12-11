@@ -1067,6 +1067,21 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   const m = buildShowsModel({ watched: rw, index: indexFrom(rw), ratings: [{ rating: 8, show: { ids: { trakt: 1 } } }], now: NOW });
   assert.equal(m.finished[0].rating, 8);
 }
+// Top Rated: every rated show from any card, once, highest first; ties to the
+// most recently watched, then the title. Unrated shows stay out.
+{
+  const r = (id, rating, extra = {}) => ({ id, title: `Show ${id}`, rating, ...extra });
+  const model = {
+    watching: [r(1, 6, { lastWatched: '2026-12-01T00:00:00Z' })], stalled: [], caughtUp: [r(2, 10)],
+    finished: [r(3, 8, { lastWatched: '2026-11-01T00:00:00Z' }), r(4, undefined), r(5, 8, { lastWatched: '2026-12-05T00:00:00Z' })],
+    dropped: [r(6, 2)], watchlist: [r(7, 9), r(2, 10)],
+  };
+  assert.deepEqual([...T.topRated(model).map((x) => x.id)], [2, 7, 5, 3, 1, 6]);
+  assert.equal(T.topRated({}).length, 0, 'an empty model');
+  assert.ok(html.includes('<div class="strip strip-tiles" id="rated"></div>'));
+  assert.equal((html.match(/class="strip-btn" data-strip="rated"/g) || []).length, 2, '‹ and ›');
+  assert.ok(html.indexOf('id="h-finished"') < html.indexOf('id="h-rated"') && html.indexOf('id="h-rated"') < html.indexOf('id="h-watchlist"'), 'Top Rated sits after Finished');
+}
 {
   // rateShow: one write, the cached rows patched; 0 clears through /sync/ratings/remove.
   const t = await moveSetup({ '/sync/ratings': () => [201, { added: { shows: 1 }, not_found: { shows: [] } }], '/sync/ratings/remove': () => [200, { deleted: { shows: 1 }, not_found: { shows: [] } }] });
