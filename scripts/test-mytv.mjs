@@ -906,4 +906,13 @@ const play = (id, show, season, number, at, title = `Show ${show}`) => ({ id, wa
   assert.deepEqual(r.index.perDay, { '2020-12-31': 1 });
 }
 
+// Each total at the top scrolls to its card by the card's heading id: a renamed
+// heading id would leave its total doing nothing, with no error.
+{
+	const m = html.match(/\[\[s\.watching, 'Watching', '([\w-]+)'\], \[s\.episodesThisYear, [^,]+, '([\w-]+)'\], \[s\.finished, 'Finished', '([\w-]+)'\], \[s\.watchlist, 'Watchlist', '([\w-]+)'\]\]/);
+	assert.ok(m, 'the four totals each name a target heading');
+	assert.deepEqual(m.slice(1), ['h-watching', 'h-history', 'h-finished', 'h-watchlist']);
+	for (const id of m.slice(1)) assert.ok(html.includes(`<h2 class="card-heading" id="${id}">`), `heading #${id} exists`);
+}
+
 console.log('test-mytv: ok');
