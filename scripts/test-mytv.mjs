@@ -969,4 +969,18 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
 	for (const id of m.slice(1)) assert.ok(html.includes(`<h2 class="card-heading" id="${id}">`), `heading #${id} exists`);
 }
 
+// Home-screen and tab icons: every linked file exists, and the touch icon is
+// 180×180 and opaque (iOS fills transparency with black, hiding the logo).
+{
+  const { existsSync } = await import('node:fs');
+  const links = [...html.matchAll(/href="\/(tvicons\/[^"?]+)/g)].map((m) => m[1]);
+  assert.deepEqual(links.sort(), ['tvicons/apple-touch-icon.png', 'tvicons/favicon-16x16.png', 'tvicons/favicon-32x32.png', 'tvicons/favicon.ico']);
+  for (const f of links) assert.ok(existsSync(new URL(`../${f}`, import.meta.url)), `${f} exists`);
+  const png = readFileSync(new URL('../tvicons/apple-touch-icon.png', import.meta.url));
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [180, 180]);
+  assert.equal(png[25], 2, 'colour type 2: RGB, no alpha');
+  assert.ok(html.includes('<meta name="apple-mobile-web-app-title" content="myTV">'));
+  assert.ok(!/rel="manifest"/.test(html), 'no manifest: a standalone home-screen app would need its own login');
+}
+
 console.log('test-mytv: ok');
