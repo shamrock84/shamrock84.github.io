@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
+import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -94,7 +94,8 @@ const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 // ---- Trakt: the device flow and the refresh, against a fake Trakt and store ------
 function fakeKv() {
   const data = new Map();
-  return { data, get: async (k) => (data.has(k) ? structuredClone(data.get(k)) : null), set: async (k, v) => { data.set(k, structuredClone(v)); }, del: async (k) => { data.delete(k); } };
+  const ttls = new Map();
+  return { data, ttls, get: async (k) => (data.has(k) ? structuredClone(data.get(k)) : null), set: async (k, v, ttl) => { data.set(k, structuredClone(v)); ttls.set(k, ttl); }, del: async (k) => { data.delete(k); ttls.delete(k); } };
 }
 function fakeTrakt(routes) {
   const calls = [];
@@ -439,12 +440,14 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.equal(T.pct(12, 10), 100);
   assert.equal(T.traktUrl({ id: 1, slug: 'breaking-bad' }), 'https://trakt.tv/shows/breaking-bad');
   assert.equal(T.traktUrl({ id: 1, slug: null }), 'https://trakt.tv/shows/1');
-  const noon = new Date(2026, 11, 10, 12).getTime();   // local times: the page groups by the viewer's day
+  // Central Time, whatever the machine's zone (December: CST, UTC−6).
+  const ct = (d, h, m = 0) => Date.UTC(2026, 11, d, h + 6, m);
+  const noon = ct(10, 12);
   const g = plain(T.groupByDay([
-    { firstAired: new Date(2026, 11, 10, 21).toISOString() },
-    { firstAired: new Date(2026, 11, 11, 1).toISOString() },
-    { firstAired: new Date(2026, 11, 11, 22).toISOString() },
-    { firstAired: new Date(2026, 11, 14, 20).toISOString() },
+    { firstAired: new Date(ct(10, 21)).toISOString() },
+    { firstAired: new Date(ct(11, 1)).toISOString() },
+    { firstAired: new Date(ct(11, 22)).toISOString() },
+    { firstAired: new Date(ct(14, 20)).toISOString() },
   ], noon));
   assert.deepEqual(g.map((x) => [x.label, x.items.length]), [['Today', 1], ['Tomorrow', 2], ['Mon, Dec 14', 1]]);
 }
@@ -758,8 +761,9 @@ const play = (id, show, season, number, at, title = `Show ${show}`) => ({ id, wa
 
 // ---- Airing soon: three local days a page ------------------------------------------
 {
-  const now = new Date(2026, 11, 10, 15).getTime();           // Thu Dec 10, 3pm local
-  const at = (d, h) => ({ firstAired: new Date(2026, 11, d, h).toISOString() });
+  const ct = (d, h, m = 0) => Date.UTC(2026, 11, d, h + 6, m);   // CST, UTC−6
+  const now = ct(10, 15);                                          // Thu Dec 10, 3pm CT
+  const at = (d, h) => ({ firstAired: new Date(ct(d, h)).toISOString() });
   const items = [at(10, 1), at(10, 21), at(12, 23), at(13, 0), at(15, 20), at(23, 20), at(24, 2)];
   const p0 = plain(T.airingPage(items, now, 0));
   assert.equal(p0.pages, 5, '14 days in pages of 3');
@@ -775,6 +779,17 @@ const play = (id, show, season, number, at, title = `Show ${show}`) => ({ id, wa
   assert.equal(plain(T.airingPage(items, now, 9)).page, 4, 'a page past the end is clamped');
   assert.equal(plain(T.airingPage(items, now, -2)).page, 0);
   assert.ok(html.includes('id="upcoming-pager"') && !html.includes('next 14 days'));
+  // Last night's airings (the calendar starts a UTC day early) are never shown as "Airing soon".
+  const lastNight = [{ firstAired: new Date(ct(9, 21)).toISOString() }, { firstAired: new Date(ct(9, 23, 59)).toISOString() }, ...items];
+  // CT, not the device's zone: 11:30pm CT on the 12th is 05:30 UTC on the 13th, and still page 0.
+  assert.equal(plain(T.airingPage([{ firstAired: new Date(ct(12, 23, 30)).toISOString() }], now, 0)).items.length, 1);
+  assert.equal(T.ctTime(new Date(ct(10, 20)).toISOString()), '8:00 PM CT');
+  assert.equal(T.ctDay(ct(31, 23)), '2026-12-31');
+  assert.equal(T.ctYear(Date.UTC(2027, 0, 1, 3)), 2026, 'New Year in UTC is still 2026 in CT');
+  assert.equal(T.TIME_ZONE, 'America/Chicago');
+  assert.ok(!/getFullYear\(\)|getMonth\(\)|getDate\(\)/.test(html.slice(html.indexOf('<script id="mytv-logic">'))), 'no device-zone date parts anywhere in the page\'s script');
+  assert.equal(plain(T.airingPage(lastNight, now, 0)).items.length, 3, 'Dec 9 is gone on Dec 10');
+  assert.ok(!plain(T.groupByDay(plain(T.airingPage(lastNight, now, 0)).items, now)).some((g) => g.label.includes('Dec 9')));
 }
 
 // ---- Search and add (tvshows.mjs searchShows / addToWatchlist) -------------------------
@@ -845,6 +860,50 @@ const play = (id, show, season, number, at, title = `Show ${show}`) => ({ id, wa
   assert.ok(rr.includes('markWatched({ ...row, next: { season: 1, number: 1, title: null } })'), '✓ S01E01 is the watched button (one write, ✗ undo)');
   const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
   assert.ok(/TV_TRAKT_ACTIONS = \[[^\]]*'search', 'watchlist'/.test(src));
+}
+
+// ---- Airing soon's dates, server side ---------------------------------------------
+{
+  // The calendar is read from the UTC day before, for 16 days.
+  const kv = fakeKv();
+  await kv.set(TOKENS_KEY, { access_token: 'acc', refresh_token: 'r', expires_at: NOW + 7 * 86400000 });
+  const { fetchFn, calls } = fakeTrakt({ '/sync/watched/shows': () => [200, []], '/users/hidden/dropped': () => [200, []], '/sync/watchlist/shows': () => [200, []], '/sync/history/episodes': () => [200, []] });
+  const f = async (url, init) => (url.includes('/calendars/') ? (calls.push({ path: url.replace('https://api.trakt.tv', '') }), { status: 200, text: async () => '[]', headers: new Map() }) : fetchFn(url, init));
+  await loadShows({ kv, fetchFn: f, clientId: 'cid', now: Date.parse('2026-12-10T05:00:00Z') });
+  assert.ok(calls.some((c) => c.path === '/calendars/my/shows/2026-12-09/16?extended=images'), calls.map((c) => c.path).join(' '));
+  // A patched model keeps its first expiry, and an expired one isn't re-saved.
+  const t = await watchSetup({ progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6 } }] });
+  const built = Date.parse((await t.kv.get(SHOWS_CACHE_KEY)).builtAt);
+  await markWatched({ ...t.ctx, now: built + 4 * 60000, show: 1, season: 1, number: 5 });
+  assert.equal(t.kv.ttls.get(SHOWS_CACHE_KEY), 6 * 60, '10 minutes from when it was built, not from the ✓');
+  const t2 = await watchSetup({ progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6 } }] });
+  const built2 = Date.parse((await t2.kv.get(SHOWS_CACHE_KEY)).builtAt);
+  await markWatched({ ...t2.ctx, now: built2 + 11 * 60000, show: 1, season: 1, number: 5 });
+  assert.equal(await t2.kv.get(SHOWS_CACHE_KEY), null, 'past its time: dropped, so the next load reads Trakt afresh');
+}
+
+// ---- History in Central Time -------------------------------------------------------
+{
+  assert.equal(ctDay('2021-01-01T03:00:00.000Z'), '2020-12-31', '9pm CT on New Year\'s Eve');
+  assert.equal(ctDay('2026-07-04T04:30:00.000Z'), '2026-07-03', 'CDT in summer (UTC−5)');
+  const idx = emptyIndex();
+  indexPlays(idx, [play(1, 10, 1, 1, '2021-01-01T03:00:00.000Z'), play(2, 10, 1, 2, '2021-01-01T07:00:00.000Z')]);
+  assert.deepEqual(idx.perDay, { '2020-12-31': 1, '2021-01-01': 1 });
+  const m = buildShowsModel({ watched: [], index: idx, now: Date.parse('2027-01-01T03:00:00Z') });
+  assert.deepEqual(m.history.perYear, [{ year: 2020, episodes: 1 }, { year: 2021, episodes: 1 }]);
+  assert.equal(m.stats.episodesThisYear, 0, 'still 2026 in CT, which has none here');
+  unindexPlay(idx, 1);
+  assert.deepEqual(idx.perDay, { '2021-01-01': 1 }, 'Undo takes it off the same CT day');
+}
+{
+  // An index from before (UTC days) is rebuilt, not reused.
+  const kv = fakeKv();
+  await kv.set(TOKENS_KEY, { access_token: 'acc', refresh_token: 'r', expires_at: NOW + 7 * 86400000 });
+  await kv.set(HISTORY_KEY, { v: 1, total: 1, newestAt: '2021-01-01T03:00:00.000Z', newestIds: [1], shows: {}, perDay: { '2021-01-01': 1 }, recent: [] });
+  const { fetchFn } = fakeTrakt({ '/sync/history/episodes': () => [200, [play(1, 10, 1, 1, '2021-01-01T03:00:00.000Z')], { 'x-pagination-page-count': '1', 'x-pagination-item-count': '1' }] });
+  const r = await syncHistoryIndex({ kv, fetchFn, clientId: 'cid', now: NOW });
+  assert.equal(r.rebuilt, true);
+  assert.deepEqual(r.index.perDay, { '2020-12-31': 1 });
 }
 
 console.log('test-mytv: ok');

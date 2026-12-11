@@ -650,17 +650,35 @@ var MyTV = (function () {
 		var mo = Math.round(d / 30.4); if (mo < 18) return plural(mo, 'month') + ' ago';
 		return plural(Math.round(d / 365), 'year') + ' ago';
 	}
-	// The viewer's local calendar day of a time, as YYYY-MM-DD.
-	function localDay(t) { var d = new Date(t); return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()); }
-	// "Today", "Tomorrow", else "Thu, Dec 11", in the viewer's time zone.
-	function dayLabel(iso, now) {
-		var t = Date.parse(iso);
-		var day = localDay(t);
-		if (day === localDay(now)) return 'Today';
-		if (day === localDay(now + 86400000)) return 'Tomorrow';
-		return new Date(t).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+	// Every date and time on myTV is Central Time (the manager's), whatever
+	// the device's zone: days, "Today", air times, the year. The server counts
+	// History's days and years in the same zone (tvshows.mjs TIME_ZONE).
+	var TIME_ZONE = 'America/Chicago';
+	var ymdFormat = new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' });
+	// The CT calendar day of a time, as YYYY-MM-DD.
+	function ctDay(t) { return ymdFormat.format(new Date(t)); }
+	function ctYear(t) { return Number(ctDay(t).slice(0, 4)); }
+	// A YYYY-MM-DD day plus n days (pure calendar arithmetic, no zone).
+	function addDays(day, n) {
+		var d = new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10) + n));
+		return d.toISOString().slice(0, 10);
 	}
-	// Airings grouped by the viewer's local day, in time order.
+	// "Dec 11" / "Thu, Dec 11" for a YYYY-MM-DD day (noon UTC is that day everywhere).
+	function dayText(day, weekday) {
+		var o = { timeZone: 'UTC', month: 'short', day: 'numeric' };
+		if (weekday) o.weekday = 'short';
+		return new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', o);
+	}
+	// An air time, "8:00 PM CT".
+	function ctTime(iso) { return new Date(iso).toLocaleTimeString('en-US', { timeZone: TIME_ZONE, hour: 'numeric', minute: '2-digit' }) + ' CT'; }
+	// "Today", "Tomorrow", else "Thu, Dec 11".
+	function dayLabel(iso, now) {
+		var day = ctDay(Date.parse(iso)), today = ctDay(now);
+		if (day === today) return 'Today';
+		if (day === addDays(today, 1)) return 'Tomorrow';
+		return dayText(day, true);
+	}
+	// Airings grouped by CT day, in time order.
 	function groupByDay(items, now) {
 		var groups = [];
 		(items || []).forEach(function (it) {
@@ -671,24 +689,21 @@ var MyTV = (function () {
 		});
 		return groups;
 	}
-	// Airing soon's pages: AIRING_DAYS local calendar days each, page 0 from
-	// today, over the AIRING_SPAN days Trakt's calendar is read for
-	// (tvshows.mjs, /calendars/my/shows/<today>/14). Page 0 also takes anything
-	// before local midnight (the calendar starts on the UTC day).
+	// Airing soon's pages: AIRING_DAYS CT days each, page 0 from today, over
+	// AIRING_SPAN days. Nothing before today is shown: the server reads the
+	// calendar from the UTC day before (tvshows.mjs), so last night's prime
+	// time is in it (it once showed as yesterday).
 	var AIRING_DAYS = 3, AIRING_SPAN = 14;
-	function localMidnight(t, plusDays) { var d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + (plusDays || 0)).getTime(); }
 	function airingPage(items, now, page) {
 		var pages = Math.ceil(AIRING_SPAN / AIRING_DAYS);
 		page = Math.max(0, Math.min(pages - 1, page || 0));
+		var today = ctDay(now);
 		var first = page * AIRING_DAYS, last = Math.min(AIRING_SPAN, first + AIRING_DAYS) - 1;
-		var from = page === 0 ? -Infinity : localMidnight(now, first);
-		var to = localMidnight(now, last + 1);
-		var short = function (t) { return new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
-		var lastDay = localMidnight(now, last);
-		var label = page === 0 ? 'Next ' + AIRING_DAYS + ' days' : first === last ? short(lastDay) : short(localMidnight(now, first)) + ' – ' + short(lastDay);
+		var from = addDays(today, first), to = addDays(today, last);
+		var label = page === 0 ? 'Next ' + AIRING_DAYS + ' days' : first === last ? dayText(to) : dayText(from) + ' – ' + dayText(to);
 		return {
 			page: page, pages: pages, label: label,
-			items: (items || []).filter(function (it) { var t = Date.parse(it.firstAired); return !isNaN(t) && t >= from && t < to; }),
+			items: (items || []).filter(function (it) { var t = Date.parse(it.firstAired); if (isNaN(t)) return false; var d = ctDay(t); return d >= from && d <= to; }),
 		};
 	}
 	// Where a show already is in the Shows model, for the search results.
@@ -711,7 +726,7 @@ var MyTV = (function () {
 	}
 
 	return { parseCsv: parseCsv, watchedKeys: watchedKeys, planImport: planImport, chunks: chunks, backupFrom: backupFrom, BACKUP_FILES: BACKUP_FILES, hasMorePages: hasMorePages, pagedPath: pagedPath, notFoundNames: notFoundNames,
-		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState };
+		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, TIME_ZONE: TIME_ZONE };
 })();
 </script>
 
@@ -2026,7 +2041,7 @@ var MyTV = (function () {
 		const s = shows.stats || {};
 		const stats = document.getElementById('stats');
 		stats.textContent = '';
-		[[s.watching, 'Watching'], [s.episodesThisYear, `Episodes in ${new Date(now).getFullYear()}`], [s.finished, 'Finished'], [s.watchlist, 'Watchlist']].forEach(([n, label]) => {
+		[[s.watching, 'Watching'], [s.episodesThisYear, `Episodes in ${MyTV.ctYear(now)}`], [s.finished, 'Finished'], [s.watchlist, 'Watchlist']].forEach(([n, label]) => {
 			stats.appendChild(el('div', { class: 'stat' }, [el('span', { class: 'stat-n', text: (n || 0).toLocaleString('en-US') }), el('span', { class: 'stat-label', text: label })]));
 		});
 
@@ -2049,7 +2064,7 @@ var MyTV = (function () {
 		MyTV.groupByDay(win.items, now).forEach((g) => {
 			const group = el('div', { class: 'day-group' }, [el('h3', { class: 'day-label', text: g.label })]);
 			g.items.forEach((it) => {
-				const time = new Date(it.firstAired).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+				const time = MyTV.ctTime(it.firstAired);
 				const ep = el('span', { class: 'show-next' }, [el('b', { text: MyTV.epCode(it.season, it.number) })]);
 				if (it.episodeTitle) ep.appendChild(document.createTextNode(` · ${it.episodeTitle}`));
 				group.appendChild(showRow(it, [ep, meta(time)]));
@@ -2098,7 +2113,7 @@ var MyTV = (function () {
 		document.getElementById('history-note').textContent = h ? `${MyTV.plural(h.totalEpisodes, 'episode')} watched` : '';
 		if (years.length) {
 			const max = Math.max(...years.map((y) => y.episodes), 1);
-			const thisYear = new Date(now).getFullYear();
+			const thisYear = MyTV.ctYear(now);
 			const cols = el('div', { class: 'chart', role: 'img', 'aria-label': years.map((y) => `${y.year}: ${y.episodes}`).join(', ') });
 			const labels = el('div', { class: 'chart-labels', 'aria-hidden': 'true' });
 			years.forEach((y) => {
