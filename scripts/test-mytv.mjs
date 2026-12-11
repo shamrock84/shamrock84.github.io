@@ -969,14 +969,18 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
 	for (const id of m.slice(1)) assert.ok(html.includes(`<h2 class="card-heading" id="${id}">`), `heading #${id} exists`);
 }
 
-// Home-screen and tab icons: every linked file exists, and the touch icon is
-// 180×180 and opaque (iOS fills transparency with black, hiding the logo).
+// Home-screen and tab icons: every linked file is in the repo, and the touch
+// icon is 180×180 and opaque (iOS fills transparency with black, hiding the
+// logo). Read through git: CI's sparse checkout leaves tvicons/ out of the
+// working tree, but git still lists and serves it (blobless, fetched on demand).
 {
-  const { existsSync } = await import('node:fs');
-  const links = [...html.matchAll(/href="\/(tvicons\/[^"?]+)/g)].map((m) => m[1]);
-  assert.deepEqual(links.sort(), ['tvicons/apple-touch-icon.png', 'tvicons/favicon-16x16.png', 'tvicons/favicon-32x32.png', 'tvicons/favicon.ico']);
-  for (const f of links) assert.ok(existsSync(new URL(`../${f}`, import.meta.url)), `${f} exists`);
-  const png = readFileSync(new URL('../tvicons/apple-touch-icon.png', import.meta.url));
+  const { execFileSync } = await import('node:child_process');
+  const git = (...args) => execFileSync('git', args, { cwd: new URL('..', import.meta.url), maxBuffer: 1 << 20 });
+  const links = [...html.matchAll(/href="\/(tvicons\/[^"?]+)/g)].map((m) => m[1]).sort();
+  assert.deepEqual(links, ['tvicons/apple-touch-icon.png', 'tvicons/favicon-16x16.png', 'tvicons/favicon-32x32.png', 'tvicons/favicon.ico']);
+  const tracked = git('ls-files', 'tvicons').toString().trim().split('\n');
+  for (const f of links) assert.ok(tracked.includes(f), `${f} is committed`);
+  const png = git('cat-file', 'blob', 'HEAD:tvicons/apple-touch-icon.png');
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [180, 180]);
   assert.equal(png[25], 2, 'colour type 2: RGB, no alpha');
   assert.ok(html.includes('<meta name="apple-mobile-web-app-title" content="myTV">'));
