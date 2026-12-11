@@ -237,7 +237,7 @@ export function placeShow(row, p, now) {
   return { list: 'watching', row: { ...base, next } };
 }
 
-export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], progress = {}, index = emptyIndex(), now = Date.now() }) {
+export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], progress = {}, index = emptyIndex(), ratings = [], now = Date.now() }) {
   const droppedIds = new Set(dropped.map(idOf).filter(Boolean));
   const out = { watching: [], stalled: [], caughtUp: [], finished: [], dropped: [], watchlist: [], upcoming: [], history: null, stats: null, builtAt: new Date(now).toISOString() };
   for (const item of watched) {
@@ -270,6 +270,11 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
     out.upcoming.push({ ...brief(c.show), firstAired: c.first_aired, season: c.episode.season, number: c.episode.number, episodeTitle: c.episode.title || null });
   }
   out.upcoming.sort((a, b) => (a.firstAired || '').localeCompare(b.firstAired || ''));
+
+  // Your rating of each show (Trakt's 1–10), on every row that has one.
+  const rated = new Map();
+  for (const r of ratings) { const id = idOf(r); if (id && Number.isInteger(r.rating)) rated.set(id, r.rating); }
+  if (rated.size) for (const k of [...SHOW_LISTS, 'dropped', 'watchlist']) for (const row of out[k]) if (rated.has(row.id)) row.rating = rated.get(row.id);
 
   // History: plays per year (CT day of the play), without the bulk-add days.
   const days = Object.entries(index.perDay);
@@ -336,12 +341,14 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
   // From the UTC day before, for 16 days: the page shows local days, and the
   // viewer's today and next 13 days fall inside that in any time zone.
   const calendarStart = new Date(now - DAY_MS).toISOString().slice(0, 10);
-  const [{ index, rebuilt }, watched, dropped, watchlist, calendarAnswer] = await Promise.all([
+  const [{ index, rebuilt }, watched, dropped, watchlist, calendarAnswer, ratings] = await Promise.all([
     syncHistoryIndex(ctx),
     getAll(ctx, '/sync/watched/shows?extended=full,images'),
     getAll(ctx, '/users/hidden/dropped?type=show'),
     getAll(ctx, '/sync/watchlist/shows?extended=full,images'),
     traktGet({ ...ctx, path: `/calendars/my/shows/${calendarStart}/${CALENDAR_DAYS}?extended=images` }),
+    // Ratings are extra: a failed read leaves the stars off, not the page.
+    getAll(ctx, '/sync/ratings/shows').catch(() => []),
   ]);
   const calendar = calendarAnswer.status === 200 && Array.isArray(calendarAnswer.body) ? calendarAnswer.body : [];
 
@@ -357,7 +364,7 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
       if (r && r.status === 200 && r.body) progress[id] = r.body;
     }
   }));
-  const model = buildShowsModel({ watched, dropped, watchlist, calendar, progress, index, now });
+  const model = buildShowsModel({ watched, dropped, watchlist, calendar, progress, index, ratings, now });
   model.progressRead = ids.length;
   model.historyRebuilt = rebuilt;
   model.posters = await addPosters(model, { kv, fetchFn, tmdbToken });
@@ -542,6 +549,33 @@ export async function unmarkWatched({ kv, fetchFn, clientId, tmdbToken, show, se
   restats(model, now);
   await savePatched(kv, model, now);
   return { model: { ...model, cached: false }, behind };
+}
+
+// ---- Ratings ---------------------------------------------------------------------
+// A show's rating is Trakt's whole number 1–10, shown as 0.5–5 stars; 0 clears
+// it (/sync/ratings/remove). Re-rating is the same add: Trakt keeps the
+// latest. The cached model is patched (the rating on every row of the show),
+// keeping its expiry; with no cache it is rebuilt.
+export async function rateShow({ kv, fetchFn, clientId, tmdbToken, show, rating, now = Date.now() }) {
+  if (!(Number.isInteger(show) && show > 0)) throw Object.assign(new Error('Nothing was sent to Trakt — show must be a Trakt id.'), { status: 400 });
+  if (!(Number.isInteger(rating) && rating >= 0 && rating <= 10)) throw Object.assign(new Error('Nothing was sent to Trakt — rating must be 0 (clear) to 10.'), { status: 400 });
+  const ctx = { kv: memoKv(kv), fetchFn, clientId, now };
+  const answer = rating
+    ? await traktWrite({ ...ctx, action: 'rating-add', body: { shows: [{ ids: { trakt: show }, rating }] } })
+    : await traktWrite({ ...ctx, action: 'rating-remove', body: { shows: [{ ids: { trakt: show } }] } });
+  const b = answer.body || {};
+  const nf = (b.not_found && b.not_found.shows) || [];
+  if (rating && nf.length) throw Object.assign(new Error('Trakt didn\'t rate it (it may not know that show).'), { status: 422 });
+  const cached = await kv.get(SHOWS_CACHE_KEY);
+  if (!cached || !cached.builtAt) {
+    await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+    return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), rating };
+  }
+  for (const k of [...SHOW_LISTS, 'dropped', 'watchlist']) {
+    for (const row of cached[k] || []) if (row.id === show) { if (rating) row.rating = rating; else delete row.rating; }
+  }
+  await savePatched(kv, cached, now);
+  return { model: { ...cached, cached: false }, rating };
 }
 
 // ---- Restore -------------------------------------------------------------------
