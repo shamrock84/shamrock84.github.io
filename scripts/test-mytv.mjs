@@ -900,11 +900,44 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.equal((await restoreShow({ ...v.ctx, show: 51 })).toWatchlist, true);
 }
 {
+  // A ✓ on a show that's on the watchlist takes it off (`unlist`); its ✗ puts it back (`relist`).
+  const t = await moveSetup({ '/sync/watchlist/remove': () => [200, { deleted: { shows: 1 } }], '/sync/watchlist': () => [201, { added: { shows: 1 } }] },
+    { progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6, title: 'Six' } }] });
+  const m = await t.kv.get(SHOWS_CACHE_KEY);
+  m.watchlist = [{ id: 1, title: 'The Bear' }, { id: 9, title: 'Other' }];
+  await t.kv.set(SHOWS_CACHE_KEY, m);
+  const r = await markWatched({ ...t.ctx, show: 1, season: 1, number: 5, unlist: true });
+  assert.equal(r.unlisted, true);
+  assert.deepEqual(t.writes.map((c) => [c.path, c.body]), [['/sync/watchlist/remove', { shows: [{ ids: { trakt: 1 } }] }]]);
+  assert.deepEqual(r.model.watchlist.map((x) => x.id), [9], 'gone from the cached Watchlist card');
+  assert.equal(posts(t.calls, '/sync/history').length, 1, 'the play itself sent once');
+  const u = await unmarkWatched({ ...t.ctx, show: 1, season: 1, number: 5, historyId: 777, relist: true });
+  assert.equal(u.relisted, true);
+  assert.equal(u.rebuilt, true);
+  assert.deepEqual(t.writes.map((c) => c.path), ['/sync/watchlist/remove', '/sync/watchlist']);
+  // A show not on the watchlist: no watchlist write.
+  const plainT = await moveSetup({ '/sync/watchlist/remove': () => [200, {}] }, { progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6 } }] });
+  const r3 = await markWatched({ ...plainT.ctx, show: 1, season: 1, number: 5 });
+  assert.equal(r3.unlisted, false);
+  assert.equal(plainT.writes.length, 0);
+  // A failed removal still reports the play (it was recorded).
+  const fail = await moveSetup({ '/sync/watchlist/remove': () => [500, null] }, { progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6 } }] });
+  const r4 = await markWatched({ ...fail.ctx, show: 1, season: 1, number: 5, unlist: true });
+  assert.equal(r4.unlisted, false);
+  assert.ok(r4.historyId);
+  // The endpoint passes only a literal true; the page decides by the Watchlist card.
+  const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
+  assert.ok(src.includes('unlist: req.body.unlist === true') && src.includes('relist: req.body.relist === true'));
+  const mw = html.slice(html.indexOf('async function markWatched'), html.indexOf('function undoButton'));
+  assert.ok(mw.includes('const unlist = !!(shows && shows.watchlist && shows.watchlist.some((r) => r.id === row.id));'));
+  assert.ok(mw.includes('...ep, unlist });') && mw.includes('relist: !!r.unlisted'));
+}
+{
   // Only the import's writes are raw; the new ones go through tvshows.mjs.
   const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
   const actions = src.match(/TV_TRAKT_ACTIONS = \[([^\]]*)\]/)[1];
   assert.ok(actions.includes("'restore-show'"));
-  for (const raw of ['undrop', 'history-remove']) assert.ok(!actions.includes(`'${raw}'`), `${raw} is not callable raw`);
+  for (const raw of ['undrop', 'history-remove', 'watchlist-remove']) assert.ok(!actions.includes(`'${raw}'`), `${raw} is not callable raw`);
   // The page: Restore on Dropped rows; no Start or Drop buttons (tried and removed).
   assert.ok(html.includes("fillPaged('dropped', shows.dropped, (r) => plainRow(r, now, '', restoreButton(r)));"));
   assert.ok(!/dropButton|startButton|drop-show/.test(html));
