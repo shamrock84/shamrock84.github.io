@@ -1825,27 +1825,32 @@ var MyTV = (function () {
 		return btn;
 	}
 
+	// Starting a show takes it off the watchlist: any ✓ on a show that's on it
+	// (search's ✓ S01E01, or one listed and already watched) sends `unlist`,
+	// and its ✗ puts it back (`relist`).
 	async function markWatched(row) {
 		if (watchBusy !== null || !row.next) return;
+		const unlist = !!(shows && shows.watchlist && shows.watchlist.some((r) => r.id === row.id));
 		const ep = { season: row.next.season, number: row.next.number };
 		const name = `${row.title} ${MyTV.epCode(ep.season, ep.number)}`;
 		watchBusy = row.id;
 		setStatus(`Marking ${name} watched…`);
 		renderShows();
 		try {
-			const r = await postTrakt({ action: 'watched', show: row.id, ...ep });
+			const r = await postTrakt({ action: 'watched', show: row.id, ...ep, unlist });
 			if (!isLoggedIn()) return;
 			shows = r.model;
 			watchBusy = null;
 			clearTimeout(undoTimer);
-			undoable = r.historyId ? { id: row.id, title: row.title, ...ep, historyId: r.historyId, row } : null;
+			undoable = r.historyId ? { id: row.id, title: row.title, ...ep, historyId: r.historyId, row, relist: !!r.unlisted } : null;
 			if (undoable) undoTimer = setTimeout(clearUndo, UNDO_MS);
 			showsPage.watching = 0; // the show just marked sorts first
 			renderShows();
 			const note = r.behind ? ' Trakt hasn\'t caught up yet: refresh in a minute for the next episode.' : '';
 			// Without a history id there is nothing safe to undo by (see markWatched).
 			const noUndo = r.historyId ? '' : ' (Trakt gave no id to undo it by: remove it on trakt.tv if needed.)';
-			setStatus(`Marked ${name} watched.${note}${noUndo}`, 'ok');
+			const off = !unlist ? '' : r.unlisted ? ' Removed from your watchlist.' : ' Couldn\'t take it off your watchlist: remove it on trakt.tv.';
+			setStatus(`Marked ${name} watched.${off}${note}${noUndo}`, 'ok');
 		} catch (err) {
 			watchBusy = null;
 			// No answer (504) or an unclear one: it may be on Trakt. Lock until a refresh.
@@ -1869,7 +1874,7 @@ var MyTV = (function () {
 		setStatus(`Undoing ${name}…`);
 		renderShows();
 		try {
-			const r = await postTrakt({ action: 'unwatched', show: entry.id, season: entry.season, number: entry.number, historyId: entry.historyId });
+			const r = await postTrakt({ action: 'unwatched', show: entry.id, season: entry.season, number: entry.number, historyId: entry.historyId, relist: !!entry.relist });
 			if (!isLoggedIn()) return;
 			shows = r.model;
 			watchBusy = null;
@@ -1877,7 +1882,8 @@ var MyTV = (function () {
 			clearTimeout(undoTimer);
 			undoable = null;
 			renderShows();
-			setStatus(`Undone: ${name} is unwatched again.${r.behind ? ' Trakt hasn\'t caught up yet: refresh in a minute.' : ''}`, 'ok');
+			const back = entry.relist ? (r.relisted ? ' It\'s back on your watchlist.' : ' Couldn\'t put it back on your watchlist: add it again from search.') : '';
+			setStatus(`Undone: ${name} is unwatched again.${back}${r.behind ? ' Trakt hasn\'t caught up yet: refresh in a minute.' : ''}`, 'ok');
 		} catch (err) {
 			watchBusy = null;
 			renderShows();

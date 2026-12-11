@@ -48,8 +48,9 @@
 // its history id, and the cached model patched (tvshows.mjs markWatched).
 // { action: 'search', query } is the Shows tab's show search (Trakt's, with
 // posters), and { action: 'watchlist', show } its "+ Watchlist"; its
-// "✓ S01E01" is `watched`. { action: 'restore-show', show } is the Dropped
-// card's Restore.
+// "✓ S01E01" is `watched`. A ✓ on a show on the watchlist sends `unlist: true`
+// (it leaves the watchlist; its Undo sends `relist: true`).
+// { action: 'restore-show', show } is the Dropped card's Restore.
 // The Trakt tokens live in the store (tv:trakt:*) and never leave the server.
 //
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
@@ -446,8 +447,9 @@ async function handleTvTrakt(req, res, fetchFn) {
     else if (action === 'get') res.status(200).json(await traktGet({ ...ctx, path: req.body.path }));
     else if (action === 'shows') res.status(200).json(await loadShows({ ...ctx, refresh: req.body.refresh === true }));
     // The Shows tab's watched button and its Undo (they patch the cache themselves).
-    else if (action === 'watched') res.status(200).json(await markWatched({ ...ctx, show: req.body.show, season: req.body.season, number: req.body.number }));
-    else if (action === 'unwatched') res.status(200).json(await unmarkWatched({ ...ctx, show: req.body.show, season: req.body.season, number: req.body.number, historyId: req.body.historyId }));
+    // `unlist`: the show was on the watchlist, so it leaves it; `relist` puts it back on Undo.
+    else if (action === 'watched') res.status(200).json(await markWatched({ ...ctx, show: req.body.show, season: req.body.season, number: req.body.number, unlist: req.body.unlist === true }));
+    else if (action === 'unwatched') res.status(200).json(await unmarkWatched({ ...ctx, show: req.body.show, season: req.body.season, number: req.body.number, historyId: req.body.historyId, relist: req.body.relist === true }));
     // The Dropped card's Restore (tvshows.mjs restoreShow).
     else if (action === 'restore-show') res.status(200).json(await restoreShow({ ...ctx, show: req.body.show }));
     // The Shows tab's search and its "+ Watchlist" (which patches the cache).

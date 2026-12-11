@@ -442,7 +442,7 @@ async function readProgress(ctx, id, ok) {
 const sameEp = (ne, season, number) => !!ne && ne.season === season && ne.number === number;
 const isEpisodeNumber = (v) => Number.isInteger(v) && v >= 0 && v < 10000;
 
-export async function markWatched({ kv, fetchFn, clientId, tmdbToken, show, season, number, now = Date.now(), retryMs }) {
+export async function markWatched({ kv, fetchFn, clientId, tmdbToken, show, season, number, unlist = false, now = Date.now(), retryMs }) {
   if (!(Number.isInteger(show) && show > 0) || !isEpisodeNumber(season) || !isEpisodeNumber(number)) {
     throw Object.assign(new Error('Nothing was sent to Trakt — show, season and number must be whole numbers.'), { status: 400 });
   }
@@ -461,6 +461,14 @@ export async function markWatched({ kv, fetchFn, clientId, tmdbToken, show, seas
   // The write changed Trakt: whatever happens next, the old cache is wrong.
   const cached = await kv.get(SHOWS_CACHE_KEY);
   await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+  // A show on the watchlist leaves it once started (the page sends `unlist`
+  // for any ✓ on a listed show, search's ✓ S01E01 included). Best effort:
+  // the play is recorded either way, and a failure only leaves it listed.
+  let unlisted = false;
+  if (unlist) {
+    unlisted = await traktWrite({ ...ctx, action: 'watchlist-remove', body: { shows: [{ ids: { trakt: show } }] } }).then(() => true, () => false);
+    if (unlisted && cached && cached.watchlist) cached.watchlist = cached.watchlist.filter((r) => r.id !== show);
+  }
 
   // The play's history id, for Undo.
   let historyId = null;
@@ -472,7 +480,7 @@ export async function markWatched({ kv, fetchFn, clientId, tmdbToken, show, seas
   // rebuild, so the show lands on its card with its progress.
   if (!cached || !cached.builtAt || !findRow(cached, show)) {
     const model = await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now });
-    return { model, historyId, behind: false, rebuilt: true };
+    return { model, historyId, behind: false, rebuilt: true, unlisted };
   }
   const model = cached;
   const found = findRow(model, show);
@@ -491,10 +499,10 @@ export async function markWatched({ kv, fetchFn, clientId, tmdbToken, show, seas
   countThisYear(model, now, 1);
   restats(model, now);
   await savePatched(kv, model, now);
-  return { model: { ...model, cached: false }, historyId, behind };
+  return { model: { ...model, cached: false }, historyId, behind, unlisted };
 }
 
-export async function unmarkWatched({ kv, fetchFn, clientId, tmdbToken, show, season, number, historyId, now = Date.now(), retryMs }) {
+export async function unmarkWatched({ kv, fetchFn, clientId, tmdbToken, show, season, number, historyId, relist = false, now = Date.now(), retryMs }) {
   if (!(Number.isInteger(show) && show > 0) || !isEpisodeNumber(season) || !isEpisodeNumber(number) || !(Number.isInteger(historyId) && historyId > 0)) {
     throw Object.assign(new Error('Nothing was sent to Trakt — Undo needs the show, the episode and its history id.'), { status: 400 });
   }
@@ -508,6 +516,12 @@ export async function unmarkWatched({ kv, fetchFn, clientId, tmdbToken, show, se
   // would disagree with Trakt's and the next load would rebuild it whole.
   const idx = await kv.get(HISTORY_KEY).catch(() => null);
   if (idx && idx.v && unindexPlay(idx, historyId)) await kv.set(HISTORY_KEY, idx).catch(() => {});
+  // Undoing the ✓ that took a show off the watchlist puts it back, and
+  // rebuilds (it may have no plays left, and so belong on no other card).
+  if (relist) {
+    const relisted = await traktWrite({ ...ctx, action: 'watchlist-add', body: { shows: [{ ids: { trakt: show } }] } }).then(() => true, () => false);
+    return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), behind: false, rebuilt: true, relisted };
+  }
   if (!cached || !cached.builtAt) {
     return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), behind: false, rebuilt: true };
   }
