@@ -48,7 +48,9 @@
 // its history id, and the cached model patched (tvshows.mjs markWatched).
 // { action: 'search', query } is the Shows tab's show search (Trakt's, with
 // posters), and { action: 'watchlist', show } its "+ Watchlist"; its
-// "✓ S01E01" is `watched`.
+// "✓ S01E01" is `watched`. Starting a watchlist show is `watched` with
+// `unlist: true` (it leaves the watchlist; Undo sends `relist: true`), and
+// { action: 'drop-show' | 'restore-show', show } are Drop and Restore.
 // The Trakt tokens live in the store (tv:trakt:*) and never leave the server.
 //
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
@@ -90,7 +92,7 @@ import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLi
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
 import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
-import { loadShows, markWatched, unmarkWatched, searchShows, addToWatchlist, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
+import { loadShows, markWatched, unmarkWatched, searchShows, addToWatchlist, dropShow, restoreShow, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
@@ -400,7 +402,7 @@ async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
 
 // myTV → Trakt (api/_lib/trakt.mjs). POST only and login-gated, like the
 // Hardcover calls; the store holds the link (no store, no Trakt).
-const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'history-add', 'watchlist-add', 'drop'];
+const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'drop-show', 'restore-show', 'history-add', 'watchlist-add', 'drop'];
 async function handleTvTrakt(req, res, fetchFn) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'tvtrakt is POST only.' });
@@ -445,8 +447,12 @@ async function handleTvTrakt(req, res, fetchFn) {
     else if (action === 'get') res.status(200).json(await traktGet({ ...ctx, path: req.body.path }));
     else if (action === 'shows') res.status(200).json(await loadShows({ ...ctx, refresh: req.body.refresh === true }));
     // The Shows tab's watched button and its Undo (they patch the cache themselves).
-    else if (action === 'watched') res.status(200).json(await markWatched({ ...ctx, show: req.body.show, season: req.body.season, number: req.body.number }));
-    else if (action === 'unwatched') res.status(200).json(await unmarkWatched({ ...ctx, show: req.body.show, season: req.body.season, number: req.body.number, historyId: req.body.historyId }));
+    // `unlist`: started from the watchlist, so it leaves it; `relist` puts it back on Undo.
+    else if (action === 'watched') res.status(200).json(await markWatched({ ...ctx, show: req.body.show, season: req.body.season, number: req.body.number, unlist: req.body.unlist === true }));
+    else if (action === 'unwatched') res.status(200).json(await unmarkWatched({ ...ctx, show: req.body.show, season: req.body.season, number: req.body.number, historyId: req.body.historyId, relist: req.body.relist === true }));
+    // The Shows tab's Drop and Restore (tvshows.mjs dropShow/restoreShow).
+    else if (action === 'drop-show') res.status(200).json(await dropShow({ ...ctx, show: req.body.show }));
+    else if (action === 'restore-show') res.status(200).json(await restoreShow({ ...ctx, show: req.body.show }));
     // The Shows tab's search and its "+ Watchlist" (which patches the cache).
     else if (action === 'search') res.status(200).json(await searchShows({ ...ctx, query: req.body.query }));
     else if (action === 'watchlist') res.status(200).json(await addToWatchlist({ ...ctx, show: req.body.show }));

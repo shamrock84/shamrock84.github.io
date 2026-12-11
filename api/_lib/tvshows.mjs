@@ -260,7 +260,7 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
 
   for (const item of watchlist) {
     if (!item.show || !idOf(item)) continue;
-    out.watchlist.push({ ...brief(item.show), listedAt: item.listed_at || null, status: item.show.status || null });
+    out.watchlist.push({ ...brief(item.show), listedAt: item.listed_at || null, status: item.show.status || null, aired: Number(item.show.aired_episodes) || 0 });
   }
   out.watchlist.sort((a, b) => (b.listedAt || '').localeCompare(a.listedAt || ''));
 
@@ -442,7 +442,7 @@ async function readProgress(ctx, id, ok) {
 const sameEp = (ne, season, number) => !!ne && ne.season === season && ne.number === number;
 const isEpisodeNumber = (v) => Number.isInteger(v) && v >= 0 && v < 10000;
 
-export async function markWatched({ kv, fetchFn, clientId, tmdbToken, show, season, number, now = Date.now(), retryMs }) {
+export async function markWatched({ kv, fetchFn, clientId, tmdbToken, show, season, number, unlist = false, now = Date.now(), retryMs }) {
   if (!(Number.isInteger(show) && show > 0) || !isEpisodeNumber(season) || !isEpisodeNumber(number)) {
     throw Object.assign(new Error('Nothing was sent to Trakt — show, season and number must be whole numbers.'), { status: 400 });
   }
@@ -461,6 +461,14 @@ export async function markWatched({ kv, fetchFn, clientId, tmdbToken, show, seas
   // The write changed Trakt: whatever happens next, the old cache is wrong.
   const cached = await kv.get(SHOWS_CACHE_KEY);
   await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+  // Started from the watchlist (Start, or search's ✓ S01E01 on a listed show):
+  // it leaves the watchlist, as it would in Television Time. Best effort: the
+  // play is recorded either way, and a failure only leaves it listed.
+  let unlisted = false;
+  if (unlist) {
+    unlisted = await traktWrite({ ...ctx, action: 'watchlist-remove', body: { shows: [{ ids: { trakt: show } }] } }).then(() => true, () => false);
+    if (unlisted && cached && cached.watchlist) cached.watchlist = cached.watchlist.filter((r) => r.id !== show);
+  }
 
   // The play's history id, for Undo.
   let historyId = null;
@@ -472,7 +480,7 @@ export async function markWatched({ kv, fetchFn, clientId, tmdbToken, show, seas
   // rebuild, so the show lands on its card with its progress.
   if (!cached || !cached.builtAt || !findRow(cached, show)) {
     const model = await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now });
-    return { model, historyId, behind: false, rebuilt: true };
+    return { model, historyId, behind: false, rebuilt: true, unlisted };
   }
   const model = cached;
   const found = findRow(model, show);
@@ -491,10 +499,10 @@ export async function markWatched({ kv, fetchFn, clientId, tmdbToken, show, seas
   countThisYear(model, now, 1);
   restats(model, now);
   await savePatched(kv, model, now);
-  return { model: { ...model, cached: false }, historyId, behind };
+  return { model: { ...model, cached: false }, historyId, behind, unlisted };
 }
 
-export async function unmarkWatched({ kv, fetchFn, clientId, tmdbToken, show, season, number, historyId, now = Date.now(), retryMs }) {
+export async function unmarkWatched({ kv, fetchFn, clientId, tmdbToken, show, season, number, historyId, relist = false, now = Date.now(), retryMs }) {
   if (!(Number.isInteger(show) && show > 0) || !isEpisodeNumber(season) || !isEpisodeNumber(number) || !(Number.isInteger(historyId) && historyId > 0)) {
     throw Object.assign(new Error('Nothing was sent to Trakt — Undo needs the show, the episode and its history id.'), { status: 400 });
   }
@@ -508,6 +516,12 @@ export async function unmarkWatched({ kv, fetchFn, clientId, tmdbToken, show, se
   // would disagree with Trakt's and the next load would rebuild it whole.
   const idx = await kv.get(HISTORY_KEY).catch(() => null);
   if (idx && idx.v && unindexPlay(idx, historyId)) await kv.set(HISTORY_KEY, idx).catch(() => {});
+  // Undoing a Start puts the show back on the watchlist, and rebuilds: with
+  // no plays left it belongs on no other card.
+  if (relist) {
+    const relisted = await traktWrite({ ...ctx, action: 'watchlist-add', body: { shows: [{ ids: { trakt: show } }] } }).then(() => true, () => false);
+    return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), behind: false, rebuilt: true, relisted };
+  }
   if (!cached || !cached.builtAt) {
     return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), behind: false, rebuilt: true };
   }
@@ -528,6 +542,63 @@ export async function unmarkWatched({ kv, fetchFn, clientId, tmdbToken, show, se
   restats(model, now);
   await savePatched(kv, model, now);
   return { model: { ...model, cached: false }, behind };
+}
+
+// ---- Drop and Restore ----------------------------------------------------------
+// Drop hides a show on Trakt (POST /users/hidden/dropped) and moves its row
+// to the cached model's Dropped card, taking its episodes out of Airing soon
+// and Recently watched, as a fresh build would. Restore un-hides it
+// (/users/hidden/dropped/remove) and rebuilds the model: the show needs a
+// progress read to land on the right card, and its calendar back. A show
+// never watched (dropped from the watchlist, e.g. a Television Time
+// archive) goes back on the watchlist, or it would belong on no card.
+const validShow = (show) => {
+  if (!(Number.isInteger(show) && show > 0)) throw Object.assign(new Error('Nothing was sent to Trakt — show must be a Trakt id.'), { status: 400 });
+};
+const countOf = (b, k) => (b && b[k] && b[k].shows) || 0;
+
+export async function dropShow({ kv, fetchFn, clientId, tmdbToken, show, now = Date.now() }) {
+  validShow(show);
+  const ctx = { kv: memoKv(kv), fetchFn, clientId, now };
+  const answer = await traktWrite({ ...ctx, action: 'drop', body: { shows: [{ ids: { trakt: show } }] } });
+  if (!countOf(answer.body, 'added') && !countOf(answer.body, 'existing')) throw Object.assign(new Error('Trakt didn\'t drop it (it may not know that show).'), { status: 422 });
+  const cached = await kv.get(SHOWS_CACHE_KEY);
+  const found = cached && cached.builtAt ? findRow(cached, show) : null;
+  if (!found) {
+    await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+    return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }) };
+  }
+  const model = cached;
+  if (found.list !== 'dropped') {
+    model[found.list].splice(found.index, 1);
+    const row = { ...found.row };
+    delete row.next;
+    const at = model.dropped.findIndex((r) => (r.lastWatched || '') < (row.lastWatched || ''));
+    model.dropped.splice(at < 0 ? model.dropped.length : at, 0, row);
+  }
+  model.upcoming = model.upcoming.filter((r) => r.id !== show);
+  model.history.recent = model.history.recent.filter((r) => r.id !== show);
+  restats(model, now);
+  await savePatched(kv, model, now);
+  return { model: { ...model, cached: false } };
+}
+
+export async function restoreShow({ kv, fetchFn, clientId, tmdbToken, show, now = Date.now() }) {
+  validShow(show);
+  const ctx = { kv: memoKv(kv), fetchFn, clientId, now };
+  const cached = await kv.get(SHOWS_CACHE_KEY);
+  const found = cached && cached.builtAt ? findRow(cached, show) : null;
+  await traktWrite({ ...ctx, action: 'undrop', body: { shows: [{ ids: { trakt: show } }] } });
+  await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+  // Never watched: back on the watchlist. Unknown (no cache): ask Trakt.
+  let watched = found ? found.row.watched > 0 || !!found.row.lastWatched : null;
+  if (watched === null) {
+    const r = await traktGet({ ...ctx, path: `/sync/history/shows/${show}?limit=1` }).catch(() => null);
+    watched = !(r && r.status === 200 && Array.isArray(r.body) && r.body.length === 0);
+  }
+  let toWatchlist = false;
+  if (!watched) toWatchlist = await traktWrite({ ...ctx, action: 'watchlist-add', body: { shows: [{ ids: { trakt: show } }] } }).then(() => true, () => false);
+  return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), toWatchlist };
 }
 
 function epName(season, number) { return `S${String(season).padStart(2, '0')}E${String(number).padStart(2, '0')}`; }

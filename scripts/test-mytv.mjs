@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
+import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, dropShow, restoreShow, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -587,7 +587,7 @@ const posts = (calls, path) => calls.filter((c) => c.method === 'POST' && c.path
   assert.ok(/const UNDO_MS = \d+;/.test(html) && mw.includes('setTimeout(clearUndo, UNDO_MS)'));
   assert.ok(!html.includes('undo-btn'), 'no separate Undo links');
   const wr = html.slice(html.indexOf('function watchingRow'), html.indexOf('function watchButton'));
-  assert.ok(wr.includes('undo ? undoButton() : row.next ? watchButton(row) : null'));
+  assert.ok(wr.includes("undo ? undoButton() : el('div', { class: 'row-actions' }, [dropButton(row), row.next ? watchButton(row) : null])"), 'the ✗ replaces both buttons while it shows');
   assert.ok(mw.includes('if (watchBusy !== null || !row.next) return;'));
   assert.equal((mw.match(/postTrakt\(/g) || []).length, 1, 'one write per click');
   assert.ok(mw.includes('lockedShows.add(row.id)'));
@@ -661,7 +661,9 @@ const prow = (id, tmdb, poster = null) => ({ id, slug: `s${id}`, title: `T${id}`
   const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
   assert.ok(src.includes("tmdbToken: (process.env.TMDB_API_TOKEN || '').trim() || null"));
   const lib = readFileSync(new URL('../api/_lib/tvshows.mjs', import.meta.url), 'utf8');
-  assert.equal((lib.match(/loadShows\(\{ kv, fetchFn, clientId, tmdbToken, refresh: true, now \}\)/g) || []).length, 3, 'every rebuild path (watched, unwatched, watchlist) passes the token');
+  const rebuilds = lib.match(/await loadShows\(\{[^}]*\}\)/g) || [];
+  assert.ok(rebuilds.length >= 6, 'rebuild paths: watched, unwatched (twice), watchlist, drop, restore');
+  for (const call of rebuilds) assert.equal(call, 'await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now })', 'every rebuild passes the token');
   assert.ok(lib.includes('model.posters = await addPosters(model, { kv, fetchFn, tmdbToken });'));
 }
 
@@ -857,9 +859,113 @@ const play = (id, show, season, number, at, title = `Show ${show}`) => ({ id, wa
   assert.equal(T.libraryState(null, 1), null);
   const rr = html.slice(html.indexOf('function resultRow'), html.indexOf('function renderSearch'));
   assert.ok(rr.includes("if (!state || state.list === 'watchlist')"), 'only a show not started yet can be started or listed');
-  assert.ok(rr.includes('markWatched({ ...row, next: { season: 1, number: 1, title: null } })'), '✓ S01E01 is the watched button (one write, ✗ undo)');
+  assert.ok(rr.includes('markWatched({ ...row, next: { season: 1, number: 1, title: null } }, !!state)'), '✓ S01E01 is the watched button (one write, ✗ undo); a listed show leaves the watchlist');
   const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
   assert.ok(/TV_TRAKT_ACTIONS = \[[^\]]*'search', 'watchlist'/.test(src));
+}
+
+// ---- Start, Drop and Restore (tvshows.mjs dropShow / restoreShow, markWatched unlist) ----
+// watchSetup's Trakt plus the writes these send; `writes` answers each POST by path.
+async function moveSetup(writes, opts) {
+  const t = await watchSetup(opts);
+  const extra = fakeTrakt(writes);
+  const fetchFn = (url, init) => (init.method === 'POST' && writes[url.replace('https://api.trakt.tv', '').split('?')[0]] ? extra.fetchFn(url, init) : t.ctx.fetchFn(url, init));
+  return { ...t, ctx: { ...t.ctx, fetchFn }, writes: extra.calls };
+}
+const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWith('/sync/watched/shows'));
+{
+  // Drop: one write, the row moved to Dropped in the cached model (no rebuild).
+  const t = await moveSetup({ '/users/hidden/dropped': () => [201, { added: { shows: 1 }, existing: { shows: 0 }, not_found: { shows: [] } }] });
+  t.model.upcoming = [{ id: 1, title: 'The Bear', firstAired: daysAgo(-1), season: 1, number: 5 }];
+  t.model.history.recent = [{ id: 1, title: 'The Bear', season: 1, number: 4, at: daysAgo(3) }];
+  await t.kv.set(SHOWS_CACHE_KEY, t.model);
+  const before = t.calls.length;
+  const r = await dropShow({ ...t.ctx, show: 1 });
+  assert.deepEqual(t.writes.map((c) => [c.path, c.body]), [['/users/hidden/dropped', { shows: [{ ids: { trakt: 1 } }] }]]);
+  assert.ok(!r.model.watching.some((x) => x.id === 1));
+  const d = r.model.dropped.find((x) => x.id === 1);
+  assert.ok(d && !('next' in d), 'on Dropped, without a next episode');
+  assert.equal(r.model.upcoming.length, 0, 'its episodes leave Airing soon');
+  assert.equal(r.model.history.recent.length, 0, 'and Recently watched, as a fresh build would');
+  assert.equal(r.model.stats.watching, t.model.watching.length - 1);
+  assert.ok(!rebuiltIn(t.calls, before), 'patched, not rebuilt');
+  assert.ok((await t.kv.get(SHOWS_CACHE_KEY)).dropped.some((x) => x.id === 1), 'the patch is saved');
+  await assert.rejects(dropShow({ ...t.ctx, show: '1' }), (e) => e.status === 400);
+  const none = await moveSetup({ '/users/hidden/dropped': () => [201, { added: { shows: 0 }, existing: { shows: 0 }, not_found: { shows: [{ ids: { trakt: 1 } }] } }] });
+  await assert.rejects(dropShow({ ...none.ctx, show: 1 }), (e) => e.status === 422);
+}
+{
+  // Restore a watched show: un-hidden, then rebuilt; it doesn't go on the watchlist.
+  const t = await moveSetup({ '/users/hidden/dropped/remove': () => [200, { deleted: { shows: 1 }, not_found: { shows: [] } }], '/sync/watchlist': () => [201, { added: { shows: 1 } }] });
+  const m = await t.kv.get(SHOWS_CACHE_KEY);
+  m.dropped.push(m.watching.shift());
+  await t.kv.set(SHOWS_CACHE_KEY, m);
+  const before = t.calls.length;
+  const r = await restoreShow({ ...t.ctx, show: 1 });
+  assert.deepEqual(t.writes.map((c) => [c.path, c.body]), [['/users/hidden/dropped/remove', { shows: [{ ids: { trakt: 1 } }] }]]);
+  assert.equal(r.toWatchlist, false);
+  assert.ok(rebuiltIn(t.calls, before), 'rebuilt: it needs its progress and calendar back');
+  assert.ok(r.model.watching.some((x) => x.id === 1));
+  // Never watched (a Television Time archive): back on the watchlist.
+  const u = await moveSetup({ '/users/hidden/dropped/remove': () => [200, { deleted: { shows: 1 } }], '/sync/watchlist': () => [201, { added: { shows: 1 } }] });
+  const m2 = await u.kv.get(SHOWS_CACHE_KEY);
+  m2.dropped.push({ id: 50, title: 'Archived', watched: 0, aired: 0, status: null, lastWatched: null });
+  await u.kv.set(SHOWS_CACHE_KEY, m2);
+  const r2 = await restoreShow({ ...u.ctx, show: 50 });
+  assert.deepEqual(u.writes.map((c) => c.path), ['/users/hidden/dropped/remove', '/sync/watchlist']);
+  assert.equal(r2.toWatchlist, true);
+  // No cache: Trakt's history decides (none → watchlist).
+  const v = await moveSetup({ '/users/hidden/dropped/remove': () => [200, { deleted: { shows: 1 } }], '/sync/watchlist': () => [201, { added: { shows: 1 } }] }, { cache: false });
+  const vf = v.ctx.fetchFn;
+  v.ctx.fetchFn = (url, init) => (url.includes('/sync/history/shows/51') ? Promise.resolve({ status: 200, text: async () => '[]', headers: new Map() }) : vf(url, init));
+  assert.equal((await restoreShow({ ...v.ctx, show: 51 })).toWatchlist, true);
+}
+{
+  // Start from the watchlist: the play, then it leaves the watchlist; its ✗ puts it back.
+  const t = await moveSetup({ '/sync/watchlist/remove': () => [200, { deleted: { shows: 1 } }], '/sync/watchlist': () => [201, { added: { shows: 1 } }] },
+    { progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6, title: 'Six' } }] });
+  const m = await t.kv.get(SHOWS_CACHE_KEY);
+  m.watchlist = [{ id: 1, title: 'The Bear' }, { id: 9, title: 'Other' }];
+  await t.kv.set(SHOWS_CACHE_KEY, m);
+  const r = await markWatched({ ...t.ctx, show: 1, season: 1, number: 5, unlist: true });
+  assert.equal(r.unlisted, true);
+  assert.deepEqual(t.writes.map((c) => [c.path, c.body]), [['/sync/watchlist/remove', { shows: [{ ids: { trakt: 1 } }] }]]);
+  assert.deepEqual(r.model.watchlist.map((x) => x.id), [9], 'gone from the cached Watchlist card');
+  assert.equal(posts(t.calls, '/sync/history').length, 1, 'the play itself sent once');
+  const u = await unmarkWatched({ ...t.ctx, show: 1, season: 1, number: 5, historyId: 777, relist: true });
+  assert.equal(u.relisted, true);
+  assert.equal(u.rebuilt, true);
+  assert.deepEqual(t.writes.map((c) => c.path), ['/sync/watchlist/remove', '/sync/watchlist']);
+  // An ordinary ✓ never touches the watchlist.
+  const plainT = await moveSetup({ '/sync/watchlist/remove': () => [200, {}] }, { progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6 } }] });
+  const r3 = await markWatched({ ...plainT.ctx, show: 1, season: 1, number: 5 });
+  assert.equal(r3.unlisted, false);
+  assert.equal(plainT.writes.length, 0);
+  // A failed removal still reports the play (it was recorded).
+  const fail = await moveSetup({ '/sync/watchlist/remove': () => [500, null] }, { progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6 } }] });
+  const r4 = await markWatched({ ...fail.ctx, show: 1, season: 1, number: 5, unlist: true });
+  assert.equal(r4.unlisted, false);
+  assert.ok(r4.historyId);
+}
+{
+  // Only the import's writes are raw; the new ones go through tvshows.mjs.
+  const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
+  const actions = src.match(/TV_TRAKT_ACTIONS = \[([^\]]*)\]/)[1];
+  assert.ok(actions.includes("'drop-show', 'restore-show'"));
+  for (const raw of ['undrop', 'watchlist-remove', 'history-remove']) assert.ok(!actions.includes(`'${raw}'`), `${raw} is not callable raw`);
+  assert.ok(src.includes('unlist: req.body.unlist === true') && src.includes('relist: req.body.relist === true'), 'only a literal true unlists or relists');
+  // The page: Start on watchlist rows, Drop beside ✓ and on the quiet lists, Restore on Dropped.
+  assert.ok(html.includes("fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : '', startButton(r)));"));
+  assert.ok(html.includes("fillPaged('dropped', shows.dropped, (r) => plainRow(r, now, '', restoreButton(r)));"));
+  assert.equal((html.match(/dropButton\(r\)\)\);/g) || []).length, 2, 'Drop on not-watched-in-a-year and caught-up rows');
+  const sb = html.slice(html.indexOf('function startButton'), html.indexOf('function dropButton'));
+  assert.ok(sb.includes('}, true));'), 'Start unlists');
+  const mv = html.slice(html.indexOf('async function moveShow'), html.indexOf('async function moveShow') + 1500);
+  assert.ok(mv.includes('if (watchBusy !== null) return;'), 'one write at a time');
+  assert.equal((mv.match(/postTrakt\(/g) || []).length, 1);
+  // Watchlist rows now carry an episode count but no watched count: the row
+  // text must not read row.watched (it threw, blanking every card below).
+  assert.ok(html.includes("row.watched == null ? MyTV.plural(row.aired, 'episode')"));
 }
 
 // ---- Airing soon's dates, server side ---------------------------------------------
