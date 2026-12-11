@@ -853,8 +853,8 @@ const play = (id, show, season, number, at, title = `Show ${show}`) => ({ id, wa
   const m = { watching: [{ id: 1 }], stalled: [], caughtUp: [], finished: [{ id: 2 }], dropped: [{ id: 3 }], watchlist: [{ id: 4 }] };
   assert.deepEqual(plain(T.libraryState(m, 1)), { list: 'watching', label: 'Watching' });
   assert.equal(T.libraryState(m, 2).label, 'Finished');
-  assert.equal(T.libraryState(m, 3).label, 'Dropped');
-  assert.equal(T.libraryState(m, 4).label, 'On watchlist');
+  assert.equal(T.libraryState(m, 3).label, 'Did not finish');
+  assert.equal(T.libraryState(m, 4).label, 'Want to watch');
   assert.equal(T.libraryState(m, 5), null);
   assert.equal(T.libraryState(null, 1), null);
   const rr = html.slice(html.indexOf('function resultRow'), html.indexOf('function renderSearch'));
@@ -1017,7 +1017,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
 // Each total at the top scrolls to its card by the card's heading id: a renamed
 // heading id would leave its total doing nothing, with no error.
 {
-	const m = html.match(/\[\[s\.watching, 'Watching', '([\w-]+)'\], \[s\.episodesThisYear, [^,]+, '([\w-]+)'\], \[s\.finished, 'Finished', '([\w-]+)'\], \[s\.watchlist, 'Watchlist', '([\w-]+)'\]\]/);
+	const m = html.match(/\[\[s\.watching, 'Watching', '([\w-]+)'\], \[s\.episodesThisYear, [^,]+, '([\w-]+)'\], \[s\.finished, 'Finished', '([\w-]+)'\], \[s\.watchlist, 'Want to watch', '([\w-]+)'\]\]/);
 	assert.ok(m, 'the four totals each name a target heading');
 	assert.deepEqual(m.slice(1), ['h-watching', 'h-history', 'h-finished', 'h-watchlist']);
 	for (const id of m.slice(1)) assert.ok(html.includes(`<h2 class="card-heading" id="${id}">`), `heading #${id} exists`);

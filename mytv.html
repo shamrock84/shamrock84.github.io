@@ -495,12 +495,12 @@
 
 			<div class="row row-even">
 				<section class="card half" aria-labelledby="h-watchlist">
-					<div class="card-head"><h2 class="card-heading" id="h-watchlist">Watchlist</h2><span class="card-note" id="watchlist-note"></span></div>
+					<div class="card-head"><h2 class="card-heading" id="h-watchlist">Want to watch</h2><span class="card-note" id="watchlist-note"></span></div>
 					<div id="watchlist" class="show-list"></div>
 					<div class="pager hidden" id="watchlist-pager"></div>
 				</section>
 				<section class="card half" aria-labelledby="h-dropped">
-					<div class="card-head"><h2 class="card-heading" id="h-dropped">Dropped</h2><span class="card-note" id="dropped-note"></span></div>
+					<div class="card-head"><h2 class="card-heading" id="h-dropped">Did not finish</h2><span class="card-note" id="dropped-note"></span></div>
 					<div id="dropped" class="show-list"></div>
 					<div class="pager hidden" id="dropped-pager"></div>
 				</section>
@@ -721,7 +721,7 @@ var MyTV = (function () {
 		};
 	}
 	// Where a show already is in the Shows model, for the search results.
-	var LIBRARY_LABELS = [['watching', 'Watching'], ['stalled', 'Not watched in a year'], ['caughtUp', 'Caught up'], ['finished', 'Finished'], ['dropped', 'Dropped'], ['watchlist', 'On watchlist']];
+	var LIBRARY_LABELS = [['watching', 'Watching'], ['stalled', 'Not watched in a year'], ['caughtUp', 'Caught up'], ['finished', 'Finished'], ['dropped', 'Did not finish'], ['watchlist', 'Want to watch']];
 	function libraryState(model, id) {
 		if (!model) return null;
 		for (var i = 0; i < LIBRARY_LABELS.length; i++) {
@@ -1616,7 +1616,7 @@ var MyTV = (function () {
 				setTrakt({});
 				await sleepMs(TRAKT_WRITE_GAP_MS);
 			}
-			for (const [action, list, label] of [['watchlist-add', plan.watchlist, 'Watchlist'], ['drop', plan.dropped, 'Dropped']]) {
+			for (const [action, list, label] of [['watchlist-add', plan.watchlist, 'Want to watch'], ['drop', plan.dropped, 'Did not finish']]) {
 				let done = 0, existing = 0;
 				const missingNames = [];
 				for (const piece of MyTV.chunks(list, 100)) {
@@ -1647,7 +1647,7 @@ var MyTV = (function () {
 			const b = ttImport.backup;
 			const lists = { watchlist: 0, archive: 0 };
 			b.listItems.forEach((r) => { if (r.list_id === 'watchlist') lists.watchlist++; else if (r.list_id === 'television-time-archive') lists.archive++; });
-			wrap.appendChild(el('p', { class: 'ql-note', text: `${ttImport.fileName}: ${b.watched.length.toLocaleString()} watched episodes, ${lists.watchlist} watchlist rows, ${lists.archive} archived shows (they become Dropped).` }));
+			wrap.appendChild(el('p', { class: 'ql-note', text: `${ttImport.fileName}: ${b.watched.length.toLocaleString()} watched episodes, ${lists.watchlist} watchlist rows (they go to Want to watch), ${lists.archive} archived shows (they go to Did not finish).` }));
 			const go = el('button', { type: 'button', class: 'task-add-btn', text: ttImport.running ? 'Importing…' : 'Import to Trakt' });
 			go.disabled = ttImport.running;
 			go.addEventListener('click', runImport);
@@ -1849,7 +1849,7 @@ var MyTV = (function () {
 			const note = r.behind ? ' Trakt hasn\'t caught up yet: refresh in a minute for the next episode.' : '';
 			// Without a history id there is nothing safe to undo by (see markWatched).
 			const noUndo = r.historyId ? '' : ' (Trakt gave no id to undo it by: remove it on trakt.tv if needed.)';
-			const off = !unlist ? '' : r.unlisted ? ' Removed from your watchlist.' : ' Couldn\'t take it off your watchlist: remove it on trakt.tv.';
+			const off = !unlist ? '' : r.unlisted ? ' Removed from Want to watch.' : ' Couldn\'t take it off Want to watch: remove it from your Trakt watchlist on trakt.tv.';
 			setStatus(`Marked ${name} watched.${off}${note}${noUndo}`, 'ok');
 		} catch (err) {
 			watchBusy = null;
@@ -1882,7 +1882,7 @@ var MyTV = (function () {
 			clearTimeout(undoTimer);
 			undoable = null;
 			renderShows();
-			const back = entry.relist ? (r.relisted ? ' It\'s back on your watchlist.' : ' Couldn\'t put it back on your watchlist: add it again from search.') : '';
+			const back = entry.relist ? (r.relisted ? ' It\'s back on Want to watch.' : ' Couldn\'t put it back on Want to watch: add it again from search.') : '';
 			setStatus(`Undone: ${name} is unwatched again.${back}${r.behind ? ' Trakt hasn\'t caught up yet: refresh in a minute.' : ''}`, 'ok');
 		} catch (err) {
 			watchBusy = null;
@@ -1900,7 +1900,7 @@ var MyTV = (function () {
 	// it, or on the watchlist if it was never watched. The server rebuilds the
 	// model, so it takes a few seconds. Same one-write rule as ✓ (watchBusy).
 	function restoreButton(row) {
-		const btn = el('button', { type: 'button', class: `add-btn secondary${watchBusy === `restore:${row.id}` ? ' busy' : ''}`, text: 'Restore', title: row.watched > 0 || row.lastWatched ? 'Restore: back to where your progress puts it' : 'Restore: back to your watchlist', 'aria-label': `Restore ${row.title}` });
+		const btn = el('button', { type: 'button', class: `add-btn secondary${watchBusy === `restore:${row.id}` ? ' busy' : ''}`, text: 'Restore', title: row.watched > 0 || row.lastWatched ? 'Restore: back to where your progress puts it' : 'Restore: back to Want to watch', 'aria-label': `Restore ${row.title}` });
 		btn.disabled = watchBusy !== null;
 		btn.addEventListener('click', () => restoreShow(row));
 		return btn;
@@ -1917,7 +1917,7 @@ var MyTV = (function () {
 			watchBusy = null;
 			renderShows();
 			const where = MyTV.libraryState(shows, row.id);
-			setStatus(`Restored ${row.title}${!where ? '' : where.list === 'watchlist' ? ' to your watchlist' : ` to ${where.label}`}.`, 'ok');
+			setStatus(`Restored ${row.title}${!where ? '' : where.list === 'watchlist' ? ' to Want to watch' : ` to ${where.label}`}.`, 'ok');
 		} catch (err) {
 			watchBusy = null;
 			renderShows();
@@ -1990,7 +1990,7 @@ var MyTV = (function () {
 	async function addToWatchlist(row) {
 		if (watchBusy !== null) return;
 		watchBusy = `wl:${row.id}`;
-		setStatus(`Adding ${row.title} to your watchlist…`);
+		setStatus(`Adding ${row.title} to Want to watch…`);
 		renderShows();
 		try {
 			const r = await postTrakt({ action: 'watchlist', show: row.id });
@@ -1998,7 +1998,7 @@ var MyTV = (function () {
 			shows = r.model;
 			watchBusy = null;
 			renderShows();
-			setStatus(r.added ? `Added ${row.title} to your watchlist.` : `${row.title} was already on your watchlist.`, 'ok');
+			setStatus(r.added ? `Added ${row.title} to Want to watch.` : `${row.title} was already on Want to watch.`, 'ok');
 		} catch (err) {
 			watchBusy = null;
 			renderShows();
@@ -2014,7 +2014,7 @@ var MyTV = (function () {
 		// Not started yet (new, or only on the watchlist): it can be started here.
 		if (!state || state.list === 'watchlist') {
 			if (!state) {
-				const wl = el('button', { type: 'button', class: `add-btn secondary${watchBusy === `wl:${row.id}` ? ' busy' : ''}`, text: '+ Watchlist', 'aria-label': `Add ${row.title} to your watchlist` });
+				const wl = el('button', { type: 'button', class: `add-btn secondary${watchBusy === `wl:${row.id}` ? ' busy' : ''}`, text: '+ Want to watch', 'aria-label': `Add ${row.title} to Want to watch` });
 				wl.disabled = watchBusy !== null;
 				wl.addEventListener('click', () => addToWatchlist(row));
 				actions.appendChild(wl);
@@ -2093,7 +2093,7 @@ var MyTV = (function () {
 		const stats = document.getElementById('stats');
 		stats.textContent = '';
 		// Each total jumps to the card it counts (by the card's heading id).
-		[[s.watching, 'Watching', 'h-watching'], [s.episodesThisYear, `Episodes in ${MyTV.ctYear(now)}`, 'h-history'], [s.finished, 'Finished', 'h-finished'], [s.watchlist, 'Watchlist', 'h-watchlist']].forEach(([n, label, target]) => {
+		[[s.watching, 'Watching', 'h-watching'], [s.episodesThisYear, `Episodes in ${MyTV.ctYear(now)}`, 'h-history'], [s.finished, 'Finished', 'h-finished'], [s.watchlist, 'Want to watch', 'h-watchlist']].forEach(([n, label, target]) => {
 			const stat = el('button', { type: 'button', class: 'stat', title: `Go to ${label}` }, [el('span', { class: 'stat-n', text: (n || 0).toLocaleString('en-US') }), el('span', { class: 'stat-label', text: label })]);
 			stat.addEventListener('click', () => {
 				const card = document.getElementById(target)?.closest('.card');
@@ -2155,11 +2155,11 @@ var MyTV = (function () {
 		document.getElementById('finished-note').textContent = shows.finished.length ? MyTV.plural(shows.finished.length, 'show') : '';
 
 		fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : ''));
-		emptyNote(document.getElementById('watchlist'), 'Your watchlist is empty.');
+		emptyNote(document.getElementById('watchlist'), 'Nothing you want to watch yet.');
 		document.getElementById('watchlist-note').textContent = shows.watchlist.length ? MyTV.plural(shows.watchlist.length, 'show') : '';
 
 		fillPaged('dropped', shows.dropped, (r) => plainRow(r, now, '', restoreButton(r)));
-		emptyNote(document.getElementById('dropped'), 'No dropped shows.');
+		emptyNote(document.getElementById('dropped'), 'No shows you didn\'t finish.');
 		document.getElementById('dropped-note').textContent = shows.dropped.length ? MyTV.plural(shows.dropped.length, 'show') : '';
 	}
 
