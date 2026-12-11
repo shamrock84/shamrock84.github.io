@@ -546,7 +546,17 @@
 					<div class="strip strip-tiles" id="finished"></div>
 					<button type="button" class="strip-btn" data-strip="finished" data-dir="1" aria-label="Later in the list" disabled>›</button>
 				</div>
-				<div id="rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a show"></div>
+				<div id="finished-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a show"></div>
+			</section>
+
+			<section class="card" aria-labelledby="h-rated">
+				<div class="card-head"><h2 class="card-heading" id="h-rated">Top Rated</h2><span class="card-note" id="rated-note"></span></div>
+				<div class="strip-wrap">
+					<button type="button" class="strip-btn" data-strip="rated" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
+					<div class="strip strip-tiles" id="rated"></div>
+					<button type="button" class="strip-btn" data-strip="rated" data-dir="1" aria-label="Later in the list" disabled>›</button>
+				</div>
+				<div id="rated-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a show"></div>
 			</section>
 
 			<div class="row row-even">
@@ -729,6 +739,17 @@ var MyTV = (function () {
 		var full = Math.floor(rating / 2);
 		return '★'.repeat(full) + (rating % 2 ? '½' : '');
 	}
+	// Top Rated: every show you've rated, from any card (one row a show),
+	// highest first; ties go to the most recently watched, then by title.
+	function topRated(model) {
+		var seen = {}, out = [];
+		['watching', 'stalled', 'caughtUp', 'finished', 'dropped', 'watchlist'].forEach(function (k) {
+			(model[k] || []).forEach(function (r) { if (r.rating >= 1 && !seen[r.id]) { seen[r.id] = true; out.push(r); } });
+		});
+		return out.sort(function (a, b) {
+			return b.rating - a.rating || (b.lastWatched || '').localeCompare(a.lastWatched || '') || a.title.localeCompare(b.title);
+		});
+	}
 	function timeAgo(iso, now) {
 		var t = Date.parse(iso);
 		if (!iso || isNaN(t)) return '';
@@ -818,7 +839,7 @@ var MyTV = (function () {
 	}
 
 	return { parseCsv: parseCsv, watchedKeys: watchedKeys, planImport: planImport, chunks: chunks, backupFrom: backupFrom, BACKUP_FILES: BACKUP_FILES, hasMorePages: hasMorePages, pagedPath: pagedPath, notFoundNames: notFoundNames,
-		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, ctDate: ctDate, stars: stars, TIME_ZONE: TIME_ZONE };
+		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, ctDate: ctDate, stars: stars, topRated: topRated, TIME_ZONE: TIME_ZONE };
 })();
 </script>
 
@@ -2010,20 +2031,32 @@ var MyTV = (function () {
 	// stars line is a button that opens the rating bar under the strip:
 	// five stars, each a half (odd) and a whole (even) button, plus Clear.
 	// One write at a time (watchBusy), patched into the cached model.
-	let rating = null;              // the show being rated: { id, title }
-	function starsLine(r) {
+	let rating = null;              // the show being rated: { id, title, strip }
+	function findRow(id) {
+		for (const k of ['watching', 'stalled', 'caughtUp', 'finished', 'dropped', 'watchlist']) {
+			const row = (shows[k] || []).find((x) => x.id === id);
+			if (row) return row;
+		}
+		return null;
+	}
+	function starsLine(r, strip) {
 		const shown = r.rating ? el('span', { class: 'stars', 'aria-label': `${r.rating / 2} stars`, text: MyTV.stars(r.rating) }) : document.createTextNode(isLoggedIn() ? 'Rate' : 'unrated');
 		if (!isLoggedIn()) return el('span', { class: 'tile-meta' }, [shown]);
 		const btn = el('button', { type: 'button', class: 'rate-btn tile-meta', title: r.rating ? 'Change your rating' : 'Rate this show', 'aria-label': `Rate ${r.title}` }, [shown]);
-		btn.addEventListener('click', () => { rating = rating && rating.id === r.id ? null : { id: r.id, title: r.title }; renderRateBar(); });
+		btn.addEventListener('click', () => { rating = rating && rating.id === r.id && rating.strip === strip ? null : { id: r.id, title: r.title, strip }; renderRateBar(); });
 		return btn;
 	}
+	// The bar sits under the strip whose stars were clicked; the other is
+	// hidden. It stays open (on the same show) as Top Rated re-sorts.
 	function renderRateBar() {
-		const bar = document.getElementById('rate-bar');
-		const row = rating && shows && shows.finished.find((x) => x.id === rating.id);
-		bar.textContent = '';
-		bar.classList.toggle('hidden', !row || !isLoggedIn());
+		const row = rating && shows && findRow(rating.id);
+		for (const id of STRIPS) {
+			const other = document.getElementById(`${id}-rate-bar`);
+			other.textContent = '';
+			other.classList.toggle('hidden', !(row && isLoggedIn() && rating.strip === id));
+		}
 		if (!row || !isLoggedIn()) { rating = null; return; }
+		const bar = document.getElementById(`${rating.strip}-rate-bar`);
 		const busy = watchBusy !== null;
 		const current = row.rating || 0;
 		const starsBox = el('span', { class: 'rate-stars' });
@@ -2084,13 +2117,31 @@ var MyTV = (function () {
 		track.style.scrollBehavior = '';
 		updateStrip(id);
 	}
-	{
-		const track = document.getElementById('finished');
-		track.addEventListener('scroll', () => updateStrip('finished'), { passive: true });
-		document.querySelectorAll('.strip-btn[data-strip="finished"]').forEach((btn) => {
+	const STRIPS = ['finished', 'rated'];
+	for (const id of STRIPS) {
+		const track = document.getElementById(id);
+		track.addEventListener('scroll', () => updateStrip(id), { passive: true });
+		document.querySelectorAll(`.strip-btn[data-strip="${id}"]`).forEach((btn) => {
 			btn.addEventListener('click', () => track.scrollBy({ left: Number(btn.getAttribute('data-dir')) * track.clientWidth, behavior: 'smooth' }));
 		});
-		window.addEventListener('resize', () => updateStrip('finished'));
+		window.addEventListener('resize', () => updateStrip(id));
+	}
+	// Fill a strip with tiles (poster and title, stars, a date). Re-rendering
+	// keeps where the row was scrolled to (a ✓ elsewhere re-renders the page)
+	// unless the shows in it, or their order, changed.
+	function fillStrip(id, rows, empty) {
+		const track = document.getElementById(id);
+		const key = rows.map((r) => r.id).join(',');
+		const keepLeft = key === track.dataset.key ? track.scrollLeft : 0;
+		track.dataset.key = key;
+		track.textContent = '';
+		rows.forEach((r) => {
+			const link = el('a', { class: 'tile-link', href: MyTV.traktUrl(r), target: '_blank', rel: 'noopener', title: `${r.title}${r.year ? ` (${r.year})` : ''}` }, [poster(r), el('span', { class: 'tile-title', text: r.title })]);
+			track.appendChild(el('div', { class: 'tile' }, [link, starsLine(r, id), meta2(r.lastWatched ? MyTV.ctDate(r.lastWatched) : (r.year ? String(r.year) : ''))]));
+		});
+		emptyNote(track, empty);
+		placeStrip(id, keepLeft);
+		document.getElementById(`${id}-note`).textContent = rows.length ? MyTV.plural(rows.length, 'show') : '';
 	}
 
 	// A page of a list and its ‹ 1–6 of 20 › pager.
@@ -2315,22 +2366,11 @@ var MyTV = (function () {
 		renderSearch();
 
 		// Finished: every show in one sideways row, last finished first, each
-		// with the date of its last watch (CT).
-		// Re-rendering keeps where the row was scrolled to (a ✓ elsewhere
-		// re-renders the page) unless the shows in it changed.
-		const fin = document.getElementById('finished');
-		const finKey = shows.finished.map((r) => r.id).join(',');
-		const keepLeft = finKey === fin.dataset.key ? fin.scrollLeft : 0;
-		fin.dataset.key = finKey;
-		fin.textContent = '';
-		shows.finished.forEach((r) => {
-			const link = el('a', { class: 'tile-link', href: MyTV.traktUrl(r), target: '_blank', rel: 'noopener', title: `${r.title}${r.year ? ` (${r.year})` : ''}` }, [poster(r), el('span', { class: 'tile-title', text: r.title })]);
-			fin.appendChild(el('div', { class: 'tile' }, [link, starsLine(r), meta2(r.lastWatched ? MyTV.ctDate(r.lastWatched) : (r.year ? String(r.year) : ''))]));
-		});
-		emptyNote(fin, 'No finished shows yet.');
-		placeStrip('finished', keepLeft);
+		// with the date of its last watch (CT). Top Rated: every show you've
+		// rated, from any card, highest first (MyTV.topRated), same tiles.
+		fillStrip('finished', shows.finished, 'No finished shows yet.');
+		fillStrip('rated', MyTV.topRated(shows), 'No rated shows yet. Rate one from its stars.');
 		renderRateBar();
-		document.getElementById('finished-note').textContent = shows.finished.length ? MyTV.plural(shows.finished.length, 'show') : '';
 
 		fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : ''));
 		emptyNote(document.getElementById('watchlist'), 'Nothing you want to watch yet.');
