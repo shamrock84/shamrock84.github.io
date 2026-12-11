@@ -113,6 +113,9 @@
 
 		.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.6rem; }
 		.stat { background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 0.8rem; }
+		/* Each total is a button that scrolls to its card (not an #anchor: the hash names the tab). */
+		button.stat { font: inherit; color: inherit; text-align: left; cursor: pointer; }
+		button.stat:hover, button.stat:focus-visible { border-color: var(--accent); }
 		.stat-n { display: block; font-size: 1.8rem; font-weight: 700; color: var(--accent); }
 		.stat-label { font-size: 0.8rem; color: var(--muted); }
 		@media (max-width: 40rem) {
@@ -126,6 +129,7 @@
 		.half { flex: 1 1 26rem; min-width: 0; }
 		.row-even { align-items: stretch; }
 
+		#shows-view .card { scroll-margin-top: 3rem; }
 		.card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 1rem; display: flex; flex-direction: column; gap: 0.8rem; }
 		.card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
 		.card-heading { margin: 0; font-size: 1.05rem; color: var(--accent); display: flex; align-items: center; gap: 0.4rem; }
@@ -2041,8 +2045,14 @@ var MyTV = (function () {
 		const s = shows.stats || {};
 		const stats = document.getElementById('stats');
 		stats.textContent = '';
-		[[s.watching, 'Watching'], [s.episodesThisYear, `Episodes in ${MyTV.ctYear(now)}`], [s.finished, 'Finished'], [s.watchlist, 'Watchlist']].forEach(([n, label]) => {
-			stats.appendChild(el('div', { class: 'stat' }, [el('span', { class: 'stat-n', text: (n || 0).toLocaleString('en-US') }), el('span', { class: 'stat-label', text: label })]));
+		// Each total jumps to the card it counts (by the card's heading id).
+		[[s.watching, 'Watching', 'h-watching'], [s.episodesThisYear, `Episodes in ${MyTV.ctYear(now)}`, 'h-history'], [s.finished, 'Finished', 'h-finished'], [s.watchlist, 'Watchlist', 'h-watchlist']].forEach(([n, label, target]) => {
+			const stat = el('button', { type: 'button', class: 'stat', title: `Go to ${label}` }, [el('span', { class: 'stat-n', text: (n || 0).toLocaleString('en-US') }), el('span', { class: 'stat-label', text: label })]);
+			stat.addEventListener('click', () => {
+				const card = document.getElementById(target)?.closest('.card');
+				if (card) card.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+			});
+			stats.appendChild(stat);
 		});
 
 		// Watching, then the shows gone quiet for a year.
