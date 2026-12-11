@@ -20,9 +20,9 @@ import handler, { TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY
 import { TASKS_KEY as VIKINGS_TASKS_KEY, QUICKLINKS_KEY as VIKINGS_QUICKLINKS_KEY } from '../api/vikings.js';
 import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KEY } from '../api/bangers.js';
 import { createToken } from '../api/_lib/auth.mjs';
-import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
+import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
+import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -1048,9 +1048,51 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.ok(!html.includes('finished-pager') && !/PAGE_SIZE = \{[^}]*finished/.test(html), 'no pager for Finished');
   assert.equal(T.ctDate(new Date(Date.UTC(2027, 0, 1, 3)).toISOString()), '12/31/26', 'the tile date is the CT date');
   const books = readFileSync(new URL('../mybooks.html', import.meta.url), 'utf8');
-  for (const rule of ['.strip-wrap { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; }', '.strip-tiles > .tile { width: 4rem; }', '.strip-tiles > .tile { width: 2.75rem; }', '.strip-tiles { gap: 0.6rem; }', '.strip-tiles .tile-title { font-size: 0.7rem; }']) {
+  for (const rule of ['.strip-wrap { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; }', '.strip-tiles > .tile { width: 4.5rem; }', '.strip-tiles > .tile { width: 3.25rem; }', '.strip-tiles { gap: 0.6rem; }', '.strip-tiles .tile-title { font-size: 0.7rem; }']) {
     assert.ok(books.includes(rule) && html.includes(rule), `strip CSS in step with myBooks: ${rule}`);
   }
+}
+
+// ---- Ratings (Trakt 1–10 as stars out of five) -------------------------------------
+{
+  assert.equal(T.stars(10), '★★★★★');
+  assert.equal(T.stars(9), '★★★★½');
+  assert.equal(T.stars(1), '½');
+  assert.equal(T.stars(undefined), '');
+  assert.deepEqual(validateRating({ shows: [{ ids: { trakt: 5 }, rating: 7 }] }).value, { shows: [{ ids: { trakt: 5 }, rating: 7 }] });
+  for (const bad of [0, 11, 7.5, '7', null]) assert.ok(validateRating({ shows: [{ ids: { trakt: 5 }, rating: bad }] }).error, `rating ${bad} refused`);
+  assert.ok(validateRating({ shows: [{ ids: { trakt: 5 }, rating: 7 }, { ids: { trakt: 6 }, rating: 7 }] }).error, 'one show at a time');
+  // The model carries each show's rating on its row.
+  const rw = [wshow(1, { aired: 2, status: 'ended', eps: range(1, 1, 2, daysAgo(2)) })];
+  const m = buildShowsModel({ watched: rw, index: indexFrom(rw), ratings: [{ rating: 8, show: { ids: { trakt: 1 } } }], now: NOW });
+  assert.equal(m.finished[0].rating, 8);
+}
+{
+  // rateShow: one write, the cached rows patched; 0 clears through /sync/ratings/remove.
+  const t = await moveSetup({ '/sync/ratings': () => [201, { added: { shows: 1 }, not_found: { shows: [] } }], '/sync/ratings/remove': () => [200, { deleted: { shows: 1 }, not_found: { shows: [] } }] });
+  const before = t.calls.length;
+  const r = await rateShow({ ...t.ctx, show: 1, rating: 9 });
+  assert.deepEqual(t.writes.map((c) => [c.path, c.body]), [['/sync/ratings', { shows: [{ ids: { trakt: 1 }, rating: 9 }] }]]);
+  assert.equal(r.model.watching.find((x) => x.id === 1).rating, 9);
+  assert.ok(!rebuiltIn(t.calls, before), 'patched, not rebuilt');
+  assert.equal((await t.kv.get(SHOWS_CACHE_KEY)).watching.find((x) => x.id === 1).rating, 9, 'saved');
+  const c = await rateShow({ ...t.ctx, show: 1, rating: 0 });
+  assert.equal(t.writes[1].path, '/sync/ratings/remove');
+  assert.deepEqual(t.writes[1].body, { shows: [{ ids: { trakt: 1 } }] });
+  assert.ok(!('rating' in c.model.watching.find((x) => x.id === 1)), 'cleared');
+  for (const bad of [-1, 11, 4.5, '8']) await assert.rejects(rateShow({ ...t.ctx, show: 1, rating: bad }), (e) => e.status === 400);
+  const nf = await moveSetup({ '/sync/ratings': () => [201, { added: { shows: 0 }, not_found: { shows: [{ ids: { trakt: 1 } }] } }] });
+  await assert.rejects(rateShow({ ...nf.ctx, show: 1, rating: 6 }), (e) => e.status === 422);
+  const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
+  const actions = src.match(/TV_TRAKT_ACTIONS = \[([^\]]*)\]/)[1];
+  assert.ok(actions.includes("'rate'") && !actions.includes("'rating-add'") && !actions.includes("'rating-remove'"), 'rating writes only through rateShow');
+  // A failed ratings read leaves the stars off, not the page.
+  const lib = readFileSync(new URL('../api/_lib/tvshows.mjs', import.meta.url), 'utf8');
+  assert.ok(lib.includes("getAll(ctx, '/sync/ratings/shows').catch(() => [])"));
+  // The page: the stars line is a button only when logged in; one write at a time.
+  const rs = html.slice(html.indexOf('async function rateShow'), html.indexOf('async function rateShow') + 1200);
+  assert.ok(rs.includes('if (watchBusy !== null) return;') && (rs.match(/postTrakt\(/g) || []).length === 1);
+  assert.ok(!/<a [^>]*class: 'tile'/.test(html), 'no button inside a link: the tile is a div holding the link');
 }
 
 console.log('test-mytv: ok');

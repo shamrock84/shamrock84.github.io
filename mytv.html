@@ -231,11 +231,11 @@
 		.strip::-webkit-scrollbar { display: none; }
 		.strip > * { scroll-snap-align: start; flex: 0 0 auto; }
 		.strip > .card-note { flex: 1 1 auto; }
-		/* Finished's tiles are half the size they were (8rem, 5.5rem on phones) so
-		   more fit across; the text under them shrinks to match. Same in
-		   mybooks.html and mytv.html. */
+		/* Finished's tiles are about half the size they were (8rem, 5.5rem on
+		   phones) so more fit across: just wide enough that a 4½-star rating
+		   stays on one line. Same in mybooks.html and mytv.html. */
 		.strip-tiles { gap: 0.6rem; }
-		.strip-tiles > .tile { width: 4rem; }
+		.strip-tiles > .tile { width: 4.5rem; }
 		.strip-tiles .tile-title { font-size: 0.7rem; }
 		.strip-tiles .tile-meta { font-size: 0.65rem; }
 		.strip-tiles .tile .poster-empty { font-size: 0.55rem; padding: 0.25rem; }
@@ -259,7 +259,7 @@
 			.strip-btn:disabled { display: none; }
 			/* Phones: the tiles shrink by a third so more fit across. */
 			.strip-tiles { gap: 0.4rem; }
-			.strip-tiles > .tile { width: 2.75rem; }
+			.strip-tiles > .tile { width: 3.25rem; }
 			.strip-tiles .tile-title { font-size: 0.6rem; }
 			.strip-tiles .tile-meta { font-size: 0.55rem; }
 			.strip-tiles .tile .poster-empty { font-size: 0.45rem; padding: 0.15rem; }
@@ -268,8 +268,29 @@
 		.tile .poster { width: 100%; height: auto; aspect-ratio: 2 / 3; border-radius: 6px; }
 		.tile .poster-empty { font-size: 0.75rem; padding: 0.4rem; }
 		.tile-title { font-size: 0.8rem; font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-		.tile:hover .tile-title { color: var(--accent); text-decoration: underline; }
 		.tile-meta { font-size: 0.8rem; color: var(--muted); }
+		.tile-link { display: flex; flex-direction: column; gap: 0.3rem; text-decoration: none; color: inherit; }
+		.tile-link:hover .tile-title { color: var(--accent); text-decoration: underline; }
+		/* A rating is one line under the title, never broken (the date goes below
+		   it); the tiles are sized so 4½ stars fit (mybooks.html, the same). */
+		.stars { color: var(--gold-chip-text); font-weight: 600; letter-spacing: 0.02em; white-space: nowrap; }
+		.rate-btn { border: none; background: none; padding: 0; font: inherit; text-align: left; cursor: pointer; color: var(--muted); white-space: nowrap; }
+		.rate-btn:hover .stars, .rate-btn:hover { color: var(--accent); }
+		.rate-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		/* The rating bar under Finished: five stars, each two buttons (a half and
+		   a whole), on Trakt's 1–10 scale. */
+		.rate-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.8rem; padding: 0.6rem 0.8rem; border-radius: 10px; background: var(--chip-bg); }
+		.rate-bar-title { font-size: 0.85rem; font-weight: 600; }
+		.rate-stars { display: inline-flex; gap: 0.15rem; }
+		.rate-star { position: relative; display: inline-block; font-size: 1.9rem; line-height: 1; color: var(--border); }
+		.rate-star.full { color: var(--gold); }
+		.rate-star.half { background: linear-gradient(90deg, var(--gold) 50%, var(--border) 50%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+		.rate-half { position: absolute; top: 0; bottom: 0; width: 50%; border: none; background: none; padding: 0; cursor: pointer; }
+		.rate-half:first-child { left: 0; }
+		.rate-half:last-child { right: 0; }
+		.rate-half:disabled { cursor: default; }
+		.rate-half:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+		.rate-bar .add-btn { padding: 0.3rem 0.7rem; }
 
 		/* History: the chart, the recent list on the right; they stack on a phone. */
 		.history-split { display: flex; gap: 1.5rem; align-items: stretch; }
@@ -525,6 +546,7 @@
 					<div class="strip strip-tiles" id="finished"></div>
 					<button type="button" class="strip-btn" data-strip="finished" data-dir="1" aria-label="Later in the list" disabled>›</button>
 				</div>
+				<div id="rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a show"></div>
 			</section>
 
 			<div class="row row-even">
@@ -701,6 +723,12 @@ var MyTV = (function () {
 	// S01E05; specials are S00.
 	function epCode(season, number) { return 'S' + two(season) + 'E' + two(number); }
 	function plural(n, word) { return n.toLocaleString('en-US') + ' ' + word + (n === 1 ? '' : 's'); }
+	// A Trakt rating (whole 1–10) as stars out of five: 9 is "★★★★½" (myBooks' look).
+	function stars(rating) {
+		if (!(rating >= 1)) return '';
+		var full = Math.floor(rating / 2);
+		return '★'.repeat(full) + (rating % 2 ? '½' : '');
+	}
 	function timeAgo(iso, now) {
 		var t = Date.parse(iso);
 		if (!iso || isNaN(t)) return '';
@@ -790,7 +818,7 @@ var MyTV = (function () {
 	}
 
 	return { parseCsv: parseCsv, watchedKeys: watchedKeys, planImport: planImport, chunks: chunks, backupFrom: backupFrom, BACKUP_FILES: BACKUP_FILES, hasMorePages: hasMorePages, pagedPath: pagedPath, notFoundNames: notFoundNames,
-		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, ctDate: ctDate, TIME_ZONE: TIME_ZONE };
+		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, ctDate: ctDate, stars: stars, TIME_ZONE: TIME_ZONE };
 })();
 </script>
 
@@ -1977,6 +2005,64 @@ var MyTV = (function () {
 
 	function meta2(text) { return text ? el('span', { class: 'tile-meta', text }) : null; }
 
+	// ---- Ratings: stars under each Finished tile ---------------------------
+	// Trakt's 1–10 shown as stars out of five (MyTV.stars). Logged in, the
+	// stars line is a button that opens the rating bar under the strip:
+	// five stars, each a half (odd) and a whole (even) button, plus Clear.
+	// One write at a time (watchBusy), patched into the cached model.
+	let rating = null;              // the show being rated: { id, title }
+	function starsLine(r) {
+		const shown = r.rating ? el('span', { class: 'stars', 'aria-label': `${r.rating / 2} stars`, text: MyTV.stars(r.rating) }) : document.createTextNode(isLoggedIn() ? 'Rate' : 'unrated');
+		if (!isLoggedIn()) return el('span', { class: 'tile-meta' }, [shown]);
+		const btn = el('button', { type: 'button', class: 'rate-btn tile-meta', title: r.rating ? 'Change your rating' : 'Rate this show', 'aria-label': `Rate ${r.title}` }, [shown]);
+		btn.addEventListener('click', () => { rating = rating && rating.id === r.id ? null : { id: r.id, title: r.title }; renderRateBar(); });
+		return btn;
+	}
+	function renderRateBar() {
+		const bar = document.getElementById('rate-bar');
+		const row = rating && shows && shows.finished.find((x) => x.id === rating.id);
+		bar.textContent = '';
+		bar.classList.toggle('hidden', !row || !isLoggedIn());
+		if (!row || !isLoggedIn()) { rating = null; return; }
+		const busy = watchBusy !== null;
+		const current = row.rating || 0;
+		const starsBox = el('span', { class: 'rate-stars' });
+		for (let k = 1; k <= 5; k++) {
+			const star = el('span', { class: `rate-star${current >= 2 * k ? ' full' : current === 2 * k - 1 ? ' half' : ''}`, text: '★' });
+			for (const v of [2 * k - 1, 2 * k]) {
+				const half = el('button', { type: 'button', class: 'rate-half', 'aria-label': `${v / 2} stars`, title: `${v / 2} stars`, 'aria-pressed': String(current === v) });
+				half.disabled = busy;
+				half.addEventListener('click', () => rateShow(row, v));
+				star.appendChild(half);
+			}
+			starsBox.appendChild(star);
+		}
+		const clear = el('button', { type: 'button', class: 'add-btn secondary', text: 'Clear' });
+		clear.disabled = busy || !current;
+		clear.addEventListener('click', () => rateShow(row, 0));
+		const done = el('button', { type: 'button', class: 'add-btn secondary', text: 'Done' });
+		done.addEventListener('click', () => { rating = null; renderRateBar(); });
+		bar.append(el('span', { class: 'rate-bar-title', text: `Rate ${row.title}` }), starsBox, clear, done);
+	}
+	async function rateShow(row, value) {
+		if (watchBusy !== null) return;
+		watchBusy = `rate:${row.id}`;
+		setStatus(value ? `Rating ${row.title} ${value / 2} stars…` : `Clearing your rating of ${row.title}…`);
+		renderShows();
+		try {
+			const r = await postTrakt({ action: 'rate', show: row.id, rating: value });
+			if (!isLoggedIn()) return;
+			shows = r.model;
+			watchBusy = null;
+			renderShows();
+			setStatus(value ? `Rated ${row.title} ${MyTV.stars(value)}.` : `Cleared your rating of ${row.title}.`, 'ok');
+		} catch (err) {
+			watchBusy = null;
+			renderShows();
+			setStatus(`Couldn't rate ${row.title}: ${err.message}`, 'error');
+		}
+	}
+
 	// The sideways row (Finished; mybooks.html's updateStrip, kept in step).
 	// An arrow moves one row-width (snapping lands it on a tile's edge); each
 	// arrow greys out at its end, and both hide when everything fits. Posters
@@ -2238,12 +2324,12 @@ var MyTV = (function () {
 		fin.dataset.key = finKey;
 		fin.textContent = '';
 		shows.finished.forEach((r) => {
-			const tile = el('a', { class: 'tile', href: MyTV.traktUrl(r), target: '_blank', rel: 'noopener', title: `${r.title}${r.year ? ` (${r.year})` : ''}` });
-			tile.append(poster(r), el('span', { class: 'tile-title', text: r.title }), meta2(r.lastWatched ? MyTV.ctDate(r.lastWatched) : (r.year ? String(r.year) : '')));
-			fin.appendChild(tile);
+			const link = el('a', { class: 'tile-link', href: MyTV.traktUrl(r), target: '_blank', rel: 'noopener', title: `${r.title}${r.year ? ` (${r.year})` : ''}` }, [poster(r), el('span', { class: 'tile-title', text: r.title })]);
+			fin.appendChild(el('div', { class: 'tile' }, [link, starsLine(r), meta2(r.lastWatched ? MyTV.ctDate(r.lastWatched) : (r.year ? String(r.year) : ''))]));
 		});
 		emptyNote(fin, 'No finished shows yet.');
 		placeStrip('finished', keepLeft);
+		renderRateBar();
 		document.getElementById('finished-note').textContent = shows.finished.length ? MyTV.plural(shows.finished.length, 'show') : '';
 
 		fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : ''));

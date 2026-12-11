@@ -50,7 +50,8 @@
 // posters), and { action: 'watchlist', show } its "+ Watchlist"; its
 // "✓ S01E01" is `watched`. A ✓ on a show on the watchlist sends `unlist: true`
 // (it leaves the watchlist; its Undo sends `relist: true`).
-// { action: 'restore-show', show } is the Dropped card's Restore.
+// { action: 'restore-show', show } is the Dropped card's Restore, and
+// { action: 'rate', show, rating } a show's stars (Trakt's 1–10; 0 clears).
 // { action: 'watchlist-clear-started', dryRun? } takes every show with a play
 // off the watchlist (a one-off, scripts/clear-watchlist-started.mjs); it only
 // lists them unless dryRun is false.
@@ -95,7 +96,7 @@ import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLi
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
 import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
-import { loadShows, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
+import { loadShows, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
@@ -405,7 +406,7 @@ async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
 
 // myTV → Trakt (api/_lib/trakt.mjs). POST only and login-gated, like the
 // Hardcover calls; the store holds the link (no store, no Trakt).
-const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'restore-show', 'watchlist-clear-started', 'history-add', 'watchlist-add', 'drop'];
+const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'restore-show', 'rate', 'watchlist-clear-started', 'history-add', 'watchlist-add', 'drop'];
 async function handleTvTrakt(req, res, fetchFn) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'tvtrakt is POST only.' });
@@ -455,6 +456,8 @@ async function handleTvTrakt(req, res, fetchFn) {
     else if (action === 'unwatched') res.status(200).json(await unmarkWatched({ ...ctx, show: req.body.show, season: req.body.season, number: req.body.number, historyId: req.body.historyId, relist: req.body.relist === true }));
     // One-off cleanup (scripts/clear-watchlist-started.mjs): lists unless dryRun is a literal false.
     else if (action === 'watchlist-clear-started') res.status(200).json(await clearStartedFromWatchlist({ ...ctx, dryRun: req.body.dryRun !== false }));
+    // A show's star rating, 1–10 on Trakt's scale, 0 to clear (tvshows.mjs rateShow).
+    else if (action === 'rate') res.status(200).json(await rateShow({ ...ctx, show: req.body.show, rating: req.body.rating }));
     // The Dropped card's Restore (tvshows.mjs restoreShow).
     else if (action === 'restore-show') res.status(200).json(await restoreShow({ ...ctx, show: req.body.show }));
     // The Shows tab's search and its "+ Watchlist" (which patches the cache).

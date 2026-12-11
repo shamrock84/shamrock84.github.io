@@ -190,7 +190,8 @@ export async function unlink({ kv, fetchFn, clientId }) {
 // drop), the Shows tab's watched button and its Undo (history-add,
 // history-remove, plus watchlist-remove/-add when the show was on the
 // watchlist; api/_lib/tvshows.mjs markWatched/unmarkWatched), and its
-// Restore (undrop; tvshows.mjs restoreShow). Only the import's three are
+// Restore (undrop; tvshows.mjs restoreShow), plus a show's star rating
+// (rating-add / rating-remove; tvshows.mjs rateShow). Only the import's three are
 // callable raw through api/fam.js; the rest go through tvshows.mjs. The Trakt body is rebuilt from the validated values only,
 // never passed through. Trakt allows about one write a second per user, so
 // callers send them one at a time, spaced.
@@ -261,6 +262,16 @@ export function validateShowIds(body) {
   return { value: { shows: out } };
 }
 
+// { shows: [{ ids: { trakt }, rating }] }: one show's rating, a whole number
+// 1–10 (Trakt's scale; the page shows it as 0.5–5 stars).
+export function validateRating(body) {
+  const sh = body && Array.isArray(body.shows) && body.shows.length === 1 ? body.shows[0] : null;
+  const id = sh && sh.ids && sh.ids.trakt;
+  if (!isId(id)) return { error: 'One show, with ids.trakt a positive whole number.' };
+  if (!(Number.isInteger(sh.rating) && sh.rating >= 1 && sh.rating <= 10)) return { error: 'rating must be a whole number from 1 to 10.' };
+  return { value: { shows: [{ ids: { trakt: id }, rating: sh.rating }] } };
+}
+
 // { ids: [historyId] }: the Shows tab's Undo. One play, by the history id
 // Trakt gave it, never by episode: removing by episode would erase every
 // play of it, rewatches included.
@@ -274,11 +285,13 @@ const WRITE_PATHS = {
   'history-add': '/sync/history', 'history-remove': '/sync/history/remove',
   'watchlist-add': '/sync/watchlist', 'watchlist-remove': '/sync/watchlist/remove',
   drop: '/users/hidden/dropped', undrop: '/users/hidden/dropped/remove',
+  'rating-add': '/sync/ratings', 'rating-remove': '/sync/ratings/remove',
 };
 const VALIDATORS = {
   'history-add': validateHistoryAdd, 'history-remove': validateHistoryIds,
   'watchlist-add': validateShowIds, 'watchlist-remove': validateShowIds,
   drop: validateShowIds, undrop: validateShowIds,
+  'rating-add': validateRating, 'rating-remove': validateShowIds,
 };
 
 export async function traktWrite({ kv, fetchFn, clientId, action, body, now = Date.now() }) {

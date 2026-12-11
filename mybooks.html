@@ -336,11 +336,12 @@
 		.strip::-webkit-scrollbar { display: none; }
 		.strip > * { scroll-snap-align: start; flex: 0 0 auto; }
 		.strip > .empty { flex: 1 1 auto; }
-		/* Finished's tiles are half the size they were (8rem, 5.5rem on phones) so
-		   more fit across; the text under them shrinks to match. Same in
+		/* Finished's tiles are about half the size they were (8rem, 5.5rem on
+		   phones) so more fit across: just wide enough that a 4½-star rating
+		   stays on one line (the date goes on the line below). Same in
 		   mybooks.html and mytv.html. */
 		.strip-tiles { gap: 0.6rem; }
-		.strip-tiles > .tile { width: 4rem; }
+		.strip-tiles > .tile { width: 4.5rem; }
 		.strip-tiles .tile-title { font-size: 0.7rem; }
 		.strip-tiles .book-meta { font-size: 0.65rem; }
 		.strip-tiles .tile .cover-empty { font-size: 0.55rem; padding: 0.25rem; }
@@ -373,12 +374,12 @@
 		/* Phones: Finished's tiles shrink by a third so more fit across. */
 		@media (max-width: 40rem) {
 			.strip-tiles { gap: 0.4rem; }
-			.strip-tiles > .tile { width: 2.75rem; }
+			.strip-tiles > .tile { width: 3.25rem; }
 			.strip-tiles .tile-title { font-size: 0.6rem; }
 			.strip-tiles .book-meta { font-size: 0.55rem; }
 			.strip-tiles .tile .cover-empty { font-size: 0.45rem; padding: 0.15rem; }
 		}
-		.stars { color: var(--gold-chip-text); font-weight: 600; letter-spacing: 0.02em; }
+		.stars { color: var(--gold-chip-text); font-weight: 600; letter-spacing: 0.02em; white-space: nowrap; }
 
 		.review { display: flex; gap: 0.9rem; padding: 1rem; border: 1px solid var(--row-line); border-radius: 10px; }
 		.review p { margin: 0; font-size: 0.9rem; line-height: 1.5; white-space: pre-line; }
@@ -1411,10 +1412,12 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			return el(url ? 'a' : 'div', { class: 'tile', href: url, target: url ? '_blank' : null, rel: url ? 'noopener' : null }, [
 				cover(b, ''),
 				el('span', { class: 'tile-title', text: b.title }),
+				// The rating on its own line and the date below it: at this tile
+				// width the two don't fit on one line (see .strip-tiles).
 				el('span', { class: 'book-meta' }, [
 					b.rating != null ? el('span', { class: 'stars', 'aria-label': b.rating + ' stars', text: M.stars(b.rating) }) : 'unrated',
-					when ? ' · ' + when : '',
 				]),
+				when ? el('span', { class: 'book-meta', text: when }) : null,
 			]);
 		}), 'No finished books yet.');
 		resetStrip('finished');
