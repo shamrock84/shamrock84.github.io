@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
+import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -931,6 +931,27 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   const mw = html.slice(html.indexOf('async function markWatched'), html.indexOf('function undoButton'));
   assert.ok(mw.includes('const unlist = !!(shows && shows.watchlist && shows.watchlist.some((r) => r.id === row.id));'));
   assert.ok(mw.includes('...ep, unlist });') && mw.includes('relist: !!r.unlisted'));
+}
+{
+  // One-off cleanup: every watchlist show with a play leaves it; dry run only lists.
+  const listed = [{ listed_at: daysAgo(40), show: { title: 'The Bear', ids: { trakt: 1 }, aired_episodes: 10 } }, { listed_at: daysAgo(5), show: { title: 'Unstarted', ids: { trakt: 9 }, aired_episodes: 4 } }];
+  let removed = false;
+  const t = await moveSetup({ '/sync/watchlist/remove': (b) => { removed = true; return [200, { deleted: { shows: b.shows.length }, not_found: { shows: [] } }]; } });
+  const f = t.ctx.fetchFn;
+  const fetchFn = (url, init) => (init.method !== 'POST' && url.includes('/sync/watchlist/shows')
+    ? Promise.resolve({ status: 200, text: async () => JSON.stringify(removed ? listed.slice(1) : listed), headers: new Map() }) : f(url, init));
+  const dry = await clearStartedFromWatchlist({ ...t.ctx, fetchFn });
+  assert.equal(dry.dryRun, true, 'a dry run by default');
+  assert.deepEqual(plain(dry.started), [{ id: 1, title: 'The Bear', list: 'watching' }]);
+  assert.equal(t.writes.length, 0, 'a dry run writes nothing');
+  const real = await clearStartedFromWatchlist({ ...t.ctx, fetchFn, dryRun: false });
+  assert.deepEqual(t.writes.map((c) => [c.path, c.body]), [['/sync/watchlist/remove', { shows: [{ ids: { trakt: 1 } }] }]], 'one write, started shows only');
+  assert.equal(real.deleted, 1);
+  assert.equal(real.watchlistAfter, 1, 'rebuilt from Trakt afterwards');
+  const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
+  assert.ok(src.includes('dryRun: req.body.dryRun !== false'), 'the endpoint only writes on a literal false');
+  const wf = readFileSync(new URL('../.github/workflows/clear-watchlist-started.yml', import.meta.url), 'utf8');
+  assert.ok(!/schedule:/.test(wf) && /workflow_dispatch:/.test(wf), 'manual only');
 }
 {
   // Only the import's writes are raw; the new ones go through tvshows.mjs.
