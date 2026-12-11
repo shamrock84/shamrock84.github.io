@@ -218,13 +218,51 @@
 		.day-label { margin: 0 0 0.2rem; font-size: 0.78rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 
 		/* Finished: a grid of poster tiles. */
-		.tile-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: 0.8rem; }
+		/* Finished: one row that scrolls sideways, with ‹ › at the sides to move
+		   a page at a time (updateStrip). Ported from mybooks.html's Finished
+		   strip; keep the two in step. Swiping and trackpads scroll it too; each
+		   tile snaps to the left edge. The arrows sit in their own columns on a
+		   wide screen and float over the row's edges on a phone. */
+		.strip-wrap { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; }
+		.strip {
+			display: flex; gap: 1rem; overflow-x: auto; scroll-snap-type: x mandatory; scroll-behavior: smooth;
+			overscroll-behavior-x: contain; scrollbar-width: none; padding-bottom: 2px;
+		}
+		.strip::-webkit-scrollbar { display: none; }
+		.strip > * { scroll-snap-align: start; flex: 0 0 auto; }
+		.strip > .card-note { flex: 1 1 auto; }
+		.strip-tiles > .tile { width: 8rem; }
+		.strip-btn {
+			width: 2.5rem; height: 2.5rem; border-radius: 50%; border: 1px solid var(--border);
+			background: var(--card-bg); color: var(--text); font: inherit; font-size: 1.3rem; line-height: 1; cursor: pointer;
+			display: inline-flex; align-items: center; justify-content: center; padding: 0 0 0.15rem;
+		}
+		.strip-btn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+		.strip-btn:disabled { opacity: 0.3; cursor: default; }
+		.strip-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		/* Everything fits: no arrows, and no empty columns indenting the row. */
+		.strip-wrap.no-scroll { grid-template-columns: minmax(0, 1fr); }
+		.strip-wrap.no-scroll .strip-btn { display: none; }
+		@media (max-width: 40rem) {
+			.strip-wrap { grid-template-columns: minmax(0, 1fr); position: relative; }
+			.strip-wrap .strip { grid-column: 1; grid-row: 1; }
+			.strip-btn { position: absolute; top: 50%; transform: translateY(-50%); z-index: 1; width: 2.25rem; height: 2.25rem; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); }
+			.strip-btn[data-dir="-1"] { left: -0.4rem; }
+			.strip-btn[data-dir="1"] { right: -0.4rem; }
+			.strip-btn:disabled { display: none; }
+			/* Phones: the tiles shrink by a third so more fit across. */
+			.strip-tiles { gap: 0.6rem; }
+			.strip-tiles > .tile { width: 5.5rem; }
+			.strip-tiles .tile-title { font-size: 0.75rem; }
+			.strip-tiles .tile-meta { font-size: 0.7rem; }
+			.strip-tiles .poster-empty { font-size: 0.6rem; padding: 0.3rem; }
+		}
 		.tile { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; text-decoration: none; color: var(--text); }
 		.tile .poster { width: 100%; height: auto; aspect-ratio: 2 / 3; border-radius: 6px; }
 		.tile .poster-empty { font-size: 0.75rem; padding: 0.4rem; }
 		.tile-title { font-size: 0.8rem; font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 		.tile:hover .tile-title { color: var(--accent); text-decoration: underline; }
-		@media (max-width: 40rem) { .tile-grid { grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr)); gap: 0.6rem; } }
+		.tile-meta { font-size: 0.8rem; color: var(--muted); }
 
 		/* History: the chart, the recent list on the right; they stack on a phone. */
 		.history-split { display: flex; gap: 1.5rem; align-items: stretch; }
@@ -475,8 +513,11 @@
 
 			<section class="card" aria-labelledby="h-finished">
 				<div class="card-head"><h2 class="card-heading" id="h-finished">Finished</h2><span class="card-note" id="finished-note"></span></div>
-				<div id="finished" class="tile-grid"></div>
-				<div class="pager hidden" id="finished-pager"></div>
+				<div class="strip-wrap">
+					<button type="button" class="strip-btn" data-strip="finished" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
+					<div class="strip strip-tiles" id="finished"></div>
+					<button type="button" class="strip-btn" data-strip="finished" data-dir="1" aria-label="Later in the list" disabled>›</button>
+				</div>
 			</section>
 
 			<div class="row row-even">
@@ -683,6 +724,8 @@ var MyTV = (function () {
 		if (weekday) o.weekday = 'short';
 		return new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', o);
 	}
+	// "Dec 9, 2026": a time's CT date.
+	function ctDate(iso) { return new Date(iso).toLocaleDateString('en-US', { timeZone: TIME_ZONE, month: 'short', day: 'numeric', year: 'numeric' }); }
 	// An air time, "8:00 PM CT".
 	function ctTime(iso) { return new Date(iso).toLocaleTimeString('en-US', { timeZone: TIME_ZONE, hour: 'numeric', minute: '2-digit' }) + ' CT'; }
 	// "Today", "Tomorrow", else "Thu, Dec 11".
@@ -740,7 +783,7 @@ var MyTV = (function () {
 	}
 
 	return { parseCsv: parseCsv, watchedKeys: watchedKeys, planImport: planImport, chunks: chunks, backupFrom: backupFrom, BACKUP_FILES: BACKUP_FILES, hasMorePages: hasMorePages, pagedPath: pagedPath, notFoundNames: notFoundNames,
-		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, TIME_ZONE: TIME_ZONE };
+		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, ctDate: ctDate, TIME_ZONE: TIME_ZONE };
 })();
 </script>
 
@@ -1720,9 +1763,9 @@ var MyTV = (function () {
 	let showsState = 'idle';   // idle | loading | ready | error
 	let showsError = '';
 	let showsToken = 0;        // a stale answer (after logout, or a newer load) is dropped
-	const showsPage = { watching: 0, upcoming: 0, finished: 0, watchlist: 0, dropped: 0 };
+	const showsPage = { watching: 0, upcoming: 0, watchlist: 0, dropped: 0 };
 	const showsOpen = { stalled: false, caughtUp: false };
-	const PAGE_SIZE = { watching: 6, finished: 24, watchlist: 5, dropped: 5 };
+	const PAGE_SIZE = { watching: 6, watchlist: 5, dropped: 5 };
 	// The watched button. One write at a time: each patches the server's cached
 	// model, and two at once would each patch the copy from before the other.
 	// A show whose write went unanswered stays locked until the next load:
@@ -1923,6 +1966,38 @@ var MyTV = (function () {
 			renderShows();
 			setStatus(`Couldn't restore ${row.title}: ${err.message}`, 'error');
 		}
+	}
+
+	function meta2(text) { return text ? el('span', { class: 'tile-meta', text }) : null; }
+
+	// The sideways row (Finished; mybooks.html's updateStrip, kept in step).
+	// An arrow moves one row-width (snapping lands it on a tile's edge); each
+	// arrow greys out at its end, and both hide when everything fits. Posters
+	// are lazy images, so only the ones scrolled into view load. Each render
+	// starts the row at its beginning.
+	function updateStrip(id) {
+		const track = document.getElementById(id), wrap = track.parentNode;
+		const max = track.scrollWidth - track.clientWidth;
+		wrap.classList.toggle('no-scroll', max <= 1);
+		wrap.querySelectorAll('.strip-btn').forEach((btn) => {
+			btn.disabled = btn.getAttribute('data-dir') === '-1' ? track.scrollLeft <= 1 : track.scrollLeft >= max - 1;
+		});
+	}
+	// Put the row back at `left` without the smooth scroll (0 = its start).
+	function placeStrip(id, left) {
+		const track = document.getElementById(id);
+		track.style.scrollBehavior = 'auto';
+		track.scrollLeft = left;
+		track.style.scrollBehavior = '';
+		updateStrip(id);
+	}
+	{
+		const track = document.getElementById('finished');
+		track.addEventListener('scroll', () => updateStrip('finished'), { passive: true });
+		document.querySelectorAll('.strip-btn[data-strip="finished"]').forEach((btn) => {
+			btn.addEventListener('click', () => track.scrollBy({ left: Number(btn.getAttribute('data-dir')) * track.clientWidth, behavior: 'smooth' }));
+		});
+		window.addEventListener('resize', () => updateStrip('finished'));
 	}
 
 	// A page of a list and its ‹ 1–6 of 20 › pager.
@@ -2146,12 +2221,22 @@ var MyTV = (function () {
 		renderHistory(shows.history, now);
 		renderSearch();
 
-		fillPaged('finished', shows.finished, (r) => {
+		// Finished: every show in one sideways row, last finished first, each
+		// with the date of its last watch (CT).
+		// Re-rendering keeps where the row was scrolled to (a ✓ elsewhere
+		// re-renders the page) unless the shows in it changed.
+		const fin = document.getElementById('finished');
+		const finKey = shows.finished.map((r) => r.id).join(',');
+		const keepLeft = finKey === fin.dataset.key ? fin.scrollLeft : 0;
+		fin.dataset.key = finKey;
+		fin.textContent = '';
+		shows.finished.forEach((r) => {
 			const tile = el('a', { class: 'tile', href: MyTV.traktUrl(r), target: '_blank', rel: 'noopener', title: `${r.title}${r.year ? ` (${r.year})` : ''}` });
-			tile.append(poster(r), el('span', { class: 'tile-title', text: r.title }));
-			return tile;
+			tile.append(poster(r), el('span', { class: 'tile-title', text: r.title }), meta2(r.lastWatched ? MyTV.ctDate(r.lastWatched) : (r.year ? String(r.year) : '')));
+			fin.appendChild(tile);
 		});
-		emptyNote(document.getElementById('finished'), 'No finished shows yet.');
+		emptyNote(fin, 'No finished shows yet.');
+		placeStrip('finished', keepLeft);
 		document.getElementById('finished-note').textContent = shows.finished.length ? MyTV.plural(shows.finished.length, 'show') : '';
 
 		fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : ''));
