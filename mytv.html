@@ -231,7 +231,14 @@
 		.strip::-webkit-scrollbar { display: none; }
 		.strip > * { scroll-snap-align: start; flex: 0 0 auto; }
 		.strip > .card-note { flex: 1 1 auto; }
-		.strip-tiles > .tile { width: 8rem; }
+		/* Finished's tiles are half the size they were (8rem, 5.5rem on phones) so
+		   more fit across; the text under them shrinks to match. Same in
+		   mybooks.html and mytv.html. */
+		.strip-tiles { gap: 0.6rem; }
+		.strip-tiles > .tile { width: 4rem; }
+		.strip-tiles .tile-title { font-size: 0.7rem; }
+		.strip-tiles .tile-meta { font-size: 0.65rem; }
+		.strip-tiles .tile .poster-empty { font-size: 0.55rem; padding: 0.25rem; }
 		.strip-btn {
 			width: 2.5rem; height: 2.5rem; border-radius: 50%; border: 1px solid var(--border);
 			background: var(--card-bg); color: var(--text); font: inherit; font-size: 1.3rem; line-height: 1; cursor: pointer;
@@ -251,11 +258,11 @@
 			.strip-btn[data-dir="1"] { right: -0.4rem; }
 			.strip-btn:disabled { display: none; }
 			/* Phones: the tiles shrink by a third so more fit across. */
-			.strip-tiles { gap: 0.6rem; }
-			.strip-tiles > .tile { width: 5.5rem; }
-			.strip-tiles .tile-title { font-size: 0.75rem; }
-			.strip-tiles .tile-meta { font-size: 0.7rem; }
-			.strip-tiles .poster-empty { font-size: 0.6rem; padding: 0.3rem; }
+			.strip-tiles { gap: 0.4rem; }
+			.strip-tiles > .tile { width: 2.75rem; }
+			.strip-tiles .tile-title { font-size: 0.6rem; }
+			.strip-tiles .tile-meta { font-size: 0.55rem; }
+			.strip-tiles .tile .poster-empty { font-size: 0.45rem; padding: 0.15rem; }
 		}
 		.tile { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; text-decoration: none; color: var(--text); }
 		.tile .poster { width: 100%; height: auto; aspect-ratio: 2 / 3; border-radius: 6px; }
@@ -724,8 +731,8 @@ var MyTV = (function () {
 		if (weekday) o.weekday = 'short';
 		return new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', o);
 	}
-	// "Dec 9, 2026": a time's CT date.
-	function ctDate(iso) { return new Date(iso).toLocaleDateString('en-US', { timeZone: TIME_ZONE, month: 'short', day: 'numeric', year: 'numeric' }); }
+	// "12/09/26": a time's CT date, short enough for a Finished tile (myBooks' format).
+	function ctDate(iso) { return new Date(iso).toLocaleDateString('en-US', { timeZone: TIME_ZONE, month: '2-digit', day: '2-digit', year: '2-digit' }); }
 	// An air time, "8:00 PM CT".
 	function ctTime(iso) { return new Date(iso).toLocaleTimeString('en-US', { timeZone: TIME_ZONE, hour: 'numeric', minute: '2-digit' }) + ' CT'; }
 	// "Today", "Tomorrow", else "Thu, Dec 11".

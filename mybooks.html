@@ -336,7 +336,14 @@
 		.strip::-webkit-scrollbar { display: none; }
 		.strip > * { scroll-snap-align: start; flex: 0 0 auto; }
 		.strip > .empty { flex: 1 1 auto; }
-		.strip-tiles > .tile { width: 8rem; }
+		/* Finished's tiles are half the size they were (8rem, 5.5rem on phones) so
+		   more fit across; the text under them shrinks to match. Same in
+		   mybooks.html and mytv.html. */
+		.strip-tiles { gap: 0.6rem; }
+		.strip-tiles > .tile { width: 4rem; }
+		.strip-tiles .tile-title { font-size: 0.7rem; }
+		.strip-tiles .book-meta { font-size: 0.65rem; }
+		.strip-tiles .tile .cover-empty { font-size: 0.55rem; padding: 0.25rem; }
 		.strip-reviews > .review { width: 26rem; max-width: 85%; }
 		.strip-btn {
 			width: 2.5rem; height: 2.5rem; border-radius: 50%; border: 1px solid var(--border);
@@ -365,11 +372,11 @@
 		.tile:hover .tile-title { color: var(--accent); text-decoration: underline; }
 		/* Phones: Finished's tiles shrink by a third so more fit across. */
 		@media (max-width: 40rem) {
-			.strip-tiles { gap: 0.6rem; }
-			.strip-tiles > .tile { width: 5.5rem; }
-			.strip-tiles .tile-title { font-size: 0.75rem; }
-			.strip-tiles .book-meta { font-size: 0.7rem; }
-			.strip-tiles .cover-empty { font-size: 0.6rem; padding: 0.3rem; }
+			.strip-tiles { gap: 0.4rem; }
+			.strip-tiles > .tile { width: 2.75rem; }
+			.strip-tiles .tile-title { font-size: 0.6rem; }
+			.strip-tiles .book-meta { font-size: 0.55rem; }
+			.strip-tiles .tile .cover-empty { font-size: 0.45rem; padding: 0.15rem; }
 		}
 		.stars { color: var(--gold-chip-text); font-weight: 600; letter-spacing: 0.02em; }
 
