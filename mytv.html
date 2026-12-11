@@ -1789,7 +1789,7 @@ var MyTV = (function () {
 		return card;
 	}
 
-	// Admin: Trakt first (setup), then Tasks and Quick Links as on the other sites.
+	// Admin: Tasks and Quick Links as on the other sites, then Trakt (setup) last.
 	function adminView() {
 		traktCardEl = buildTraktCard();
 		if (trakt.phase !== 'linking') loadTraktStatus();
@@ -1798,7 +1798,7 @@ var MyTV = (function () {
 		qlDraft = null; // a fresh copy of what is saved each time the tab opens
 		qlErrors = [];
 		qlCardEl = buildQuickLinksCard();
-		return [traktCardEl, tasksCardEl, qlCardEl];
+		return [tasksCardEl, qlCardEl, traktCardEl];
 	}
 
 	// Coming back to the page (switching apps on a phone or iPad, or restoring
