@@ -199,6 +199,12 @@
 		.add-btn:focus-visible, .search-form button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 		#search-results { margin-top: 0.6rem; }
 		#search-results:empty { margin-top: 0; }
+		.row-actions { flex: none; display: flex; align-items: center; gap: 0.5rem; }
+		/* Drop is quiet on purpose: it sits beside ✓ and shouldn't compete with it. */
+		.drop-btn { border: none; background: none; padding: 0.2rem 0.1rem; font: inherit; font-size: 0.75rem; font-weight: 600; color: var(--muted); cursor: pointer; }
+		.drop-btn:hover:not(:disabled), .drop-btn:focus-visible { color: var(--ir-text); }
+		.drop-btn:disabled { opacity: 0.4; cursor: default; }
+		.drop-btn.busy { animation: watch-pulse 0.9s ease-in-out infinite; }
 		.result-actions { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem; }
 		.lib-chip { font-size: 0.72rem; font-weight: 600; padding: 0.15rem 0.5rem; border-radius: 999px; background: var(--chip-bg); color: var(--accent); white-space: nowrap; }
 		.show-overview { font-size: 0.78rem; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
@@ -1775,7 +1781,8 @@ var MyTV = (function () {
 		b.appendChild(fill);
 		return b;
 	}
-	function progressText(row) { return row.aired ? `${row.watched.toLocaleString('en-US')} of ${MyTV.plural(row.aired, 'episode')}` : ''; }
+	// Watchlist rows have an episode count but no watched count (not started).
+	function progressText(row) { return !row.aired ? '' : row.watched == null ? MyTV.plural(row.aired, 'episode') : `${row.watched.toLocaleString('en-US')} of ${MyTV.plural(row.aired, 'episode')}`; }
 	function showRow(row, lines, trailing) {
 		return el('div', { class: 'show-row' }, [poster(row, 'poster-sm'), el('div', { class: 'show-main' }, [showLink(row), ...lines.filter(Boolean)]), trailing || null]);
 	}
@@ -1793,7 +1800,8 @@ var MyTV = (function () {
 			if (row.next.title) next.appendChild(document.createTextNode(` · ${row.next.title}`));
 		}
 		const last = row.lastWatched ? `last watched ${MyTV.timeAgo(row.lastWatched, now)}` : '';
-		return showRow(row, [next, bar(row), meta([progressText(row), last].filter(Boolean).join(' · '))], undo ? undoButton() : row.next ? watchButton(row) : null);
+		const actions = undo ? undoButton() : el('div', { class: 'row-actions' }, [dropButton(row), row.next ? watchButton(row) : null]);
+		return showRow(row, [next, bar(row), meta([progressText(row), last].filter(Boolean).join(' · '))], actions);
 	}
 	// The show just marked when it has left Watching (its last episode moved it
 	// to Finished or Caught up): kept at the top for the undo window, so the ✗
@@ -1814,7 +1822,9 @@ var MyTV = (function () {
 		return btn;
 	}
 
-	async function markWatched(row) {
+	// `unlist`: a show started from the watchlist (Start, or search's ✓ S01E01
+	// on a listed show) leaves it; its ✗ puts it back (`relist`).
+	async function markWatched(row, unlist) {
 		if (watchBusy !== null || !row.next) return;
 		const ep = { season: row.next.season, number: row.next.number };
 		const name = `${row.title} ${MyTV.epCode(ep.season, ep.number)}`;
@@ -1822,12 +1832,12 @@ var MyTV = (function () {
 		setStatus(`Marking ${name} watched…`);
 		renderShows();
 		try {
-			const r = await postTrakt({ action: 'watched', show: row.id, ...ep });
+			const r = await postTrakt({ action: 'watched', show: row.id, ...ep, unlist: !!unlist });
 			if (!isLoggedIn()) return;
 			shows = r.model;
 			watchBusy = null;
 			clearTimeout(undoTimer);
-			undoable = r.historyId ? { id: row.id, title: row.title, ...ep, historyId: r.historyId, row } : null;
+			undoable = r.historyId ? { id: row.id, title: row.title, ...ep, historyId: r.historyId, row, relist: !!r.unlisted } : null;
 			if (undoable) undoTimer = setTimeout(clearUndo, UNDO_MS);
 			showsPage.watching = 0; // the show just marked sorts first
 			renderShows();
@@ -1858,7 +1868,7 @@ var MyTV = (function () {
 		setStatus(`Undoing ${name}…`);
 		renderShows();
 		try {
-			const r = await postTrakt({ action: 'unwatched', show: entry.id, season: entry.season, number: entry.number, historyId: entry.historyId });
+			const r = await postTrakt({ action: 'unwatched', show: entry.id, season: entry.season, number: entry.number, historyId: entry.historyId, relist: !!entry.relist });
 			if (!isLoggedIn()) return;
 			shows = r.model;
 			watchBusy = null;
@@ -1866,16 +1876,64 @@ var MyTV = (function () {
 			clearTimeout(undoTimer);
 			undoable = null;
 			renderShows();
-			setStatus(`Undone: ${name} is unwatched again.${r.behind ? ' Trakt hasn\'t caught up yet: refresh in a minute.' : ''}`, 'ok');
+			const back = entry.relist ? (r.relisted ? ' It\'s back on your watchlist.' : ' Couldn\'t put it back on your watchlist: add it again from search.') : '';
+			setStatus(`Undone: ${name} is unwatched again.${back}${r.behind ? ' Trakt hasn\'t caught up yet: refresh in a minute.' : ''}`, 'ok');
 		} catch (err) {
 			watchBusy = null;
 			renderShows();
 			setStatus(`Couldn't undo ${name}: ${err.message}`, 'error');
 		}
 	}
-	function plainRow(row, now, when) {
+	function plainRow(row, now, when, trailing) {
 		const bits = [row.year, progressText(row), when].filter(Boolean);
-		return showRow(row, [meta(bits.join(' · '))]);
+		return showRow(row, [meta(bits.join(' · '))], trailing);
+	}
+
+	// ---- Start, Drop and Restore -------------------------------------------
+	// Start is the watched button on S01E01 of a watchlist show (markWatched
+	// with `unlist`, so the ✗ undo applies). Drop hides a show on Trakt and
+	// moves it to Dropped; Restore un-hides it (back where its progress puts
+	// it, or on the watchlist if it was never watched). Neither asks first:
+	// each undoes the other. Same one-write rule as ✓ (watchBusy).
+	function startButton(row) {
+		const btn = el('button', { type: 'button', class: `add-btn${watchBusy === row.id ? ' busy' : ''}`, text: '✓ S01E01', title: 'Start: mark the first episode watched', 'aria-label': `Start ${row.title}: mark S01E01 watched` });
+		btn.disabled = watchBusy !== null || lockedShows.has(row.id) || row.aired === 0;
+		btn.addEventListener('click', () => markWatched({ ...row, next: { season: 1, number: 1, title: null } }, true));
+		return btn;
+	}
+	function dropButton(row) {
+		const btn = el('button', { type: 'button', class: `drop-btn${watchBusy === `drop:${row.id}` ? ' busy' : ''}`, text: 'Drop', title: 'Drop: move to Dropped (Restore brings it back)', 'aria-label': `Drop ${row.title}` });
+		btn.disabled = watchBusy !== null;
+		btn.addEventListener('click', () => moveShow(row, 'drop'));
+		return btn;
+	}
+	function restoreButton(row) {
+		const btn = el('button', { type: 'button', class: `add-btn secondary${watchBusy === `restore:${row.id}` ? ' busy' : ''}`, text: 'Restore', title: row.watched > 0 || row.lastWatched ? 'Restore: back to where your progress puts it' : 'Restore: back to your watchlist', 'aria-label': `Restore ${row.title}` });
+		btn.disabled = watchBusy !== null;
+		btn.addEventListener('click', () => moveShow(row, 'restore'));
+		return btn;
+	}
+	async function moveShow(row, how) {
+		if (watchBusy !== null) return;
+		watchBusy = `${how}:${row.id}`;
+		setStatus(how === 'drop' ? `Dropping ${row.title}…` : `Restoring ${row.title}…`);
+		renderShows();
+		try {
+			const r = await postTrakt({ action: how === 'drop' ? 'drop-show' : 'restore-show', show: row.id });
+			if (!isLoggedIn()) return;
+			shows = r.model;
+			watchBusy = null;
+			renderShows();
+			if (how === 'drop') setStatus(`Dropped ${row.title}. Restore it from Dropped if that was a mistake.`, 'ok');
+			else {
+				const where = MyTV.libraryState(shows, row.id);
+				setStatus(`Restored ${row.title}${!where ? '' : where.list === 'watchlist' ? ' to your watchlist' : ` to ${where.label}`}.`, 'ok');
+			}
+		} catch (err) {
+			watchBusy = null;
+			renderShows();
+			setStatus(`Couldn't ${how} ${row.title}: ${err.message}`, 'error');
+		}
 	}
 
 	// A page of a list and its ‹ 1–6 of 20 › pager.
@@ -1974,7 +2032,7 @@ var MyTV = (function () {
 			}
 			const start = el('button', { type: 'button', class: `add-btn${watchBusy === row.id ? ' busy' : ''}`, text: '✓ S01E01', title: 'Mark the first episode watched', 'aria-label': `Mark ${row.title} S01E01 watched` });
 			start.disabled = watchBusy !== null || lockedShows.has(row.id) || row.aired === 0;
-			start.addEventListener('click', () => markWatched({ ...row, next: { season: 1, number: 1, title: null } }));
+			start.addEventListener('click', () => markWatched({ ...row, next: { season: 1, number: 1, title: null } }, !!state));
 			actions.appendChild(start);
 		}
 		const overview = row.overview ? el('span', { class: 'show-overview', text: row.overview }) : null;
@@ -2062,7 +2120,7 @@ var MyTV = (function () {
 		}
 		emptyNote(document.getElementById('watching'), 'Nothing in progress.');
 		document.getElementById('watching-note').textContent = shows.watching.length ? MyTV.plural(shows.watching.length, 'show') : '';
-		fillToggle('stalled-btn', 'stalled', 'stalled', shows.stalled, 'not watched in a year', (r) => plainRow(r, now, r.lastWatched ? `last watched ${MyTV.timeAgo(r.lastWatched, now)}` : ''));
+		fillToggle('stalled-btn', 'stalled', 'stalled', shows.stalled, 'not watched in a year', (r) => plainRow(r, now, r.lastWatched ? `last watched ${MyTV.timeAgo(r.lastWatched, now)}` : '', dropButton(r)));
 
 		// Airing soon, three local days a page (MyTV.airingPage), by day; then
 		// the shows waiting on new episodes.
@@ -2094,7 +2152,7 @@ var MyTV = (function () {
 			next.addEventListener('click', () => { showsPage.upcoming++; renderShows(); });
 			upPager.append(prev, el('span', { text: `${win.page + 1} of ${win.pages}` }), next);
 		}
-		fillToggle('caughtup-btn', 'caughtup', 'caughtUp', shows.caughtUp, 'caught up, waiting for more', (r) => plainRow(r, now, r.status ? r.status.replace(/^\w/, (c) => c.toUpperCase()) : ''));
+		fillToggle('caughtup-btn', 'caughtup', 'caughtUp', shows.caughtUp, 'caught up, waiting for more', (r) => plainRow(r, now, r.status ? r.status.replace(/^\w/, (c) => c.toUpperCase()) : '', dropButton(r)));
 
 		renderHistory(shows.history, now);
 		renderSearch();
@@ -2107,11 +2165,11 @@ var MyTV = (function () {
 		emptyNote(document.getElementById('finished'), 'No finished shows yet.');
 		document.getElementById('finished-note').textContent = shows.finished.length ? MyTV.plural(shows.finished.length, 'show') : '';
 
-		fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : ''));
+		fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : '', startButton(r)));
 		emptyNote(document.getElementById('watchlist'), 'Your watchlist is empty.');
 		document.getElementById('watchlist-note').textContent = shows.watchlist.length ? MyTV.plural(shows.watchlist.length, 'show') : '';
 
-		fillPaged('dropped', shows.dropped, (r) => plainRow(r, now, ''));
+		fillPaged('dropped', shows.dropped, (r) => plainRow(r, now, '', restoreButton(r)));
 		emptyNote(document.getElementById('dropped'), 'No dropped shows.');
 		document.getElementById('dropped-note').textContent = shows.dropped.length ? MyTV.plural(shows.dropped.length, 'show') : '';
 	}
