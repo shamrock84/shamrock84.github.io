@@ -1041,4 +1041,16 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.ok(!/rel="manifest"/.test(html), 'no manifest: a standalone home-screen app would need its own login');
 }
 
+// Finished is one sideways strip (mybooks.html's, kept in step), not pages.
+{
+  assert.ok(html.includes('<div class="strip strip-tiles" id="finished"></div>'));
+  assert.equal((html.match(/class="strip-btn" data-strip="finished"/g) || []).length, 2, '‹ and ›');
+  assert.ok(!html.includes('finished-pager') && !/PAGE_SIZE = \{[^}]*finished/.test(html), 'no pager for Finished');
+  assert.equal(T.ctDate(new Date(Date.UTC(2027, 0, 1, 3)).toISOString()), 'Dec 31, 2026', 'the tile date is the CT date');
+  const books = readFileSync(new URL('../mybooks.html', import.meta.url), 'utf8');
+  for (const rule of ['.strip-wrap { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; }', '.strip-tiles > .tile { width: 8rem; }', '.strip-tiles > .tile { width: 5.5rem; }']) {
+    assert.ok(books.includes(rule) && html.includes(rule), `strip CSS in step with myBooks: ${rule}`);
+  }
+}
+
 console.log('test-mytv: ok');
