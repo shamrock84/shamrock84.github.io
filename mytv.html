@@ -1722,7 +1722,7 @@ var MyTV = (function () {
 	let showsToken = 0;        // a stale answer (after logout, or a newer load) is dropped
 	const showsPage = { watching: 0, upcoming: 0, finished: 0, watchlist: 0, dropped: 0 };
 	const showsOpen = { stalled: false, caughtUp: false };
-	const PAGE_SIZE = { watching: 6, finished: 24, watchlist: 10, dropped: 10 };
+	const PAGE_SIZE = { watching: 6, finished: 24, watchlist: 5, dropped: 5 };
 	// The watched button. One write at a time: each patches the server's cached
 	// model, and two at once would each patch the copy from before the other.
 	// A show whose write went unanswered stays locked until the next load:
