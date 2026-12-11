@@ -11,7 +11,9 @@
 // dry first and read the list. Needs SITE_PASSWORD (the Admin login).
 //
 // Runs (keep a line per real run):
-//   (none yet)
+//   2026-12-11: dry run found 386 of 400 started (the Television Time
+//     "Watchlist" was every followed show, not shows to start); applied at
+//     the manager's request: Trakt removed 386, not found 0, watchlist now 14.
 
 const API_BASE = process.env.MYFFL_API_BASE || 'https://shamrock84-github-io.vercel.app';
 
