@@ -186,11 +186,10 @@ export async function unlink({ kv, fetchFn, clientId }) {
 }
 
 // ---- Writes ------------------------------------------------------------------
-// Six narrow writes: the Television Time import (history-add, watchlist-add,
+// Five narrow writes: the Television Time import (history-add, watchlist-add,
 // drop), the Shows tab's watched button and its Undo (history-add,
 // history-remove; api/_lib/tvshows.mjs markWatched/unmarkWatched), and its
-// Start, Drop and Restore (watchlist-remove when a watchlist show is started,
-// drop, undrop; tvshows.mjs dropShow/restoreShow). Only the import's three are
+// Restore (undrop; tvshows.mjs restoreShow). Only the import's three are
 // callable raw through api/fam.js; the rest go through tvshows.mjs. The Trakt body is rebuilt from the validated values only,
 // never passed through. Trakt allows about one write a second per user, so
 // callers send them one at a time, spaced.
@@ -203,8 +202,8 @@ export async function unlink({ kv, fetchFn, clientId }) {
 // Dropping a show is POST /users/hidden/dropped, the write side of the
 // GET /users/hidden/dropped?type=show that probe-trakt.mjs RUN 1 read. Trakt
 // stops listing a dropped show in progress. Restoring is its
-// /users/hidden/dropped/remove, and leaving the watchlist /sync/watchlist/remove
-// (Trakt answers `deleted` or `not_found`; both are fine to repeat).
+// /users/hidden/dropped/remove (Trakt answers `deleted` or `not_found`; both
+// are fine to repeat).
 export const MAX_WRITE_EPISODES = 1000;
 export const MAX_WRITE_SHOWS = 500;
 const WRITE_TIMEOUT_MS = 25000;
@@ -272,12 +271,12 @@ export function validateHistoryIds(body) {
 
 const WRITE_PATHS = {
   'history-add': '/sync/history', 'history-remove': '/sync/history/remove',
-  'watchlist-add': '/sync/watchlist', 'watchlist-remove': '/sync/watchlist/remove',
+  'watchlist-add': '/sync/watchlist',
   drop: '/users/hidden/dropped', undrop: '/users/hidden/dropped/remove',
 };
 const VALIDATORS = {
   'history-add': validateHistoryAdd, 'history-remove': validateHistoryIds,
-  'watchlist-add': validateShowIds, 'watchlist-remove': validateShowIds,
+  'watchlist-add': validateShowIds,
   drop: validateShowIds, undrop: validateShowIds,
 };
 
