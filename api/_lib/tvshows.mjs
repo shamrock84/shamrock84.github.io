@@ -572,6 +572,30 @@ export async function restoreShow({ kv, fetchFn, clientId, tmdbToken, show, now 
   return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), toWatchlist };
 }
 
+// ---- One-off: take every started show off the watchlist ---------------------
+// A ✓ on a listed show unlists it (markWatched); this clears the ones started
+// before that rule. "Started" = the show has a play (watched > 0 or a last
+// watch), on any card, Dropped included; a never-watched dropped show stays.
+// Reads a fresh model, so it judges by Trakt as it is now. `dryRun` (the
+// default at the endpoint) only lists them. One write (Trakt takes 500 shows
+// a write; the free watchlist holds 500), then a rebuild.
+export async function clearStartedFromWatchlist({ kv, fetchFn, clientId, tmdbToken, dryRun = true, now = Date.now() }) {
+  const model = await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now });
+  const started = model.watchlist.filter((w) => {
+    const found = findRow(model, w.id);
+    return !!found && (found.row.watched > 0 || !!found.row.lastWatched);
+  }).map((w) => ({ id: w.id, title: w.title, list: findRow(model, w.id).list }));
+  if (dryRun || !started.length) return { dryRun, watchlist: model.watchlist.length, started };
+  const ctx = { kv: memoKv(kv), fetchFn, clientId, now };
+  const answer = await traktWrite({ ...ctx, action: 'watchlist-remove', body: { shows: started.map((s) => ({ ids: { trakt: s.id } })) } });
+  const b = answer.body || {};
+  const deleted = (b.deleted && b.deleted.shows) || 0;
+  const notFound = ((b.not_found && b.not_found.shows) || []).map((s) => s && s.ids && s.ids.trakt).filter(Boolean);
+  await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+  const after = await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now });
+  return { dryRun: false, watchlist: model.watchlist.length, started, deleted, notFound, watchlistAfter: after.watchlist.length };
+}
+
 function epName(season, number) { return `S${String(season).padStart(2, '0')}E${String(number).padStart(2, '0')}`; }
 
 // ---- Posters from TMDB ---------------------------------------------------------

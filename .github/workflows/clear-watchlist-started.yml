@@ -1,0 +1,47 @@
+name: Clear started shows from the Trakt watchlist (manual)
+
+# Deliberately workflow_dispatch ONLY — never add a schedule trigger here, the
+# same rule the other manual workflows follow.
+#
+# A one-off: takes every show with at least one play off the manager's Trakt
+# watchlist, through myTV's link on api/fam.js. See
+# scripts/clear-watchlist-started.mjs's header. Dry run (lists only) unless
+# `apply` is ticked; run it dry first.
+#
+# Input: SITE_PASSWORD (repository secret), the Admin login.
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Actually remove them (unticked: list only)'
+        type: boolean
+        default: false
+
+jobs:
+  clear:
+    runs-on: ubuntu-latest
+    steps:
+      # Blobless + sparse checkout: skips mfl/PSD and images/, which no
+      # workflow here reads. Same five directories everywhere on purpose;
+      # see sync-fantasy-rosters.yml for the reasoning and the numbers.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Clear started shows
+        env:
+          SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+          APPLY: ${{ inputs.apply }}
+        run: node scripts/clear-watchlist-started.mjs
