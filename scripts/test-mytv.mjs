@@ -960,7 +960,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.ok(actions.includes("'restore-show'"));
   for (const raw of ['undrop', 'history-remove', 'watchlist-remove']) assert.ok(!actions.includes(`'${raw}'`), `${raw} is not callable raw`);
   // The page: Restore on Dropped rows, stop only on Watching rows, no Start button (tried and removed).
-  assert.ok(html.includes("fillPaged('dropped', shows.dropped, (r) => plainRow(r, now, '', restoreButton(r)));"));
+  assert.ok(html.includes("fillPaged('dropped', shows.dropped, (r) => plainRow(r, now, '', restoreButton(r), [starsLine(r, 'dropped', true)]));"));
   assert.ok(html.includes("fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : '', startButton(r)));"), 'Start on Want to watch rows');
   assert.ok(actions.includes("'start-show'"));
   assert.equal((html.match(/[ (]stopButton\(\w+\)[\],)]/g) || []).length, 1, 'the stop button is on Watching only');
@@ -1365,6 +1365,19 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.deepEqual(calls.filter((c) => c.method === 'POST').map((c) => c.body.shows.map((x) => x.ids.trakt).sort()), [[5, 7]], 'one write');
   assert.deepEqual(run.done.map((d) => [d.id, d.now]).sort((a, b) => a[0] - b[0]), [[5, 'finished'], [7, 'caughtUp']], 'landed despite Trakt still listing them (pending wins)');
   assert.equal(run.droppedAfter, 2);
+}
+
+// Ratings on Watching (and its "not watched in a year") and Did not finish rows:
+// each card has its own rating bar, wired through RATE_HOME, and the rows
+// carry the stars line (logged out, only when rated).
+{
+  for (const id of ['finished', 'rated', 'watching', 'dropped']) assert.ok(html.includes(`id="${id}-rate-bar"`), `${id} has a rating bar`);
+  assert.match(html, /watching: \(m\) => \[\.\.\.m\.watching, \.\.\.m\.stalled\]/);
+  assert.match(html, /dropped: \(m\) => m\.dropped/);
+  assert.match(html, /starsLine\(row, 'watching', true\)/, 'Watching rows');
+  assert.match(html, /starsLine\(r, 'watching', true\), \.\.\.holdLines\(r, 'stalled'\)/, 'not watched in a year rows');
+  assert.match(html, /starsLine\(r, 'dropped', true\)/, 'Did not finish rows');
+  assert.match(html, /if \(inRow && !r\.rating && !isLoggedIn\(\)\) return null;/);
 }
 
 console.log('test-mytv: ok');
