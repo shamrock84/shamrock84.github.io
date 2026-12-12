@@ -965,7 +965,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.equal((html.match(/[ (]stopButton\(\w+\)[\],)]/g) || []).length, 1, 'the stop button is on Watching only');
   assert.ok(actions.includes("'drop-show'"));
   const sb = html.slice(html.indexOf('function stopButton'), html.indexOf('async function dropShow'));
-  assert.ok(/if \(window\.confirm\([^)]*\)\) dropShow\(row\)/.test(sb), 'the stop button asks first');
+  assert.ok(sb.includes("btn.addEventListener('click', () => dropShow(row));") && !sb.includes('confirm('), 'no confirm (tried and removed at the manager\'s request)');
   const ds = html.slice(html.indexOf('async function dropShow'), html.indexOf('async function dropShow') + 900);
   assert.ok(ds.includes('if (watchBusy !== null) return;'), 'one write at a time');
   assert.equal((ds.match(/postTrakt\(/g) || []).length, 1);
