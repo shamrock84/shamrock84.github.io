@@ -28,8 +28,8 @@
 //  - Specials (season 0) never count toward progress: Trakt's aired_episodes
 //    and progress counts leave them out.
 //  - In progress = fewer regular episodes watched than aired. Watched within
-//    RECENT_DAYS → Watching (progress read for the next episode, at most
-//    MAX_PROGRESS of them); older → Stalled (no progress read).
+//    RECENT_DAYS → Watching; older → Stalled. Both get a progress read for
+//    the next episode (Watching first, at most MAX_PROGRESS in all).
 //  - All caught up: Finished when Trakt says the show ended or was canceled,
 //    otherwise Caught up (waiting for new episodes).
 //  - Dropped shows appear only on Dropped, never in Watching, Airing soon or
@@ -269,9 +269,11 @@ export function placeShow(row, p, now) {
   }
   // A show started from Want to watch (STARTED_KEY) with no play yet is in Watching.
   const recent = row.lastWatched ? now - Date.parse(row.lastWatched) <= RECENT_DAYS * DAY_MS : !!row.startedAt;
-  if (!recent) return { list: 'stalled', row: base };
   const ne = p && p.next_episode;
   const next = ne ? { season: ne.season, number: ne.number, title: ne.title || null, firstAired: ne.first_aired || null } : (row.next || null);
+  // Stalled keeps its next episode when it has one (the page lists it in
+  // Watching, after the recent shows, with a ✓).
+  if (!recent) return { list: 'stalled', row: next ? { ...base, next } : base };
   return { list: 'watching', row: { ...base, next } };
 }
 
@@ -421,7 +423,9 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
   const heldIds = Object.keys(activeHolds(holds, now)).map(Number);
   const watchedIds = new Set(watched.map(idOf).filter(Boolean));
   const startedIds = Object.keys(started).map(Number).filter((id) => !watchedIds.has(id));
-  const ids = [...new Set([...first.watching.slice(0, MAX_PROGRESS).map((r) => r.id), ...heldIds, ...startedIds])];
+  // Watching first, then Stalled (the page lists both in Watching, each with
+  // a ✓ once its next episode is known), MAX_PROGRESS in all.
+  const ids = [...new Set([...[...first.watching, ...first.stalled].slice(0, MAX_PROGRESS).map((r) => r.id), ...heldIds, ...startedIds])];
   const progress = {};
   let i = 0;
   await Promise.all(Array.from({ length: PROGRESS_CONCURRENCY }, async () => {
