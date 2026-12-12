@@ -12,6 +12,8 @@
 // dry first and read the list. Needs SITE_PASSWORD (the Admin login).
 //
 // Runs (keep a line per real run):
+//   2026-12-12 dry run (run 49035031055): 125 of 181 Did not finish shows fully watched, all ended or canceled.
+//   2026-12-12 apply (run 49035072482): Trakt un-dropped 125, none not found; Did not finish now 56.
 
 const API_BASE = process.env.MYFFL_API_BASE || 'https://shamrock84-github-io.vercel.app';
 
