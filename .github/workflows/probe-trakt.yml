@@ -23,6 +23,10 @@ on:
         description: 'Also summarise the Shows tab model (action: shows, from the cache)'
         type: boolean
         default: false
+      refresh:
+        description: 'With shows: rebuild the model from Trakt instead of the cache'
+        type: boolean
+        default: false
 
 jobs:
   probe:
@@ -52,4 +56,5 @@ jobs:
           SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
           PROBE_PATHS: ${{ inputs.paths }}
           PROBE_SHOWS: ${{ inputs.shows }}
+          PROBE_REFRESH: ${{ inputs.refresh }}
         run: node scripts/probe-trakt.mjs
