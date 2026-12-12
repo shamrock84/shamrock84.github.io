@@ -50,7 +50,8 @@
 // posters), and { action: 'watchlist', show } its "+ Watchlist"; its
 // "✓ S01E01" is `watched`. A ✓ on a show on the watchlist sends `unlist: true`
 // (it leaves the watchlist; its Undo sends `relist: true`).
-// { action: 'restore-show', show } is the Dropped card's Restore, and
+// { action: 'drop-show', show } is the Watching card's stop button (to Did
+// not finish), { action: 'restore-show', show } the Dropped card's Restore, and
 // { action: 'rate', show, rating } a show's stars (Trakt's 1–10; 0 clears).
 // { action: 'hold', show, season, until } holds a non-US show's season until
 // its US date (until: null clears); stored here, nothing goes to Trakt.
@@ -98,7 +99,7 @@ import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLi
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
 import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
-import { loadShows, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
+import { loadShows, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
@@ -408,7 +409,7 @@ async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
 
 // myTV → Trakt (api/_lib/trakt.mjs). POST only and login-gated, like the
 // Hardcover calls; the store holds the link (no store, no Trakt).
-const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'restore-show', 'rate', 'hold', 'watchlist-clear-started', 'history-add', 'watchlist-add', 'drop'];
+const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'drop-show', 'restore-show', 'rate', 'hold', 'watchlist-clear-started', 'history-add', 'watchlist-add', 'drop'];
 async function handleTvTrakt(req, res, fetchFn) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'tvtrakt is POST only.' });
@@ -462,6 +463,8 @@ async function handleTvTrakt(req, res, fetchFn) {
     else if (action === 'rate') res.status(200).json(await rateShow({ ...ctx, show: req.body.show, rating: req.body.rating }));
     // A non-US show's US date (tvshows.mjs setHold); rebuilds the model.
     else if (action === 'hold') res.status(200).json(await setHold({ ...ctx, show: req.body.show, season: req.body.season, until: req.body.until === null ? null : req.body.until }));
+    // Watching's stop button: to Did not finish (tvshows.mjs dropShow).
+    else if (action === 'drop-show') res.status(200).json(await dropShow({ ...ctx, show: req.body.show }));
     // The Dropped card's Restore (tvshows.mjs restoreShow).
     else if (action === 'restore-show') res.status(200).json(await restoreShow({ ...ctx, show: req.body.show }));
     // The Shows tab's search and its "+ Watchlist" (which patches the cache).

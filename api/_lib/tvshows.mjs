@@ -660,6 +660,38 @@ const validShow = (show) => {
   if (!(Number.isInteger(show) && show > 0)) throw Object.assign(new Error('Nothing was sent to Trakt — show must be a Trakt id.'), { status: 400 });
 };
 
+// Did not finish: the Watching card's stop button. Hides the show on Trakt
+// (POST /users/hidden/dropped) and moves its row to the cached model's
+// Dropped card, taking its episodes out of Airing soon and Recently watched,
+// as a fresh build would. Restore (below) undoes it. A hold stays in
+// tv:holds; it only matters again if the show is restored.
+const countOf = (b, k) => (b && b[k] && b[k].shows) || 0;
+export async function dropShow({ kv, fetchFn, clientId, tmdbToken, show, now = Date.now() }) {
+  validShow(show);
+  const ctx = { kv: memoKv(kv), fetchFn, clientId, now };
+  const answer = await traktWrite({ ...ctx, action: 'drop', body: { shows: [{ ids: { trakt: show } }] } });
+  if (!countOf(answer.body, 'added') && !countOf(answer.body, 'existing')) throw Object.assign(new Error('Trakt didn\'t move it (it may not know that show).'), { status: 422 });
+  const cached = await kv.get(SHOWS_CACHE_KEY);
+  const found = cached && cached.builtAt ? findRow(cached, show) : null;
+  if (!found) {
+    await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+    return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }) };
+  }
+  const model = cached;
+  if (found.list !== 'dropped') {
+    model[found.list].splice(found.index, 1);
+    const row = { ...found.row };
+    delete row.next;
+    const at = model.dropped.findIndex((r) => (r.lastWatched || '') < (row.lastWatched || ''));
+    model.dropped.splice(at < 0 ? model.dropped.length : at, 0, row);
+  }
+  model.upcoming = model.upcoming.filter((r) => r.id !== show);
+  model.history.recent = model.history.recent.filter((r) => r.id !== show);
+  restats(model, now);
+  await savePatched(kv, model, now);
+  return { model: { ...model, cached: false } };
+}
+
 export async function restoreShow({ kv, fetchFn, clientId, tmdbToken, show, now = Date.now() }) {
   validShow(show);
   const ctx = { kv: memoKv(kv), fetchFn, clientId, now };
