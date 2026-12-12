@@ -1867,7 +1867,7 @@ var MyTV = (function () {
 	// removes the play (by its Trakt history id). Then the ✓ comes back for
 	// the following episode. One at a time: a newer ✓ takes over the slot.
 	const UNDO_MS = 4000;
-	let undoable = null;           // { id, title, season, number, historyId, row }
+	let undoable = null;           // { id, title, season, number, historyId, row, from: 'watching' | 'upcoming' }
 	let undoTimer = null;
 	function clearUndo() {
 		clearTimeout(undoTimer);
@@ -1920,7 +1920,7 @@ var MyTV = (function () {
 		return b;
 	}
 	// Watchlist rows have an episode count but no watched count (not started).
-	function progressText(row) { return !row.aired ? '' : row.watched == null ? MyTV.plural(row.aired, 'episode') : `${row.watched.toLocaleString('en-US')} of ${MyTV.plural(row.aired, 'episode')}`; }
+	function progressText(row) { return !row.aired ? '' : row.watched == null ? MyTV.plural(row.aired, 'episode') : `${Math.min(row.watched, row.aired).toLocaleString('en-US')} of ${MyTV.plural(row.aired, 'episode')}`; }
 	function showRow(row, lines, trailing) {
 		const head = [showLink(row)];
 		const cc = MyTV.abroad(row);
@@ -1999,7 +1999,7 @@ var MyTV = (function () {
 
 	function watchingRow(row, now) {
 		let next = null;
-		const undo = undoable && undoable.id === row.id;
+		const undo = undoable && undoable.from === 'watching' && undoable.id === row.id;
 		if (undo) {
 			// While the ✗ shows, the line names the episode it would undo.
 			next = el('span', { class: 'show-next' }, [el('b', { text: `Watched ${MyTV.epCode(undoable.season, undoable.number)}` })]);
@@ -2021,20 +2021,29 @@ var MyTV = (function () {
 		line.appendChild(document.createTextNode(` · moved to ${where}`));
 		return showRow(u.row, [line], undoButton());
 	}
-	function watchButton(row) {
+	function watchButton(row, from = 'watching') {
 		const code = MyTV.epCode(row.next.season, row.next.number);
 		const locked = lockedShows.has(row.id);
 		const btn = el('button', { type: 'button', class: `watch-btn${watchBusy === row.id ? ' busy' : ''}`, text: '✓',
 			title: locked ? 'Refresh first: Trakt may already have this one' : `Mark ${code} watched`, 'aria-label': `Mark ${row.title} ${code} watched` });
 		btn.disabled = watchBusy !== null || locked;
-		btn.addEventListener('click', () => markWatched(row));
+		btn.addEventListener('click', () => markWatched(row, from));
 		return btn;
+	}
+	// Airing soon's ✓, for watching an episode before it airs: only on a
+	// show's earliest episode there, and only when nothing aired is still
+	// unwatched before it (a Watching row with another next episode).
+	function earlyWatchable(it) {
+		const first = shows.upcoming.find((u) => u.id === it.id);
+		if (!first || first.season !== it.season || first.number !== it.number) return false;
+		const w = shows.watching.find((r) => r.id === it.id);
+		return !(w && w.next && !(w.next.season === it.season && w.next.number === it.number));
 	}
 
 	// Starting a show takes it off the watchlist: any ✓ on a show that's on it
 	// (search's ✓ S01E01, or one listed and already watched) sends `unlist`,
 	// and its ✗ puts it back (`relist`).
-	async function markWatched(row) {
+	async function markWatched(row, from = 'watching') {
 		if (watchBusy !== null || !row.next) return;
 		const unlist = !!(shows && shows.watchlist && shows.watchlist.some((r) => r.id === row.id));
 		const ep = { season: row.next.season, number: row.next.number };
@@ -2048,9 +2057,9 @@ var MyTV = (function () {
 			shows = r.model;
 			watchBusy = null;
 			clearTimeout(undoTimer);
-			undoable = r.historyId ? { id: row.id, title: row.title, ...ep, historyId: r.historyId, row, relist: !!r.unlisted } : null;
+			undoable = r.historyId ? { id: row.id, title: row.title, ...ep, historyId: r.historyId, row, relist: !!r.unlisted, from } : null;
 			if (undoable) undoTimer = setTimeout(clearUndo, UNDO_MS);
-			showsPage.watching = 0; // the show just marked sorts first
+			if (from === 'watching') showsPage.watching = 0; // the show just marked sorts first
 			renderShows();
 			const note = r.behind ? ' Trakt hasn\'t caught up yet: refresh in a minute for the next episode.' : '';
 			// Without a history id there is nothing safe to undo by (see markWatched).
@@ -2460,7 +2469,7 @@ var MyTV = (function () {
 
 		// Watching, then the shows gone quiet for a year.
 		fillPaged('watching', shows.watching, (r) => watchingRow(r, now));
-		if (undoable && !shows.watching.some((r) => r.id === undoable.id) && !shows.dropped.some((r) => r.id === undoable.id)) {
+		if (undoable && undoable.from === 'watching' && !shows.watching.some((r) => r.id === undoable.id) && !shows.dropped.some((r) => r.id === undoable.id)) {
 			document.getElementById('watching').prepend(departedRow(undoable));
 		}
 		emptyNote(document.getElementById('watching'), 'Nothing in progress.');
@@ -2469,7 +2478,10 @@ var MyTV = (function () {
 
 		// Airing soon, three local days a page (MyTV.airingPage), by day; then
 		// the shows waiting on new episodes.
-		const win = MyTV.airingPage(shows.upcoming, now, showsPage.upcoming);
+		// An episode just watched early stays in place for the undo window, with its ✗.
+		const early = undoable && undoable.from === 'upcoming' && undoable.row && !shows.upcoming.some((u) => u.id === undoable.id && u.season === undoable.season && u.number === undoable.number);
+		const upList = early ? [...shows.upcoming, undoable.row].sort((a, b) => (a.firstAired || '').localeCompare(b.firstAired || '')) : shows.upcoming;
+		const win = MyTV.airingPage(upList, now, showsPage.upcoming);
 		showsPage.upcoming = win.page;
 		document.getElementById('upcoming-note').textContent = win.label;
 		const up = document.getElementById('upcoming');
@@ -2483,7 +2495,10 @@ var MyTV = (function () {
 				if (it.episodeTitle) ep.appendChild(document.createTextNode(` · ${it.episodeTitle}`));
 				const first = !offered.has(it.id);
 				offered.add(it.id);
-				group.appendChild(showRow(it, [ep, meta(time), ...(first ? holdLines(it, 'upcoming', it.season) : [])]));
+				const justWatched = undoable && undoable.from === 'upcoming' && undoable.id === it.id && undoable.season === it.season && undoable.number === it.number;
+				if (justWatched) { ep.textContent = ''; ep.appendChild(el('b', { text: `Watched ${MyTV.epCode(it.season, it.number)} early` })); }
+				const action = !isLoggedIn() ? null : justWatched ? undoButton() : earlyWatchable(it) ? watchButton({ ...it, next: { season: it.season, number: it.number, title: it.episodeTitle || null } }, 'upcoming') : null;
+				group.appendChild(showRow(it, [ep, meta(time), ...(first ? holdLines(it, 'upcoming', it.season) : [])], action));
 			});
 			up.appendChild(group);
 		});

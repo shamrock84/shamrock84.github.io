@@ -1223,4 +1223,33 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   await assert.rejects(dropShow({ ...t2.ctx, show: 'x' }), /show must be a Trakt id/);
 }
 
+// ---- Watching early from Airing soon ----------------------------------------------
+{
+  // An episode already in the history index is left out of Airing soon (watched early).
+  const ws = [wshow(1, { aired: 4, eps: range(1, 1, 4, daysAgo(1)) })];
+  const idx = indexFrom(ws);
+  const cal = [4, 5].map((n) => ({ first_aired: daysAgo(-n), episode: { season: 1, number: n }, show: ws[0].show }));
+  const m = buildShowsModel({ watched: ws, index: idx, calendar: cal, now: NOW });
+  assert.deepEqual(m.upcoming.map((u) => u.number), [5], 'S01E04 was watched early');
+}
+{
+  // markWatched on an Airing soon episode takes it out; Undo puts it back.
+  const t = await watchSetup({ progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6 } }, { aired: 10, completed: 4, next_episode: { season: 1, number: 5 } }] });
+  const m0 = await t.kv.get(SHOWS_CACHE_KEY);
+  const item = { id: 1, title: 'The Bear', season: 1, number: 5, firstAired: daysAgo(-2), episodeTitle: 'Five' };
+  m0.upcoming = [item, { id: 2, title: 'Ended', season: 1, number: 3, firstAired: daysAgo(-3) }];
+  await t.kv.set(SHOWS_CACHE_KEY, m0);
+  const r = await markWatched({ ...t.ctx, show: 1, season: 1, number: 5 });
+  assert.deepEqual(r.model.upcoming.map((u) => u.id), [2], 'gone from Airing soon');
+  assert.deepEqual({ ...r.model.history.recent[0].upcoming }, item, 'kept for Undo');
+  const u = await unmarkWatched({ ...t.ctx, show: 1, season: 1, number: 5, historyId: r.historyId });
+  assert.deepEqual(u.model.upcoming.map((x) => [x.id, x.number]), [[1, 5], [2, 3]], 'back, in date order');
+}
+{
+  // The page: Airing soon's ✓ only on a show's first episode there, and not past an unwatched aired one.
+  assert.ok(html.includes("earlyWatchable(it) ? watchButton({ ...it, next: { season: it.season, number: it.number, title: it.episodeTitle || null } }, 'upcoming')"));
+  const ew = html.slice(html.indexOf('function earlyWatchable'), html.indexOf('function earlyWatchable') + 600);
+  assert.ok(ew.includes('shows.upcoming.find((u) => u.id === it.id)') && ew.includes('w.next &&'));
+}
+
 console.log('test-mytv: ok');

@@ -309,6 +309,9 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
     // A held season airs abroad before its US date: not "soon" for you.
     const h = held[id];
     if (h && c.episode.season >= h.season && ctDay(c.first_aired) < h.until) continue;
+    // Watched early (Airing soon's ✓, before it aired): not "soon" any more.
+    const seen = index.shows && index.shows[id];
+    if (seen && seen.e && seen.e[`${c.episode.season}.${c.episode.number}`] > 0) continue;
     out.upcoming.push({ ...brief(c.show), firstAired: c.first_aired, season: c.episode.season, number: c.episode.number, episodeTitle: c.episode.title || null });
   }
   out.upcoming.sort((a, b) => (a.firstAired || '').localeCompare(b.firstAired || ''));
@@ -547,7 +550,11 @@ export async function markWatched({ kv, fetchFn, clientId, tmdbToken, show, seas
   const title = found ? found.row.title : '';
   // prevLastWatched lets Undo put the show's last watch (and its place in the card) back.
   const prevLastWatched = found ? found.row.lastWatched || null : null;
-  model.history.recent = [{ id: show, title, season, number, at: watchedAt, historyId, prevLastWatched }, ...model.history.recent].slice(0, 12);
+  // Watched before it aired (Airing soon's ✓): it leaves Airing soon, and
+  // the entry keeps it so Undo can put it back.
+  const ui = (model.upcoming || []).findIndex((r) => r.id === show && r.season === season && r.number === number);
+  const upcoming = ui >= 0 ? model.upcoming.splice(ui, 1)[0] : undefined;
+  model.history.recent = [{ id: show, title, season, number, at: watchedAt, historyId, prevLastWatched, ...(upcoming ? { upcoming } : {}) }, ...model.history.recent].slice(0, 12);
   countThisYear(model, now, 1);
   restats(model, now);
   await savePatched(kv, model, now);
@@ -588,6 +595,12 @@ export async function unmarkWatched({ kv, fetchFn, clientId, tmdbToken, show, se
     const lastWatched = entry && entry.prevLastWatched !== undefined && before.lastWatched === entry.at ? entry.prevLastWatched : before.lastWatched;
     const fallback = behind ? { aired: before.aired, completed: Math.max(0, before.watched - 1), next_episode: { season, number, title: null } } : p;
     replace(model, found, { ...before, lastWatched }, fallback, now);
+  }
+  // An episode watched early goes back in Airing soon.
+  const undone = model.history.recent.find((r) => r.historyId === historyId);
+  if (undone && undone.upcoming && !model.upcoming.some((r) => r.id === show && r.season === season && r.number === number)) {
+    model.upcoming.push(undone.upcoming);
+    model.upcoming.sort((a, b) => (a.firstAired || '').localeCompare(b.firstAired || ''));
   }
   model.history.recent = model.history.recent.filter((r) => r.historyId !== historyId);
   countThisYear(model, now, -1);
