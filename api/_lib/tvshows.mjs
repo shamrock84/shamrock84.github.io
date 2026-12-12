@@ -843,6 +843,35 @@ export async function clearStartedFromWatchlist({ kv, fetchFn, clientId, tmdbTok
   return { dryRun: false, watchlist: model.watchlist.length, started, deleted, notFound, watchlistAfter: after.watchlist.length };
 }
 
+// ---- One-off: restore dropped shows already watched to the end ------------------
+// Television Time's Archive came over as Dropped (Did not finish), finished
+// shows included. Every dropped show with every aired episode watched is
+// un-hidden in one write, so it lands on Finished (ended or canceled) or
+// Caught up (still running). Reads a fresh model; `dryRun` (the default at
+// the endpoint) only lists them. The restores are noted in
+// HIDDEN_PENDING_KEY, so the rebuild after doesn't read them back as dropped.
+export async function restoreWatchedDropped({ kv, fetchFn, clientId, tmdbToken, dryRun = true, now = Date.now() }) {
+  const model = await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now });
+  const done = model.dropped.filter((r) => r.aired > 0 && r.watched >= r.aired)
+    .map((r) => ({ id: r.id, title: r.title, watched: r.watched, aired: r.aired, status: r.status }));
+  if (dryRun || !done.length) return { dryRun, dropped: model.dropped.length, done };
+  const ctx = { kv: memoKv(kv), fetchFn, clientId, now };
+  const deleted = [], notFound = [];
+  for (let i = 0; i < done.length; i += MAX_WRITE_SHOWS_HERE) {
+    const piece = done.slice(i, i + MAX_WRITE_SHOWS_HERE);
+    const answer = await traktWrite({ ...ctx, action: 'undrop', body: { shows: piece.map((s) => ({ ids: { trakt: s.id } })) } });
+    const b = answer.body || {};
+    deleted.push((b.deleted && b.deleted.shows) || 0);
+    notFound.push(...((b.not_found && b.not_found.shows) || []).map((s) => s && s.ids && s.ids.trakt).filter(Boolean));
+    for (const s of piece) await notePendingHidden(kv, s.id, false, null, now);
+  }
+  await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+  const after = await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now });
+  const where = (id) => { const f = findRow(after, id); return f ? f.list : null; };
+  return { dryRun: false, dropped: model.dropped.length, done: done.map((d) => ({ ...d, now: where(d.id) })), deleted: deleted.reduce((a, b) => a + b, 0), notFound, droppedAfter: after.dropped.length };
+}
+const MAX_WRITE_SHOWS_HERE = 500; // Trakt's MAX_WRITE_SHOWS (trakt.mjs)
+
 function epName(season, number) { return `S${String(season).padStart(2, '0')}E${String(number).padStart(2, '0')}`; }
 
 // ---- Posters from TMDB ---------------------------------------------------------

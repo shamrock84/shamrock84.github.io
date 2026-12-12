@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
+import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -1338,6 +1338,33 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.equal((await t.kv.get(HIDDEN_PENDING_KEY))[1].show.title, 'The Bear');
   const m = await loadShows({ ...t.ctx, refresh: true });
   assert.ok(m.dropped.some((x) => x.id === 1) && !m.watching.some((x) => x.id === 1));
+}
+
+// ---- One-off: restore dropped shows watched to the end ------------------------------
+{
+  const kv = fakeKv();
+  await kv.set(TOKENS_KEY, { access_token: 'acc', refresh_token: 'r', expires_at: NOW + 7 * 86400000 });
+  const watched = [
+    wshow(5, { title: 'Done', aired: 3, status: 'ended', eps: range(1, 1, 3, daysAgo(400)) }),
+    wshow(6, { title: 'Half', aired: 10, eps: range(1, 1, 4, daysAgo(400)) }),
+    wshow(7, { title: 'Running', aired: 2, eps: range(1, 1, 2, daysAgo(30)) }),
+  ];
+  const hidden = [5, 6, 7, 8].map((id) => ({ show: { title: `H${id}`, ids: { trakt: id } } }));
+  const { fetchFn, calls } = fakeTrakt({
+    '/sync/watched/shows': () => [200, watched], '/users/hidden/dropped': () => [200, hidden], '/sync/watchlist/shows': () => [200, []],
+    '/sync/history/episodes': () => [200, historyOf(watched)], '/sync/ratings/shows': () => [200, []],
+    '/users/hidden/dropped/remove': (b) => [200, { deleted: { shows: b.shows.length }, not_found: { shows: [] } }],
+    '/shows/7/progress/watched': () => [200, { aired: 2, completed: 2, next_episode: null }],
+  });
+  const f = async (url, init) => (url.includes('/calendars/') ? { status: 200, text: async () => '[]', headers: new Map() } : fetchFn(url, init));
+  const ctx = { kv, fetchFn: f, clientId: 'cid', now: NOW };
+  const dry = await restoreWatchedDropped({ ...ctx });
+  assert.deepEqual(dry.done.map((d) => d.id).sort(), [5, 7], 'every aired episode watched; half-watched and never-watched stay');
+  assert.ok(!calls.some((c) => c.method === 'POST'), 'a dry run writes nothing');
+  const run = await restoreWatchedDropped({ ...ctx, dryRun: false });
+  assert.deepEqual(calls.filter((c) => c.method === 'POST').map((c) => c.body.shows.map((x) => x.ids.trakt).sort()), [[5, 7]], 'one write');
+  assert.deepEqual(run.done.map((d) => [d.id, d.now]).sort((a, b) => a[0] - b[0]), [[5, 'finished'], [7, 'caughtUp']], 'landed despite Trakt still listing them (pending wins)');
+  assert.equal(run.droppedAfter, 2);
 }
 
 console.log('test-mytv: ok');
