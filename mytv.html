@@ -547,16 +547,14 @@
 					<div class="card-head"><h2 class="card-heading" id="h-watching">Watching</h2><span class="card-note" id="watching-note"></span></div>
 					<div id="watching" class="show-list"></div>
 					<div class="pager hidden" id="watching-pager"></div>
-					<button type="button" class="more hidden" id="stalled-btn"></button>
-					<div id="stalled" class="show-list hidden"></div>
+					<button type="button" class="more hidden" id="caughtup-btn"></button>
+					<div id="caughtup" class="show-list hidden"></div>
 					<div id="watching-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a show"></div>
 				</section>
 				<section class="card half" aria-labelledby="h-upcoming">
 					<div class="card-head"><h2 class="card-heading" id="h-upcoming">Airing soon</h2><span class="card-note" id="upcoming-note"></span></div>
 					<div id="upcoming"></div>
 					<div class="pager hidden" id="upcoming-pager"></div>
-					<button type="button" class="more hidden" id="caughtup-btn"></button>
-					<div id="caughtup" class="show-list hidden"></div>
 				</section>
 			</div>
 
@@ -1860,7 +1858,7 @@ var MyTV = (function () {
 	let showsError = '';
 	let showsToken = 0;        // a stale answer (after logout, or a newer load) is dropped
 	const showsPage = { watching: 0, upcoming: 0, watchlist: 0, dropped: 0 };
-	const showsOpen = { stalled: false, caughtUp: false };
+	const showsOpen = { caughtUp: false };
 	const PAGE_SIZE = { watching: 6, watchlist: 5, dropped: 5 };
 	// The watched button. One write at a time: each patches the server's cached
 	// model, and two at once would each patch the copy from before the other.
@@ -2311,7 +2309,7 @@ var MyTV = (function () {
 	const RATE_HOME = {
 		finished: (m) => m.finished,
 		rated: (m) => MyTV.topRated(m),
-		watching: (m) => [...m.watching, ...m.stalled],
+		watching: (m) => [...m.watching, ...m.stalled, ...m.caughtUp],
 		dropped: (m) => m.dropped,
 	};
 	const RATE_BARS = Object.keys(RATE_HOME);
@@ -2363,7 +2361,7 @@ var MyTV = (function () {
 		next.addEventListener('click', () => go(1));
 		pager.append(prev, el('span', { text: `${start + 1}–${Math.min(start + size, rows.length)} of ${rows.length}` }), next);
 	}
-	// A "Show N more" toggle for a secondary list (Stalled, Caught up).
+	// A "Show N more" toggle for a secondary list (Caught up).
 	function fillToggle(btnId, boxId, openKey, rows, label, draw) {
 		const btn = document.getElementById(btnId);
 		const box = document.getElementById(boxId);
@@ -2509,7 +2507,7 @@ var MyTV = (function () {
 		const stats = document.getElementById('stats');
 		stats.textContent = '';
 		// Each total jumps to the card it counts (by the card's heading id).
-		[[s.watching, 'Watching', 'h-watching'], [s.episodesThisYear, `Episodes in ${MyTV.ctYear(now)}`, 'h-history'], [s.finished, 'Finished', 'h-finished'], [s.watchlist, 'Want to watch', 'h-watchlist']].forEach(([n, label, target]) => {
+		[[(s.watching || 0) + shows.stalled.length, 'Watching', 'h-watching'], [s.episodesThisYear, `Episodes in ${MyTV.ctYear(now)}`, 'h-history'], [s.finished, 'Finished', 'h-finished'], [s.watchlist, 'Want to watch', 'h-watchlist']].forEach(([n, label, target]) => {
 			const stat = el('button', { type: 'button', class: 'stat', title: `Go to ${label}` }, [el('span', { class: 'stat-n', text: (n || 0).toLocaleString('en-US') }), el('span', { class: 'stat-label', text: label })]);
 			stat.addEventListener('click', () => {
 				const card = document.getElementById(target)?.closest('.card');
@@ -2518,17 +2516,19 @@ var MyTV = (function () {
 			stats.appendChild(stat);
 		});
 
-		// Watching, then the shows gone quiet for a year.
-		fillPaged('watching', shows.watching, (r) => watchingRow(r, now));
-		if (undoable && undoable.from === 'watching' && !shows.watching.some((r) => r.id === undoable.id) && !shows.dropped.some((r) => r.id === undoable.id)) {
+		// Watching: in progress, then the shows gone quiet for a year (the
+		// model's `stalled`) on the same pages, last watched first; then the
+		// shows caught up and waiting for more, behind a toggle.
+		const watchingRows = [...shows.watching, ...shows.stalled];
+		fillPaged('watching', watchingRows, (r) => watchingRow(r, now));
+		if (undoable && undoable.from === 'watching' && !watchingRows.some((r) => r.id === undoable.id) && !shows.dropped.some((r) => r.id === undoable.id)) {
 			document.getElementById('watching').prepend(departedRow(undoable));
 		}
 		emptyNote(document.getElementById('watching'), 'Nothing in progress.');
-		document.getElementById('watching-note').textContent = shows.watching.length ? MyTV.plural(shows.watching.length, 'show') : '';
-		fillToggle('stalled-btn', 'stalled', 'stalled', shows.stalled, 'not watched in a year', (r) => plainRow(r, now, r.lastWatched ? `last watched ${MyTV.timeAgo(r.lastWatched, now)}` : '', null, [starsLine(r, 'watching', true), ...holdLines(r, 'stalled')]));
+		document.getElementById('watching-note').textContent = watchingRows.length ? MyTV.plural(watchingRows.length, 'show') : '';
+		fillToggle('caughtup-btn', 'caughtup', 'caughtUp', shows.caughtUp, 'caught up, waiting for more', (r) => plainRow(r, now, r.status ? r.status.replace(/^\w/, (c) => c.toUpperCase()) : '', null, [starsLine(r, 'watching', true), ...holdLines(r, 'caughtup')]));
 
-		// Airing soon, three local days a page (MyTV.airingPage), by day; then
-		// the shows waiting on new episodes.
+		// Airing soon, three local days a page (MyTV.airingPage), by day.
 		// An episode just watched early stays in place for the undo window, with its ✗.
 		const early = undoable && undoable.from === 'upcoming' && undoable.row && !shows.upcoming.some((u) => u.id === undoable.id && u.season === undoable.season && u.number === undoable.number);
 		const upList = early ? [...shows.upcoming, undoable.row].sort((a, b) => (a.firstAired || '').localeCompare(b.firstAired || '')) : shows.upcoming;
@@ -2566,7 +2566,6 @@ var MyTV = (function () {
 			next.addEventListener('click', () => { showsPage.upcoming++; renderShows(); });
 			upPager.append(prev, el('span', { text: `${win.page + 1} of ${win.pages}` }), next);
 		}
-		fillToggle('caughtup-btn', 'caughtup', 'caughtUp', shows.caughtUp, 'caught up, waiting for more', (r) => plainRow(r, now, r.status ? r.status.replace(/^\w/, (c) => c.toUpperCase()) : '', null, holdLines(r, 'caughtup')));
 
 		renderHistory(shows.history, now);
 		renderSearch();
