@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
+import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, STARTED_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -961,7 +961,8 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   for (const raw of ['undrop', 'history-remove', 'watchlist-remove']) assert.ok(!actions.includes(`'${raw}'`), `${raw} is not callable raw`);
   // The page: Restore on Dropped rows, stop only on Watching rows, no Start button (tried and removed).
   assert.ok(html.includes("fillPaged('dropped', shows.dropped, (r) => plainRow(r, now, '', restoreButton(r)));"));
-  assert.ok(!/startButton/.test(html));
+  assert.ok(html.includes("fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : '', startButton(r)));"), 'Start on Want to watch rows');
+  assert.ok(actions.includes("'start-show'"));
   assert.equal((html.match(/[ (]stopButton\(\w+\)[\],)]/g) || []).length, 1, 'the stop button is on Watching only');
   assert.ok(actions.includes("'drop-show'"));
   const sb = html.slice(html.indexOf('function stopButton'), html.indexOf('async function dropShow'));
@@ -1250,6 +1251,58 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.ok(html.includes("earlyWatchable(it) ? watchButton({ ...it, next: { season: it.season, number: it.number, title: it.episodeTitle || null } }, 'upcoming')"));
   const ew = html.slice(html.indexOf('function earlyWatchable'), html.indexOf('function earlyWatchable') + 600);
   assert.ok(ew.includes('shows.upcoming.find((u) => u.id === it.id)') && ew.includes('w.next &&'));
+}
+
+// ---- Start (Want to watch → Watching without a play) ------------------------------
+{
+  // The model: a started show with no plays is in Watching, next from its progress, and off Want to watch.
+  const lst = { listed_at: daysAgo(9), show: { title: 'New One', year: 2026, ids: { trakt: 40, slug: 'new-one' }, status: 'returning series', aired_episodes: 8, country: 'us' } };
+  const started = { 40: { at: daysAgo(1), row: { slug: 'new-one', title: 'New One', year: 2026, poster: null, tmdb: null, country: 'us', network: null, status: 'returning series', aired: 8 } } };
+  const p = { aired: 8, completed: 0, seasons: [], next_episode: { season: 1, number: 1, title: 'Pilot' } };
+  const m = buildShowsModel({ watchlist: [lst], progress: { 40: p }, started, now: NOW });
+  assert.equal(m.watchlist.length, 0, 'hidden from Want to watch even if Trakt still lists it');
+  assert.equal(m.watching.length, 1);
+  assert.deepEqual({ ...m.watching[0].next }, { season: 1, number: 1, title: 'Pilot', firstAired: null });
+  assert.equal(m.watching[0].startedAt, daysAgo(1));
+  assert.equal(m.watching[0].watched, 0);
+  // Without a progress read it still sits in Watching (no ✓), never in "not watched in a year".
+  const m2 = buildShowsModel({ started, now: NOW });
+  assert.equal(m2.watching.length, 1);
+  assert.equal(m2.stalled.length, 0);
+  // Sorted by start date among shows by last watch.
+  const w = [wshow(1, { aired: 10, eps: range(1, 1, 2, daysAgo(3)) })];
+  const m3 = buildShowsModel({ watched: w, index: indexFrom(w), started, now: NOW });
+  assert.deepEqual(m3.watching.map((r) => r.id), [40, 1]);
+  // Dropped wins.
+  const m4 = buildShowsModel({ dropped: [{ show: { title: 'New One', ids: { trakt: 40 } } }], started, now: NOW });
+  assert.equal(m4.watching.length, 0);
+}
+{
+  // startShow: stored, off the Trakt watchlist, into Watching in the cache (no history write).
+  const t = await moveSetup({ '/sync/watchlist/remove': () => [200, { deleted: { shows: 1 } }] });
+  const m0 = await t.kv.get(SHOWS_CACHE_KEY);
+  m0.watchlist = [{ id: 40, slug: 'new-one', title: 'New One', year: 2026, poster: null, tmdb: null, country: 'us', network: null, listedAt: daysAgo(9), status: 'returning series', aired: 8 }];
+  await t.kv.set(SHOWS_CACHE_KEY, m0);
+  const extra = fakeTrakt({ '/shows/40/progress/watched': () => [200, { aired: 8, completed: 0, next_episode: { season: 1, number: 1, title: 'Pilot' } }] });
+  const fetchFn = (url, init) => (url.includes('/shows/40/progress') ? extra.fetchFn(url, init) : t.ctx.fetchFn(url, init));
+  const before = t.calls.length;
+  const r = await startShow({ ...t.ctx, fetchFn, show: 40 });
+  assert.deepEqual(t.writes.map((c) => c.path), ['/sync/watchlist/remove'], 'only the watchlist removal: no play');
+  assert.ok(!rebuiltIn(t.calls, before), 'patched, not rebuilt');
+  assert.equal(r.unlisted, true);
+  assert.equal(r.model.watchlist.length, 0);
+  assert.equal(r.model.watching[0].id, 40);
+  assert.equal(r.model.watching[0].next.number, 1);
+  assert.equal(r.model.stats.watching, m0.watching.length + 1);
+  assert.equal(r.model.stats.watchlist, 0);
+  const saved = await t.kv.get(STARTED_KEY);
+  assert.equal(saved[40].row.title, 'New One');
+  // The stop button clears it.
+  const d = await moveSetup({ '/users/hidden/dropped': () => [201, { added: { shows: 1 } }] });
+  await d.kv.set(STARTED_KEY, { 40: saved[40], 41: { at: NOW, row: {} } });
+  await dropShow({ ...d.ctx, show: 40 });
+  assert.deepEqual(Object.keys(await d.kv.get(STARTED_KEY)), ['41']);
+  await assert.rejects(startShow({ ...t.ctx, show: 0 }), /show must be a Trakt id/);
 }
 
 console.log('test-mytv: ok');
