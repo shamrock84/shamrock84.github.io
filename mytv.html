@@ -171,6 +171,17 @@
 		a.show-title:hover { color: var(--accent); text-decoration: underline; }
 		.show-meta { font-size: 0.78rem; color: var(--muted); }
 		.show-next { font-size: 0.82rem; }
+		/* A non-US show: its flag beside the title (its dates are that country's
+		   broadcast), and the US hold line and editor. */
+		.region { margin-left: 0.35rem; font-size: 0.85rem; cursor: help; }
+		.show-hold { font-size: 0.8rem; color: var(--accent); font-weight: 600; }
+		.hold-link { border: none; background: none; padding: 0; font: inherit; font-size: 0.78rem; color: var(--accent); cursor: pointer; text-align: left; align-self: flex-start; }
+		.hold-link:hover { text-decoration: underline; }
+		.hold-link:disabled { opacity: 0.5; cursor: default; text-decoration: none; }
+		.hold-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; margin-top: 0.3rem; padding: 0.5rem 0.6rem; border-radius: 8px; background: var(--chip-bg); font-size: 0.8rem; }
+		.hold-form label { display: inline-flex; align-items: center; gap: 0.3rem; }
+		.hold-form input { padding: 0.25rem 0.4rem; border-radius: 6px; border: 1px solid var(--border); background: var(--card-bg); color: var(--text); font-size: 16px; }
+		.hold-form input[type="number"] { width: 4rem; }
 		.show-next b { color: var(--accent); font-weight: 600; }
 		/* The watched button: a round tick at the end of a Watching row. */
 		.watch-btn { flex: none; width: 2.2rem; height: 2.2rem; border-radius: 999px; border: 1.5px solid var(--accent); background: var(--card-bg); color: var(--accent); font-size: 1rem; font-weight: 700; line-height: 1; cursor: pointer; }
@@ -782,6 +793,24 @@ var MyTV = (function () {
 	}
 	// "12/09/26": a time's CT date, short enough for a Finished tile (myBooks' format).
 	function ctDate(iso) { return new Date(iso).toLocaleDateString('en-US', { timeZone: TIME_ZONE, month: '2-digit', day: '2-digit', year: '2-digit' }); }
+	// A country code as its flag emoji ("gb" -> 🇬🇧), and its English name.
+	function flag(cc) {
+		if (!/^[a-z]{2}$/i.test(cc || '')) return '';
+		return String.fromCodePoint.apply(null, cc.toUpperCase().split('').map(function (c) { return 0x1F1E6 + c.charCodeAt(0) - 65; }));
+	}
+	function countryName(cc) {
+		try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(cc.toUpperCase()); } catch (e) { return cc.toUpperCase(); }
+	}
+	// A show from outside the US (Trakt's dates are its home broadcast), or null.
+	function abroad(row) { return row && row.country && row.country !== 'us' ? row.country : null; }
+	// A US hold's date, "Jan 15" (with the year when it isn't this CT year).
+	function holdDate(ymd, now) {
+		var t = Date.parse(ymd + 'T12:00:00Z');
+		if (isNaN(t)) return ymd;
+		var opts = { timeZone: 'UTC', month: 'short', day: 'numeric' };
+		if (ymd.slice(0, 4) !== ctDay(now).slice(0, 4)) opts.year = 'numeric';
+		return new Date(t).toLocaleDateString('en-US', opts);
+	}
 	// An air time, "8:00 PM CT".
 	function ctTime(iso) { return new Date(iso).toLocaleTimeString('en-US', { timeZone: TIME_ZONE, hour: 'numeric', minute: '2-digit' }) + ' CT'; }
 	// "Today", "Tomorrow", else "Thu, Dec 11".
@@ -839,7 +868,7 @@ var MyTV = (function () {
 	}
 
 	return { parseCsv: parseCsv, watchedKeys: watchedKeys, planImport: planImport, chunks: chunks, backupFrom: backupFrom, BACKUP_FILES: BACKUP_FILES, hasMorePages: hasMorePages, pagedPath: pagedPath, notFoundNames: notFoundNames,
-		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, ctDate: ctDate, stars: stars, topRated: topRated, TIME_ZONE: TIME_ZONE };
+		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, ctDate: ctDate, flag: flag, countryName: countryName, abroad: abroad, holdDate: holdDate, stars: stars, topRated: topRated, TIME_ZONE: TIME_ZONE };
 })();
 </script>
 
@@ -1887,7 +1916,78 @@ var MyTV = (function () {
 	// Watchlist rows have an episode count but no watched count (not started).
 	function progressText(row) { return !row.aired ? '' : row.watched == null ? MyTV.plural(row.aired, 'episode') : `${row.watched.toLocaleString('en-US')} of ${MyTV.plural(row.aired, 'episode')}`; }
 	function showRow(row, lines, trailing) {
-		return el('div', { class: 'show-row' }, [poster(row, 'poster-sm'), el('div', { class: 'show-main' }, [showLink(row), ...lines.filter(Boolean)]), trailing || null]);
+		const head = [showLink(row)];
+		const cc = MyTV.abroad(row);
+		if (cc) {
+			const name = MyTV.countryName(cc);
+			const where = `${/^(United|Netherlands|Philippines|Czech|Dominican)/.test(name) ? 'the ' : ''}${name}${row.network ? ` (${row.network})` : ''}`;
+			head.push(el('span', { class: 'region', text: MyTV.flag(cc), title: `From ${where}: its dates are that broadcast, not the US's`, 'aria-label': `From ${where}` }));
+		}
+		return el('div', { class: 'show-row' }, [poster(row, 'poster-sm'), el('div', { class: 'show-main' }, [el('span', {}, head), ...lines.filter(Boolean)]), trailing || null]);
+	}
+
+	// ---- US holds ----------------------------------------------------------
+	// A non-US show's season can be held until its US date (tvshows.mjs
+	// setHold): until then it doesn't count as aired, has no ✓, and isn't in
+	// Airing soon. Logged in, every flagged row in Watching, Airing soon and
+	// Caught up offers "Set US date"; a held row shows "US: Jan 15 · from S02"
+	// and can be changed or cleared. Saving rebuilds the model (a few seconds).
+	let holdEdit = null;            // the row whose editor is open: { id, where }
+	function holdLines(row, where, season) {
+		const out = [];
+		const now = Date.now();
+		if (row.hold) out.push(el('span', { class: 'show-hold', text: `US: ${MyTV.holdDate(row.hold.until, now)} · from ${MyTV.epCode(row.hold.season, 1).slice(0, 3)}` }));
+		if (!isLoggedIn() || (!MyTV.abroad(row) && !row.hold)) return out;
+		const open = holdEdit && holdEdit.id === row.id && holdEdit.where === where;
+		if (!open) {
+			const link = el('button', { type: 'button', class: 'hold-link', text: row.hold ? 'Change US date' : 'Set US date', title: 'Hold this show\'s season until it airs in the US' });
+			link.disabled = watchBusy !== null;
+			link.addEventListener('click', () => { holdEdit = { id: row.id, where }; renderShows(); });
+			out.push(link);
+			return out;
+		}
+		const seasonIn = el('input', { type: 'number', min: '1', max: '200', step: '1', value: String((row.hold && row.hold.season) || season || ''), 'aria-label': 'Season' });
+		const tomorrow = MyTV.ctDay(now + 86400000);
+		const dateIn = el('input', { type: 'date', min: tomorrow, value: (row.hold && row.hold.until) || '', 'aria-label': 'US date' });
+		const busy = watchBusy !== null;
+		const save = el('button', { type: 'button', class: 'add-btn', text: 'Save' });
+		save.disabled = busy;
+		save.addEventListener('click', () => saveHold(row, Number(seasonIn.value), dateIn.value));
+		const kids = [el('label', {}, [document.createTextNode('Season'), seasonIn]), el('label', {}, [document.createTextNode('arrives in the US'), dateIn]), save];
+		if (row.hold) {
+			const clear = el('button', { type: 'button', class: 'add-btn secondary', text: 'Clear' });
+			clear.disabled = busy;
+			clear.addEventListener('click', () => saveHold(row, null, null));
+			kids.push(clear);
+		}
+		const cancel = el('button', { type: 'button', class: 'add-btn secondary', text: 'Cancel' });
+		cancel.addEventListener('click', () => { holdEdit = null; renderShows(); });
+		kids.push(cancel);
+		out.push(el('div', { class: 'hold-form', role: 'group', 'aria-label': `US date for ${row.title}` }, kids));
+		return out;
+	}
+	async function saveHold(row, season, until) {
+		if (watchBusy !== null) return;
+		if (until !== null && !(Number.isInteger(season) && season >= 1 && /^\d{4}-\d{2}-\d{2}$/.test(until))) {
+			setStatus('Pick a season and the date it arrives in the US.', 'error');
+			return;
+		}
+		watchBusy = `hold:${row.id}`;
+		setStatus(until ? `Holding ${row.title} season ${season} until ${MyTV.holdDate(until, Date.now())}…` : `Clearing the US date for ${row.title}…`);
+		renderShows();
+		try {
+			const r = await postTrakt(until ? { action: 'hold', show: row.id, season, until } : { action: 'hold', show: row.id, until: null });
+			if (!isLoggedIn()) return;
+			shows = r.model;
+			watchBusy = null;
+			holdEdit = null;
+			renderShows();
+			setStatus(until ? `${row.title}: season ${season} waits for the US, ${MyTV.holdDate(until, Date.now())}.` : `${row.title}: US date cleared.`, 'ok');
+		} catch (err) {
+			watchBusy = null;
+			renderShows();
+			setStatus(`Couldn't save the US date for ${row.title}: ${err.message}`, 'error');
+		}
 	}
 	function meta(text) { return text ? el('span', { class: 'show-meta', text }) : null; }
 
@@ -1903,7 +2003,7 @@ var MyTV = (function () {
 			if (row.next.title) next.appendChild(document.createTextNode(` · ${row.next.title}`));
 		}
 		const last = row.lastWatched ? `last watched ${MyTV.timeAgo(row.lastWatched, now)}` : '';
-		return showRow(row, [next, bar(row), meta([progressText(row), last].filter(Boolean).join(' · '))], undo ? undoButton() : row.next ? watchButton(row) : null);
+		return showRow(row, [next, bar(row), meta([progressText(row), last].filter(Boolean).join(' · ')), ...holdLines(row, 'watching', row.next && row.next.season)], undo ? undoButton() : row.next ? watchButton(row) : null);
 	}
 	// The show just marked when it has left Watching (its last episode moved it
 	// to Finished or Caught up): kept at the top for the undo window, so the ✗
@@ -1989,9 +2089,9 @@ var MyTV = (function () {
 			setStatus(`Couldn't undo ${name}: ${err.message}`, 'error');
 		}
 	}
-	function plainRow(row, now, when, trailing) {
+	function plainRow(row, now, when, trailing, extra) {
 		const bits = [row.year, progressText(row), when].filter(Boolean);
-		return showRow(row, [meta(bits.join(' · '))], trailing);
+		return showRow(row, [meta(bits.join(' · ')), ...(extra || [])], trailing);
 	}
 
 	// ---- Restore -----------------------------------------------------------
@@ -2328,7 +2428,7 @@ var MyTV = (function () {
 		}
 		emptyNote(document.getElementById('watching'), 'Nothing in progress.');
 		document.getElementById('watching-note').textContent = shows.watching.length ? MyTV.plural(shows.watching.length, 'show') : '';
-		fillToggle('stalled-btn', 'stalled', 'stalled', shows.stalled, 'not watched in a year', (r) => plainRow(r, now, r.lastWatched ? `last watched ${MyTV.timeAgo(r.lastWatched, now)}` : ''));
+		fillToggle('stalled-btn', 'stalled', 'stalled', shows.stalled, 'not watched in a year', (r) => plainRow(r, now, r.lastWatched ? `last watched ${MyTV.timeAgo(r.lastWatched, now)}` : '', null, holdLines(r, 'stalled')));
 
 		// Airing soon, three local days a page (MyTV.airingPage), by day; then
 		// the shows waiting on new episodes.
@@ -2337,13 +2437,16 @@ var MyTV = (function () {
 		document.getElementById('upcoming-note').textContent = win.label;
 		const up = document.getElementById('upcoming');
 		up.textContent = '';
+		const offered = new Set(); // "Set US date" once per show on a page
 		MyTV.groupByDay(win.items, now).forEach((g) => {
 			const group = el('div', { class: 'day-group' }, [el('h3', { class: 'day-label', text: g.label })]);
 			g.items.forEach((it) => {
 				const time = MyTV.ctTime(it.firstAired);
 				const ep = el('span', { class: 'show-next' }, [el('b', { text: MyTV.epCode(it.season, it.number) })]);
 				if (it.episodeTitle) ep.appendChild(document.createTextNode(` · ${it.episodeTitle}`));
-				group.appendChild(showRow(it, [ep, meta(time)]));
+				const first = !offered.has(it.id);
+				offered.add(it.id);
+				group.appendChild(showRow(it, [ep, meta(time), ...(first ? holdLines(it, 'upcoming', it.season) : [])]));
 			});
 			up.appendChild(group);
 		});
@@ -2360,7 +2463,7 @@ var MyTV = (function () {
 			next.addEventListener('click', () => { showsPage.upcoming++; renderShows(); });
 			upPager.append(prev, el('span', { text: `${win.page + 1} of ${win.pages}` }), next);
 		}
-		fillToggle('caughtup-btn', 'caughtup', 'caughtUp', shows.caughtUp, 'caught up, waiting for more', (r) => plainRow(r, now, r.status ? r.status.replace(/^\w/, (c) => c.toUpperCase()) : ''));
+		fillToggle('caughtup-btn', 'caughtup', 'caughtUp', shows.caughtUp, 'caught up, waiting for more', (r) => plainRow(r, now, r.status ? r.status.replace(/^\w/, (c) => c.toUpperCase()) : '', null, holdLines(r, 'caughtup')));
 
 		renderHistory(shows.history, now);
 		renderSearch();
