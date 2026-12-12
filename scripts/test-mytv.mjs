@@ -1025,7 +1025,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
 // Each total at the top scrolls to its card by the card's heading id: a renamed
 // heading id would leave its total doing nothing, with no error.
 {
-	const m = html.match(/\[\[s\.watching, 'Watching', '([\w-]+)'\], \[s\.episodesThisYear, [^,]+, '([\w-]+)'\], \[s\.finished, 'Finished', '([\w-]+)'\], \[s\.watchlist, 'Want to watch', '([\w-]+)'\]\]/);
+	const m = html.match(/\[\[\(s\.watching \|\| 0\) \+ shows\.stalled\.length, 'Watching', '([\w-]+)'\], \[s\.episodesThisYear, [^,]+, '([\w-]+)'\], \[s\.finished, 'Finished', '([\w-]+)'\], \[s\.watchlist, 'Want to watch', '([\w-]+)'\]\]/);
 	assert.ok(m, 'the four totals each name a target heading');
 	assert.deepEqual(m.slice(1), ['h-watching', 'h-history', 'h-finished', 'h-watchlist']);
 	for (const id of m.slice(1)) assert.ok(html.includes(`<h2 class="card-heading" id="${id}">`), `heading #${id} exists`);
@@ -1372,12 +1372,24 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
 // carry the stars line (logged out, only when rated).
 {
   for (const id of ['finished', 'rated', 'watching', 'dropped']) assert.ok(html.includes(`id="${id}-rate-bar"`), `${id} has a rating bar`);
-  assert.match(html, /watching: \(m\) => \[\.\.\.m\.watching, \.\.\.m\.stalled\]/);
+  assert.match(html, /watching: \(m\) => \[\.\.\.m\.watching, \.\.\.m\.stalled, \.\.\.m\.caughtUp\]/);
   assert.match(html, /dropped: \(m\) => m\.dropped/);
   assert.match(html, /starsLine\(row, 'watching', true\)/, 'Watching rows');
-  assert.match(html, /starsLine\(r, 'watching', true\), \.\.\.holdLines\(r, 'stalled'\)/, 'not watched in a year rows');
+  assert.match(html, /starsLine\(r, 'watching', true\), \.\.\.holdLines\(r, 'caughtup'\)/, 'Caught up rows');
   assert.match(html, /starsLine\(r, 'dropped', true\)/, 'Did not finish rows');
   assert.match(html, /if \(inRow && !r\.rating && !isLoggedIn\(\)\) return null;/);
+}
+
+// Watching holds the in-progress shows and the ones gone quiet for a year on
+// the same pages, with Caught up behind a toggle at the bottom of the card
+// (moved from Airing soon); there is no separate "not watched in a year" list.
+{
+  assert.match(html, /const watchingRows = \[\.\.\.shows\.watching, \.\.\.shows\.stalled\];\n\t\tfillPaged\('watching', watchingRows,/);
+  assert.ok(!html.includes('id="stalled'), 'no stalled list or button');
+  const watchingCard = html.slice(html.indexOf('aria-labelledby="h-watching"'), html.indexOf('aria-labelledby="h-upcoming"'));
+  assert.ok(watchingCard.includes('id="caughtup-btn"') && watchingCard.includes('id="caughtup"'), 'Caught up sits in the Watching card');
+  const upcomingCard = html.slice(html.indexOf('aria-labelledby="h-upcoming"'), html.indexOf('aria-labelledby="h-finished"'));
+  assert.ok(!upcomingCard.includes('caughtup'), 'not in Airing soon');
 }
 
 console.log('test-mytv: ok');
