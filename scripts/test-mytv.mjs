@@ -371,6 +371,11 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.equal(m.history.recent.length, 12);
   assert.ok(m.history.recent.every((r) => r.id !== 5), 'a dropped show stays out of Recently watched');
   assert.equal(m.history.recent[0].id, 1);
+  assert.equal(m.stalled[0].next, undefined, 'a quiet show with no progress read has no next episode');
+  // A quiet show's progress read gives it a next episode (its ✓ in Watching); it stays Stalled.
+  const mq = buildShowsModel({ watched, dropped, progress: { ...progress, 2: { aired: 10, completed: 3, next_episode: { season: 1, number: 4, title: 'Four' } } }, index: indexFrom(watched), now: NOW });
+  assert.deepEqual(mq.stalled.map((r) => r.id), [2]);
+  assert.deepEqual(mq.stalled[0].next, { season: 1, number: 4, title: 'Four', firstAired: null });
   // Progress overrides the sync counts: a show the progress read finds complete moves on.
   const m2 = buildShowsModel({ watched, dropped, progress: { 1: { aired: 4, completed: 4 } }, index: indexFrom(watched), now: NOW });
   assert.deepEqual(m2.caughtUp.map((r) => r.id).sort(), [1, 4]);
@@ -416,6 +421,27 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   await loadShows({ ...ctx, refresh: true });
   assert.ok(calls.length > before, 'refresh skips the cache');
   assert.ok(await kv.get(SHOWS_CACHE_KEY));
+}
+{
+  // loadShows reads progress for the quiet shows too (Watching first), so
+  // each gets a ✓ in the Watching card.
+  const kv = fakeKv();
+  await kv.set(TOKENS_KEY, { access_token: 'a', refresh_token: 'r', expires_at: NOW + 86400000 });
+  const shows = [wshow(1, { aired: 10, eps: range(1, 1, 2, daysAgo(3)) }), wshow(2, { aired: 10, eps: range(1, 1, 3, daysAgo(500)) })];
+  const { fetchFn, calls } = fakeTrakt({
+    '/sync/watched/shows': () => [200, shows],
+    '/sync/history/episodes': () => [200, historyOf(shows)],
+    '/users/hidden/dropped': () => [200, []],
+    '/sync/watchlist/shows': () => [200, []],
+    '/shows/1/progress/watched': () => [200, { aired: 10, completed: 2, next_episode: { season: 1, number: 3, title: 'Three' } }],
+    '/shows/2/progress/watched': () => [200, { aired: 10, completed: 3, next_episode: { season: 1, number: 4, title: 'Four' } }],
+  });
+  const routesFetch = async (url, init) => (url.includes('/calendars/') ? { status: 200, text: async () => '[]', headers: new Map() } : fetchFn(url, init));
+  const m = await loadShows({ kv, fetchFn: routesFetch, clientId: 'cid', now: NOW });
+  assert.equal(m.progressRead, 2);
+  assert.ok(calls.some((c) => c.path.startsWith('/shows/2/progress/watched')), 'the quiet show gets a progress read');
+  assert.deepEqual(m.stalled.map((r) => [r.id, r.next && r.next.number]), [[2, 4]]);
+  assert.deepEqual(m.watching.map((r) => [r.id, r.next && r.next.number]), [[1, 3]]);
 }
 {
   // The endpoint: 'shows' is an action, and a write or disconnect clears the cache.
