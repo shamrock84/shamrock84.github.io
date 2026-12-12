@@ -27,6 +27,10 @@ on:
         description: 'With shows: rebuild the model from Trakt instead of the cache'
         type: boolean
         default: false
+      full:
+        description: 'Print each path''s whole answer, untrimmed'
+        type: boolean
+        default: false
 
 jobs:
   probe:
@@ -57,4 +61,5 @@ jobs:
           PROBE_PATHS: ${{ inputs.paths }}
           PROBE_SHOWS: ${{ inputs.shows }}
           PROBE_REFRESH: ${{ inputs.refresh }}
+          PROBE_FULL: ${{ inputs.full }}
         run: node scripts/probe-trakt.mjs

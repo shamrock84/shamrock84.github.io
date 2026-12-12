@@ -115,7 +115,9 @@ async function main() {
     const r = await call({ action: 'get', path });
     const b = r.body || {};
     console.log(`\n== GET ${path} -> server ${r.status}, trakt ${b.status ?? '-'} ${JSON.stringify(b.headers || {})}`);
-    console.log(JSON.stringify(trim(b.body ?? b), null, 1).slice(0, 3000));
+    // PROBE_FULL=true prints the whole answer (to find one show in a long list).
+    if (process.env.PROBE_FULL === 'true') console.log(JSON.stringify(b.body ?? b));
+    else console.log(JSON.stringify(trim(b.body ?? b), null, 1).slice(0, 3000));
   }
 }
 
