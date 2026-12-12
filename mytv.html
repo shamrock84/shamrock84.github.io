@@ -308,6 +308,9 @@
 		.rate-half:disabled { cursor: default; }
 		.rate-half:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 		.rate-bar .add-btn { padding: 0.3rem 0.7rem; }
+		/* In a list row (Watching, Did not finish) the stars line sits under the
+		   meta line; the bar opens under that card. */
+		.show-main .rate-btn, .show-main .row-stars { align-self: flex-start; font-size: 0.8rem; }
 
 		/* History: the chart, the recent list on the right; they stack on a phone. */
 		.history-split { display: flex; gap: 1.5rem; align-items: stretch; }
@@ -546,6 +549,7 @@
 					<div class="pager hidden" id="watching-pager"></div>
 					<button type="button" class="more hidden" id="stalled-btn"></button>
 					<div id="stalled" class="show-list hidden"></div>
+					<div id="watching-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a show"></div>
 				</section>
 				<section class="card half" aria-labelledby="h-upcoming">
 					<div class="card-head"><h2 class="card-heading" id="h-upcoming">Airing soon</h2><span class="card-note" id="upcoming-note"></span></div>
@@ -586,6 +590,7 @@
 					<div class="card-head"><h2 class="card-heading" id="h-dropped">Did not finish</h2><span class="card-note" id="dropped-note"></span></div>
 					<div id="dropped" class="show-list"></div>
 					<div class="pager hidden" id="dropped-pager"></div>
+					<div id="dropped-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a show"></div>
 				</section>
 			</div>
 
@@ -2010,7 +2015,7 @@ var MyTV = (function () {
 		}
 		const last = row.lastWatched ? `last watched ${MyTV.timeAgo(row.lastWatched, now)}` : row.startedAt ? `started ${MyTV.timeAgo(row.startedAt, now)}` : '';
 		const actions = undo ? undoButton() : el('div', { class: 'row-actions' }, [row.next ? watchButton(row) : null, stopButton(row)]);
-		return showRow(row, [next, bar(row), meta([progressText(row), last].filter(Boolean).join(' · ')), ...holdLines(row, 'watching', row.next && row.next.season)], actions);
+		return showRow(row, [next, bar(row), meta([progressText(row), last].filter(Boolean).join(' · ')), starsLine(row, 'watching', true), ...holdLines(row, 'watching', row.next && row.next.season)], actions);
 	}
 	// The show just marked when it has left Watching (its last episode moved it
 	// to Finished or Caught up): kept at the top for the undo window, so the ✗
@@ -2204,9 +2209,12 @@ var MyTV = (function () {
 
 	function meta2(text) { return text ? el('span', { class: 'tile-meta', text }) : null; }
 
-	// ---- Ratings: stars under each Finished tile ---------------------------
+	// ---- Ratings: stars under each Finished and Top Rated tile, and on the
+	// rows of Watching (and its "not watched in a year") and Did not finish.
 	// Trakt's 1–10 shown as stars out of five (MyTV.stars). Logged in, the
-	// stars line is a button that opens the rating bar under the strip:
+	// stars line is a button that opens the rating bar under its card
+	// (RATE_BARS; one open at a time). Logged out, a list row shows its stars
+	// only when rated (no "unrated" line on every row). The bar holds:
 	// five stars, each a half (odd) and a whole (even) button, plus Clear.
 	// One write at a time (watchBusy), patched into the cached model.
 	let rating = null;              // the show being rated: { id, title, strip }
@@ -2217,18 +2225,21 @@ var MyTV = (function () {
 		}
 		return null;
 	}
-	function starsLine(r, strip) {
+	function starsLine(r, strip, inRow) {
+		if (inRow && !r.rating && !isLoggedIn()) return null;
 		const shown = r.rating ? el('span', { class: 'stars', 'aria-label': `${r.rating / 2} stars`, text: MyTV.stars(r.rating) }) : document.createTextNode(isLoggedIn() ? 'Rate' : 'unrated');
-		if (!isLoggedIn()) return el('span', { class: 'tile-meta' }, [shown]);
+		if (!isLoggedIn()) return el('span', { class: `tile-meta${inRow ? ' row-stars' : ''}` }, [shown]);
 		const btn = el('button', { type: 'button', class: 'rate-btn tile-meta', title: r.rating ? 'Change your rating' : 'Rate this show', 'aria-label': `Rate ${r.title}` }, [shown]);
 		btn.addEventListener('click', () => { rating = rating && rating.id === r.id && rating.strip === strip ? null : { id: r.id, title: r.title, strip }; renderRateBar(); });
 		return btn;
 	}
-	// The bar sits under the strip whose stars were clicked; the other is
-	// hidden. It stays open (on the same show) as Top Rated re-sorts.
+	// The bar sits under the card whose stars were clicked; the others are
+	// hidden. It stays open (on the same show) as Top Rated re-sorts, and
+	// closes if the show leaves that card.
 	function renderRateBar() {
-		const row = rating && shows && findRow(rating.id);
-		for (const id of STRIPS) {
+		let row = rating && shows && findRow(rating.id);
+		if (row && !RATE_HOME[rating.strip](shows).some((x) => x.id === row.id)) row = null;
+		for (const id of RATE_BARS) {
 			const other = document.getElementById(`${id}-rate-bar`);
 			other.textContent = '';
 			other.classList.toggle('hidden', !(row && isLoggedIn() && rating.strip === id));
@@ -2296,6 +2307,14 @@ var MyTV = (function () {
 		updateStrip(id);
 	}
 	const STRIPS = ['finished', 'rated'];
+	// Every card with a rating bar, and the rows it holds.
+	const RATE_HOME = {
+		finished: (m) => m.finished,
+		rated: (m) => MyTV.topRated(m),
+		watching: (m) => [...m.watching, ...m.stalled],
+		dropped: (m) => m.dropped,
+	};
+	const RATE_BARS = Object.keys(RATE_HOME);
 	for (const id of STRIPS) {
 		const track = document.getElementById(id);
 		track.addEventListener('scroll', () => updateStrip(id), { passive: true });
@@ -2506,7 +2525,7 @@ var MyTV = (function () {
 		}
 		emptyNote(document.getElementById('watching'), 'Nothing in progress.');
 		document.getElementById('watching-note').textContent = shows.watching.length ? MyTV.plural(shows.watching.length, 'show') : '';
-		fillToggle('stalled-btn', 'stalled', 'stalled', shows.stalled, 'not watched in a year', (r) => plainRow(r, now, r.lastWatched ? `last watched ${MyTV.timeAgo(r.lastWatched, now)}` : '', null, holdLines(r, 'stalled')));
+		fillToggle('stalled-btn', 'stalled', 'stalled', shows.stalled, 'not watched in a year', (r) => plainRow(r, now, r.lastWatched ? `last watched ${MyTV.timeAgo(r.lastWatched, now)}` : '', null, [starsLine(r, 'watching', true), ...holdLines(r, 'stalled')]));
 
 		// Airing soon, three local days a page (MyTV.airingPage), by day; then
 		// the shows waiting on new episodes.
@@ -2563,7 +2582,7 @@ var MyTV = (function () {
 		emptyNote(document.getElementById('watchlist'), 'Nothing you want to watch yet.');
 		document.getElementById('watchlist-note').textContent = shows.watchlist.length ? MyTV.plural(shows.watchlist.length, 'show') : '';
 
-		fillPaged('dropped', shows.dropped, (r) => plainRow(r, now, '', restoreButton(r)));
+		fillPaged('dropped', shows.dropped, (r) => plainRow(r, now, '', restoreButton(r), [starsLine(r, 'dropped', true)]));
 		emptyNote(document.getElementById('dropped'), 'No shows you didn\'t finish.');
 		document.getElementById('dropped-note').textContent = shows.dropped.length ? MyTV.plural(shows.dropped.length, 'show') : '';
 	}
