@@ -2103,12 +2103,15 @@ var MyTV = (function () {
 
 	// ---- Did not finish (stop) and Restore ------------------------------------
 	// The stop button hides a show on Trakt and moves it to Did not finish
-	// (tvshows.mjs dropShow, a patch, so it's quick). It doesn't ask first:
-	// Restore on that card brings it back. Same one-write rule as ✓.
+	// (tvshows.mjs dropShow, a patch, so it's quick), after a confirm, since
+	// it sits beside ✓. Restore on that card brings it back. Same one-write
+	// rule as ✓.
 	function stopButton(row) {
 		const btn = el('button', { type: 'button', class: `watch-btn stop${watchBusy === `drop:${row.id}` ? ' busy' : ''}`, title: 'Move to Did not finish (Restore brings it back)', 'aria-label': `Move ${row.title} to Did not finish` });
 		btn.disabled = watchBusy !== null;
-		btn.addEventListener('click', () => dropShow(row));
+		btn.addEventListener('click', () => {
+			if (window.confirm(`Move ${row.title} to Did not finish?\n\nYou can bring it back with Restore on that card.`)) dropShow(row);
+		});
 		return btn;
 	}
 	async function dropShow(row) {
