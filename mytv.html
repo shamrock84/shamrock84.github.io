@@ -2008,7 +2008,7 @@ var MyTV = (function () {
 			next = el('span', { class: 'show-next' }, [el('b', { text: `Next: ${MyTV.epCode(row.next.season, row.next.number)}` })]);
 			if (row.next.title) next.appendChild(document.createTextNode(` · ${row.next.title}`));
 		}
-		const last = row.lastWatched ? `last watched ${MyTV.timeAgo(row.lastWatched, now)}` : '';
+		const last = row.lastWatched ? `last watched ${MyTV.timeAgo(row.lastWatched, now)}` : row.startedAt ? `started ${MyTV.timeAgo(row.startedAt, now)}` : '';
 		const actions = undo ? undoButton() : el('div', { class: 'row-actions' }, [row.next ? watchButton(row) : null, stopButton(row)]);
 		return showRow(row, [next, bar(row), meta([progressText(row), last].filter(Boolean).join(' · ')), ...holdLines(row, 'watching', row.next && row.next.season)], actions);
 	}
@@ -2108,6 +2108,38 @@ var MyTV = (function () {
 	function plainRow(row, now, when, trailing, extra) {
 		const bits = [row.year, progressText(row), when].filter(Boolean);
 		return showRow(row, [meta(bits.join(' · ')), ...(extra || [])], trailing);
+	}
+
+	// ---- Start --------------------------------------------------------------
+	// Want to watch's Start moves a show to Watching without marking anything
+	// watched (tvshows.mjs startShow): it waits there with its first episode
+	// next. Like the stop button it doesn't ask; the stop button sends it to
+	// Did not finish, whose Restore puts a never-watched show back here.
+	function startButton(row) {
+		const btn = el('button', { type: 'button', class: `add-btn secondary${watchBusy === `start:${row.id}` ? ' busy' : ''}`, text: 'Start', title: 'Start: move to Watching (nothing is marked watched)', 'aria-label': `Start ${row.title}` });
+		btn.disabled = watchBusy !== null;
+		btn.addEventListener('click', () => startShow(row));
+		return btn;
+	}
+	async function startShow(row) {
+		if (watchBusy !== null) return;
+		watchBusy = `start:${row.id}`;
+		setStatus(`Starting ${row.title}…`);
+		renderShows();
+		try {
+			const r = await postTrakt({ action: 'start-show', show: row.id });
+			if (!isLoggedIn()) return;
+			shows = r.model;
+			watchBusy = null;
+			showsPage.watching = 0; // it sorts first
+			renderShows();
+			const off = r.unlisted ? '' : ' (Trakt still lists it on your watchlist; myTV hides it from Want to watch.)';
+			setStatus(`Started ${row.title}: it's in Watching.${off}`, 'ok');
+		} catch (err) {
+			watchBusy = null;
+			renderShows();
+			setStatus(`Couldn't start ${row.title}: ${err.message}`, 'error');
+		}
 	}
 
 	// ---- Did not finish (stop) and Restore ------------------------------------
@@ -2527,7 +2559,7 @@ var MyTV = (function () {
 		fillStrip('rated', MyTV.topRated(shows), 'No rated shows yet. Rate one from its stars.');
 		renderRateBar();
 
-		fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : ''));
+		fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : '', startButton(r)));
 		emptyNote(document.getElementById('watchlist'), 'Nothing you want to watch yet.');
 		document.getElementById('watchlist-note').textContent = shows.watchlist.length ? MyTV.plural(shows.watchlist.length, 'show') : '';
 

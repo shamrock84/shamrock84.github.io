@@ -267,14 +267,15 @@ export function placeShow(row, p, now) {
     const ended = row.status === 'ended' || row.status === 'canceled';
     return { list: ended ? 'finished' : 'caughtUp', row: base };
   }
-  const recent = row.lastWatched && now - Date.parse(row.lastWatched) <= RECENT_DAYS * DAY_MS;
+  // A show started from Want to watch (STARTED_KEY) with no play yet is in Watching.
+  const recent = row.lastWatched ? now - Date.parse(row.lastWatched) <= RECENT_DAYS * DAY_MS : !!row.startedAt;
   if (!recent) return { list: 'stalled', row: base };
   const ne = p && p.next_episode;
   const next = ne ? { season: ne.season, number: ne.number, title: ne.title || null, firstAired: ne.first_aired || null } : (row.next || null);
   return { list: 'watching', row: { ...base, next } };
 }
 
-export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], progress = {}, index = emptyIndex(), ratings = [], holds = {}, now = Date.now() }) {
+export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], progress = {}, index = emptyIndex(), ratings = [], holds = {}, started = {}, now = Date.now() }) {
   const held = activeHolds(holds, now);
   const droppedIds = new Set(dropped.map(idOf).filter(Boolean));
   const out = { watching: [], stalled: [], caughtUp: [], finished: [], dropped: [], watchlist: [], upcoming: [], history: null, stats: null, builtAt: new Date(now).toISOString() };
@@ -285,6 +286,17 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
     const row = { ...brief(show), watched: regularCount(index, id), aired: Number(show.aired_episodes) || 0, status: show.status || null, lastWatched: item.last_watched_at || null };
     if (droppedIds.has(id)) { out.dropped.push(row); continue; }
     if (held[id]) row.hold = held[id];
+    if (started[id]) row.startedAt = started[id].at;
+    const placed = placeShow(row, holdProgress(progress[id], held[id]), now);
+    out[placed.list].push(placed.row);
+  }
+  // Started shows with no play yet: Watching, next episode from their progress read.
+  const inWatched = new Set(watched.map(idOf).filter(Boolean));
+  for (const [key, st] of Object.entries(started)) {
+    const id = Number(key);
+    if (!st || inWatched.has(id) || droppedIds.has(id)) continue;
+    const row = { ...st.row, id, watched: 0, lastWatched: null, startedAt: st.at };
+    if (held[id]) row.hold = held[id];
     const placed = placeShow(row, holdProgress(progress[id], held[id]), now);
     out[placed.list].push(placed.row);
   }
@@ -294,11 +306,12 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
     const id = idOf(item);
     if (id && !inDropped.has(id)) { out.dropped.push({ ...brief(item.show), watched: 0, aired: 0, status: null, lastWatched: null }); inDropped.add(id); }
   }
-  const byLast = (a, b) => (b.lastWatched || '').localeCompare(a.lastWatched || '');
+  const byLast = (a, b) => (b.lastWatched || b.startedAt || '').localeCompare(a.lastWatched || a.startedAt || '');
   for (const k of ['watching', 'stalled', 'caughtUp', 'finished', 'dropped']) out[k].sort(byLast);
 
   for (const item of watchlist) {
     if (!item.show || !idOf(item)) continue;
+    if (started[idOf(item)]) continue; // started: in Watching, even if Trakt still lists it
     out.watchlist.push({ ...brief(item.show), listedAt: item.listed_at || null, status: item.show.status || null, aired: Number(item.show.aired_episodes) || 0 });
   }
   out.watchlist.sort((a, b) => (b.listedAt || '').localeCompare(a.listedAt || ''));
@@ -396,13 +409,16 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
     getAll(ctx, '/sync/ratings/shows').catch(() => []),
   ]);
   const holds = (await kv.get(HOLDS_KEY).catch(() => null)) || {};
+  const started = (await kv.get(STARTED_KEY).catch(() => null)) || {};
   const calendar = calendarAnswer.status === 200 && Array.isArray(calendarAnswer.body) ? calendarAnswer.body : [];
 
   // Progress only for shows that look in progress and recent (see the header).
   const first = buildShowsModel({ watched, dropped, watchlist: [], calendar: [], index, now });
   // A held show always gets one: placing it needs its seasons.
   const heldIds = Object.keys(activeHolds(holds, now)).map(Number);
-  const ids = [...new Set([...first.watching.slice(0, MAX_PROGRESS).map((r) => r.id), ...heldIds])];
+  const watchedIds = new Set(watched.map(idOf).filter(Boolean));
+  const startedIds = Object.keys(started).map(Number).filter((id) => !watchedIds.has(id));
+  const ids = [...new Set([...first.watching.slice(0, MAX_PROGRESS).map((r) => r.id), ...heldIds, ...startedIds])];
   const progress = {};
   let i = 0;
   await Promise.all(Array.from({ length: PROGRESS_CONCURRENCY }, async () => {
@@ -412,7 +428,7 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
       if (r && r.status === 200 && r.body) progress[id] = r.body;
     }
   }));
-  const model = buildShowsModel({ watched, dropped, watchlist, calendar, progress, index, ratings, holds, now });
+  const model = buildShowsModel({ watched, dropped, watchlist, calendar, progress, index, ratings, holds, started, now });
   model.progressRead = ids.length;
   model.historyRebuilt = rebuilt;
   model.posters = await addPosters(model, { kv, fetchFn, tmdbToken });
@@ -478,7 +494,8 @@ function replace(model, found, row, p, now) {
   model[found.list].splice(found.index, 1);
   const placed = placeShow(row, holdProgress(p, row.hold), now);
   const list = model[placed.list];
-  const at = list.findIndex((r) => (r.lastWatched || '') < (placed.row.lastWatched || ''));
+  const key = (r) => r.lastWatched || r.startedAt || '';
+  const at = list.findIndex((r) => key(r) < key(placed.row));
   list.splice(at < 0 ? list.length : at, 0, placed.row);
   return placed;
 }
@@ -673,6 +690,50 @@ const validShow = (show) => {
   if (!(Number.isInteger(show) && show > 0)) throw Object.assign(new Error('Nothing was sent to Trakt — show must be a Trakt id.'), { status: 400 });
 };
 
+// ---- Start ------------------------------------------------------------------------
+// Want to watch's Start: the show moves to Watching without a play. Trakt has
+// no "watching" state (its Watching is "has plays"), so a started show is
+// ours: STARTED_KEY holds { at, row } by show (row: what the card needs,
+// since the show is no longer on any Trakt list it reads). It leaves the
+// Trakt watchlist (best effort; the model hides it from Want to watch
+// anyway) and waits in Watching with its first episode next (a progress
+// read). Once it has plays, Trakt's history places it as usual; the entry
+// only dates when it was started. The stop button clears it.
+export const STARTED_KEY = 'tv:started';
+export async function startShow({ kv, fetchFn, clientId, tmdbToken, show, now = Date.now() }) {
+  validShow(show);
+  const ctx = { kv: memoKv(kv), fetchFn, clientId, now };
+  const cached = await kv.get(SHOWS_CACHE_KEY);
+  let listed = cached && cached.builtAt ? (cached.watchlist || []).find((r) => r.id === show) : null;
+  if (!listed) {
+    const r = await traktGet({ ...ctx, path: `/shows/${show}?extended=full,images` });
+    if (r.status !== 200 || !r.body) throw Object.assign(new Error(`Trakt answered HTTP ${r.status} for that show.`), { status: r.status === 404 ? 404 : 502 });
+    listed = { ...brief(r.body), status: r.body.status || null, aired: Number(r.body.aired_episodes) || 0 };
+  }
+  const row = { slug: listed.slug, title: listed.title, year: listed.year, poster: listed.poster, tmdb: listed.tmdb, country: listed.country || null, network: listed.network || null, status: listed.status || null, aired: listed.aired || 0 };
+  const at = new Date(Math.floor(now / 1000) * 1000).toISOString();
+  const started = (await kv.get(STARTED_KEY)) || {};
+  started[show] = { at, row };
+  await kv.set(STARTED_KEY, started);
+  const unlisted = await traktWrite({ ...ctx, action: 'watchlist-remove', body: { shows: [{ ids: { trakt: show } }] } }).then(() => true, () => false);
+  if (!cached || !cached.builtAt) return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), unlisted };
+  const r = await traktGet({ ...ctx, path: `/shows/${show}/progress/watched?hidden=false&specials=false` }).catch(() => null);
+  const p = r && r.status === 200 && r.body ? r.body : null;
+  const model = cached;
+  model.watchlist = model.watchlist.filter((x) => x.id !== show);
+  const found = findRow(model, show);
+  if (!found) {
+    const holds = activeHolds((await kv.get(HOLDS_KEY).catch(() => null)) || {}, now);
+    const fresh = { ...row, id: show, watched: 0, lastWatched: null, startedAt: at, ...(holds[show] ? { hold: holds[show] } : {}) };
+    // Placed like any row, at the top of its card (newest start).
+    const placed = placeShow(fresh, holdProgress(p, fresh.hold), now);
+    model[placed.list].unshift(placed.row);
+  }
+  restats(model, now);
+  await savePatched(kv, model, now);
+  return { model: { ...model, cached: false }, unlisted };
+}
+
 // Did not finish: the Watching card's stop button. Hides the show on Trakt
 // (POST /users/hidden/dropped) and moves its row to the cached model's
 // Dropped card, taking its episodes out of Airing soon and Recently watched,
@@ -684,6 +745,10 @@ export async function dropShow({ kv, fetchFn, clientId, tmdbToken, show, now = D
   const ctx = { kv: memoKv(kv), fetchFn, clientId, now };
   const answer = await traktWrite({ ...ctx, action: 'drop', body: { shows: [{ ids: { trakt: show } }] } });
   if (!countOf(answer.body, 'added') && !countOf(answer.body, 'existing')) throw Object.assign(new Error('Trakt didn\'t move it (it may not know that show).'), { status: 422 });
+  // A started show stops being started (or Restore would put it back in Watching
+  // rather than Want to watch).
+  const started = await kv.get(STARTED_KEY).catch(() => null);
+  if (started && started[show]) { delete started[show]; await kv.set(STARTED_KEY, started).catch(() => {}); }
   const cached = await kv.get(SHOWS_CACHE_KEY);
   const found = cached && cached.builtAt ? findRow(cached, show) : null;
   if (!found) {
