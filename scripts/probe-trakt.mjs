@@ -95,12 +95,20 @@ async function main() {
   if (asked.length) paths.splice(0, paths.length, ...asked);
   // PROBE_SHOWS: what the Shows tab is served, in counts (from the cache if warm).
   if (process.env.PROBE_SHOWS === 'true') {
-    const r = await call({ action: 'shows' });
+    // PROBE_REFRESH=true rebuilds from Trakt instead of the cache.
+    const r = await call({ action: 'shows', refresh: process.env.PROBE_REFRESH === 'true' });
     const m = r.body || {};
     const h = m.history || {};
     const counts = Object.fromEntries(['watching', 'stalled', 'caughtUp', 'finished', 'dropped', 'watchlist', 'upcoming'].map((k) => [k, Array.isArray(m[k]) ? m[k].length : m[k]]));
     console.log(`\n== shows -> server ${r.status}`, JSON.stringify({ error: m.error, builtAt: m.builtAt, cached: m.cached, progressRead: m.progressRead, posters: m.posters, counts, stats: m.stats }));
     console.log('== shows.history', JSON.stringify({ perYear: h.perYear, bulkDays: h.bulkDays, bulkEpisodes: h.bulkEpisodes, totalEpisodes: h.totalEpisodes, recent: (h.recent || []).slice(0, 3) }));
+    // Every non-US show on a card that can still change (the page's flag),
+    // with what the US-date question needs: status, progress, next episode.
+    const abroad = (x) => x && x.country && x.country !== 'us';
+    for (const k of ['watching', 'stalled', 'caughtUp']) {
+      for (const x of (m[k] || []).filter(abroad)) console.log(`== flagged ${k}`, JSON.stringify({ title: x.title, year: x.year, country: x.country, network: x.network, status: x.status, watched: x.watched, aired: x.aired, next: x.next, lastWatched: x.lastWatched, hold: x.hold, slug: x.slug, tmdb: x.tmdb }));
+    }
+    for (const x of (m.upcoming || []).filter(abroad)) console.log('== flagged upcoming', JSON.stringify({ title: x.title, country: x.country, network: x.network, ep: `S${x.season}E${x.number}`, firstAired: x.firstAired }));
     console.log('== shows.watching[0..2]', JSON.stringify((m.watching || []).slice(0, 3).map((x) => ({ title: x.title, watched: x.watched, aired: x.aired, lastWatched: x.lastWatched, next: x.next }))));
   }
   for (const path of paths) {

@@ -192,6 +192,12 @@
 		.watch-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 		/* The ✗ that replaces it for a moment after: undo that play. */
 		.watch-btn.undo { border-color: var(--ir-text); color: var(--ir-text); }
+		/* Watching's stop button (to Did not finish): beside ✓, quieter. The
+		   square is drawn, since iOS turns ⏹ into a blue emoji. */
+		.row-actions { flex: none; display: flex; align-items: center; gap: 0.4rem; }
+		.watch-btn.stop { border-color: var(--border); color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
+		.watch-btn.stop::before { content: ''; width: 0.62rem; height: 0.62rem; border-radius: 2px; background: currentColor; }
+		.watch-btn.stop:hover:not(:disabled) { background: var(--ir-text); border-color: var(--ir-text); color: #fff; }
 		.watch-btn.undo:hover:not(:disabled) { background: var(--ir-text); color: #fff; }
 		.when { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
 		/* Posters are 2:3. A show without one gets a tinted tile with its title. */
@@ -2003,7 +2009,8 @@ var MyTV = (function () {
 			if (row.next.title) next.appendChild(document.createTextNode(` · ${row.next.title}`));
 		}
 		const last = row.lastWatched ? `last watched ${MyTV.timeAgo(row.lastWatched, now)}` : '';
-		return showRow(row, [next, bar(row), meta([progressText(row), last].filter(Boolean).join(' · ')), ...holdLines(row, 'watching', row.next && row.next.season)], undo ? undoButton() : row.next ? watchButton(row) : null);
+		const actions = undo ? undoButton() : el('div', { class: 'row-actions' }, [row.next ? watchButton(row) : null, stopButton(row)]);
+		return showRow(row, [next, bar(row), meta([progressText(row), last].filter(Boolean).join(' · ')), ...holdLines(row, 'watching', row.next && row.next.season)], actions);
 	}
 	// The show just marked when it has left Watching (its last episode moved it
 	// to Finished or Caught up): kept at the top for the undo window, so the ✗
@@ -2092,6 +2099,38 @@ var MyTV = (function () {
 	function plainRow(row, now, when, trailing, extra) {
 		const bits = [row.year, progressText(row), when].filter(Boolean);
 		return showRow(row, [meta(bits.join(' · ')), ...(extra || [])], trailing);
+	}
+
+	// ---- Did not finish (stop) and Restore ------------------------------------
+	// The stop button hides a show on Trakt and moves it to Did not finish
+	// (tvshows.mjs dropShow, a patch, so it's quick), after a confirm, since
+	// it sits beside ✓. Restore on that card brings it back. Same one-write
+	// rule as ✓.
+	function stopButton(row) {
+		const btn = el('button', { type: 'button', class: `watch-btn stop${watchBusy === `drop:${row.id}` ? ' busy' : ''}`, title: 'Move to Did not finish (Restore brings it back)', 'aria-label': `Move ${row.title} to Did not finish` });
+		btn.disabled = watchBusy !== null;
+		btn.addEventListener('click', () => {
+			if (window.confirm(`Move ${row.title} to Did not finish?\n\nYou can bring it back with Restore on that card.`)) dropShow(row);
+		});
+		return btn;
+	}
+	async function dropShow(row) {
+		if (watchBusy !== null) return;
+		watchBusy = `drop:${row.id}`;
+		setStatus(`Moving ${row.title} to Did not finish…`);
+		renderShows();
+		try {
+			const r = await postTrakt({ action: 'drop-show', show: row.id });
+			if (!isLoggedIn()) return;
+			shows = r.model;
+			watchBusy = null;
+			renderShows();
+			setStatus(`Moved ${row.title} to Did not finish. Restore it there if that was a mistake.`, 'ok');
+		} catch (err) {
+			watchBusy = null;
+			renderShows();
+			setStatus(`Couldn't move ${row.title}: ${err.message}`, 'error');
+		}
 	}
 
 	// ---- Restore -----------------------------------------------------------
