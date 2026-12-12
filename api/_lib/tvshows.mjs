@@ -17,8 +17,9 @@
 //       (HISTORY_KEY, below): per-show episode counts and History
 //   /users/hidden/dropped?type=show           Dropped (Television Time's Archive)
 //   /sync/watchlist/shows?extended=full,images
-//   /calendars/my/shows/<yesterday UTC>/16    Airing soon (the page keeps
-//       local today and the 13 days after)
+//   /calendars/my/shows/<yesterday UTC>/16?extended=full,images    Airing
+//       soon (the page keeps CT today and the 13 days after; `full` for
+//       each show's country, the page's flag)
 //   /shows/:id/progress/watched               next episode, for shows in progress
 // buildShowsModel turns those answers into the cards; it is pure, so
 // test-mytv.mjs runs it on fixtures.
@@ -80,7 +81,40 @@ function brief(show) {
     year: show.year || null,
     poster: posterOf(show),
     tmdb: (show.ids && Number.isInteger(show.ids.tmdb) && show.ids.tmdb > 0) ? show.ids.tmdb : null,
+    // Where the show airs first, and on what: Trakt's dates are that
+    // country's broadcast (a UK show's are the UK's). The page flags every
+    // show not from the US. Needs extended=full; null without it.
+    country: typeof show.country === 'string' && /^[a-z]{2}$/i.test(show.country) ? show.country.toLowerCase() : null,
+    network: typeof show.network === 'string' && show.network ? show.network : null,
   };
+}
+
+// ---- US holds ----------------------------------------------------------------
+// Trakt knows only a show's home broadcast, so a UK season already airing
+// there reads as aired, with a ✓ and a place in Airing soon, months before it
+// reaches the US. A hold is the manager's own US date for it: { season, until }
+// in HOLDS_KEY, keyed by show. Until `until` (a CT day) that season and every
+// later one count as not aired: no ✓, no Airing soon, the show waits under
+// Caught up (never Finished) with "US: <date>". From that day on the hold is
+// ignored (and dropped on the next save), so the whole season counts as aired.
+export const HOLDS_KEY = 'tv:holds';
+export const MAX_HOLD_DAYS = 3 * 366;
+export function activeHolds(holds, now) {
+  const today = ctDay(now), out = {};
+  for (const [id, h] of Object.entries(holds || {})) {
+    if (h && Number.isInteger(h.season) && typeof h.until === 'string' && h.until > today) out[id] = { season: h.season, until: h.until };
+  }
+  return out;
+}
+// A progress read with the held seasons taken out: they count as not aired,
+// and a next episode in them is no next episode.
+export function holdProgress(p, hold) {
+  if (!p || !hold) return p;
+  // A progress read's seasons (the watched list has none; this one does).
+  const held = (Array.isArray(p.seasons) ? p.seasons : []).filter((x) => x && x.number >= hold.season);
+  const sum = (k) => held.reduce((n, x) => n + (Number(x[k]) || 0), 0);
+  const ne = p.next_episode && p.next_episode.season >= hold.season ? null : p.next_episode;
+  return { ...p, aired: Math.max(0, (Number(p.aired) || 0) - sum('aired')), completed: Math.max(0, (Number(p.completed) || 0) - sum('completed')), next_episode: ne };
 }
 
 // ---- The history index ------------------------------------------------------
@@ -226,6 +260,9 @@ export function placeShow(row, p, now) {
   const done = p && p.completed != null ? Number(p.completed) : row.watched;
   const base = { ...row, aired, watched: done };
   delete base.next;
+  // A held show is waiting for its US season: Caught up, even when its
+  // home country has nothing aired yet or the show has ended there.
+  if (row.hold && p && done >= aired) return { list: 'caughtUp', row: base };
   if (aired > 0 && done >= aired) {
     const ended = row.status === 'ended' || row.status === 'canceled';
     return { list: ended ? 'finished' : 'caughtUp', row: base };
@@ -237,7 +274,8 @@ export function placeShow(row, p, now) {
   return { list: 'watching', row: { ...base, next } };
 }
 
-export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], progress = {}, index = emptyIndex(), ratings = [], now = Date.now() }) {
+export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], progress = {}, index = emptyIndex(), ratings = [], holds = {}, now = Date.now() }) {
+  const held = activeHolds(holds, now);
   const droppedIds = new Set(dropped.map(idOf).filter(Boolean));
   const out = { watching: [], stalled: [], caughtUp: [], finished: [], dropped: [], watchlist: [], upcoming: [], history: null, stats: null, builtAt: new Date(now).toISOString() };
   for (const item of watched) {
@@ -246,7 +284,8 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
     if (!id) continue;
     const row = { ...brief(show), watched: regularCount(index, id), aired: Number(show.aired_episodes) || 0, status: show.status || null, lastWatched: item.last_watched_at || null };
     if (droppedIds.has(id)) { out.dropped.push(row); continue; }
-    const placed = placeShow(row, progress[id], now);
+    if (held[id]) row.hold = held[id];
+    const placed = placeShow(row, holdProgress(progress[id], held[id]), now);
     out[placed.list].push(placed.row);
   }
   // Dropped shows never watched (Archive-only) still belong on Dropped.
@@ -267,6 +306,9 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
   for (const c of calendar) {
     const id = idOf(c);
     if (!id || droppedIds.has(id) || !c.episode) continue;
+    // A held season airs abroad before its US date: not "soon" for you.
+    const h = held[id];
+    if (h && c.episode.season >= h.season && ctDay(c.first_aired) < h.until) continue;
     out.upcoming.push({ ...brief(c.show), firstAired: c.first_aired, season: c.episode.season, number: c.episode.number, episodeTitle: c.episode.title || null });
   }
   out.upcoming.sort((a, b) => (a.firstAired || '').localeCompare(b.firstAired || ''));
@@ -346,15 +388,18 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
     getAll(ctx, '/sync/watched/shows?extended=full,images'),
     getAll(ctx, '/users/hidden/dropped?type=show'),
     getAll(ctx, '/sync/watchlist/shows?extended=full,images'),
-    traktGet({ ...ctx, path: `/calendars/my/shows/${calendarStart}/${CALENDAR_DAYS}?extended=images` }),
+    traktGet({ ...ctx, path: `/calendars/my/shows/${calendarStart}/${CALENDAR_DAYS}?extended=full,images` }),
     // Ratings are extra: a failed read leaves the stars off, not the page.
     getAll(ctx, '/sync/ratings/shows').catch(() => []),
   ]);
+  const holds = (await kv.get(HOLDS_KEY).catch(() => null)) || {};
   const calendar = calendarAnswer.status === 200 && Array.isArray(calendarAnswer.body) ? calendarAnswer.body : [];
 
   // Progress only for shows that look in progress and recent (see the header).
   const first = buildShowsModel({ watched, dropped, watchlist: [], calendar: [], index, now });
-  const ids = first.watching.slice(0, MAX_PROGRESS).map((r) => r.id);
+  // A held show always gets one: placing it needs its seasons.
+  const heldIds = Object.keys(activeHolds(holds, now)).map(Number);
+  const ids = [...new Set([...first.watching.slice(0, MAX_PROGRESS).map((r) => r.id), ...heldIds])];
   const progress = {};
   let i = 0;
   await Promise.all(Array.from({ length: PROGRESS_CONCURRENCY }, async () => {
@@ -364,7 +409,7 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
       if (r && r.status === 200 && r.body) progress[id] = r.body;
     }
   }));
-  const model = buildShowsModel({ watched, dropped, watchlist, calendar, progress, index, ratings, now });
+  const model = buildShowsModel({ watched, dropped, watchlist, calendar, progress, index, ratings, holds, now });
   model.progressRead = ids.length;
   model.historyRebuilt = rebuilt;
   model.posters = await addPosters(model, { kv, fetchFn, tmdbToken });
@@ -428,7 +473,7 @@ function countThisYear(model, now, delta) {
 // Re-place one show from a progress read (or the fallback) and keep its card sorted.
 function replace(model, found, row, p, now) {
   model[found.list].splice(found.index, 1);
-  const placed = placeShow(row, p, now);
+  const placed = placeShow(row, holdProgress(p, row.hold), now);
   const list = model[placed.list];
   const at = list.findIndex((r) => (r.lastWatched || '') < (placed.row.lastWatched || ''));
   list.splice(at < 0 ? list.length : at, 0, placed.row);
@@ -576,6 +621,33 @@ export async function rateShow({ kv, fetchFn, clientId, tmdbToken, show, rating,
   }
   await savePatched(kv, cached, now);
   return { model: { ...cached, cached: false }, rating };
+}
+
+// ---- Setting a hold ------------------------------------------------------------
+// { show, season, until } sets or replaces a show's hold (until: a future CT
+// day, YYYY-MM-DD, at most MAX_HOLD_DAYS ahead); until: null clears it.
+// Nothing goes to Trakt: the hold is ours (HOLDS_KEY), and the model is
+// rebuilt, since placing the show needs its progress read.
+export function validateHold({ show, season, until }, now) {
+  if (!(Number.isInteger(show) && show > 0)) return 'show must be a Trakt id.';
+  if (until === null) return null;
+  if (!(Number.isInteger(season) && season >= 1 && season <= 200)) return 'season must be a whole number from 1.';
+  if (typeof until !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(until)) return 'the US date must be YYYY-MM-DD.';
+  const t = Date.parse(`${until}T12:00:00Z`);
+  if (isNaN(t) || new Date(t).toISOString().slice(0, 10) !== until) return 'that US date doesn\'t exist.';
+  const today = ctDay(now);
+  if (until <= today) return 'the US date must be after today.';
+  if (t - Date.parse(`${today}T12:00:00Z`) > MAX_HOLD_DAYS * DAY_MS) return 'the US date is too far ahead.';
+  return null;
+}
+export async function setHold({ kv, fetchFn, clientId, tmdbToken, show, season, until, now = Date.now() }) {
+  const bad = validateHold({ show, season, until }, now);
+  if (bad) throw Object.assign(new Error(`Not saved — ${bad}`), { status: 400 });
+  const holds = activeHolds((await kv.get(HOLDS_KEY)) || {}, now); // expired ones go
+  if (until === null) delete holds[show]; else holds[show] = { season, until };
+  await kv.set(HOLDS_KEY, holds);
+  await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+  return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), hold: holds[show] || null };
 }
 
 // ---- Restore -------------------------------------------------------------------

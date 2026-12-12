@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
+import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -802,14 +802,14 @@ const play = (id, show, season, number, at, title = `Show ${show}`) => ({ id, wa
   await kv.set(TOKENS_KEY, { access_token: 'acc', refresh_token: 'r', expires_at: NOW + 7 * 86400000 });
   const { fetchFn, calls } = fakeTrakt({
     '/search/show': () => [200, [
-      { type: 'show', score: 1, show: { title: 'The Bear', year: 2022, ids: { trakt: 1, slug: 'the-bear', tmdb: 136315 }, status: 'returning series', aired_episodes: 38, network: 'FX', overview: 'A chef…' } },
+      { type: 'show', score: 1, show: { title: 'The Bear', year: 2022, ids: { trakt: 1, slug: 'the-bear', tmdb: 136315 }, status: 'returning series', aired_episodes: 38, network: 'FX', country: 'us', overview: 'A chef…' } },
       { type: 'show', score: 0.5, show: { title: 'No id' } },
     ]],
   });
   const r = await searchShows({ kv, fetchFn, clientId: 'cid', tmdbToken: null, query: ' the  bear ', now: NOW });
   assert.equal(r.query, 'the bear');
   assert.equal(calls[0].path, '/search/show?query=the%20bear&extended=full&limit=10', 'the query is encoded into an allowlisted read');
-  assert.deepEqual(plain(r.results), [{ id: 1, slug: 'the-bear', title: 'The Bear', year: 2022, poster: null, tmdb: 136315, status: 'returning series', aired: 38, network: 'FX', overview: 'A chef…' }], 'a result without an id is dropped');
+  assert.deepEqual(plain(r.results), [{ id: 1, slug: 'the-bear', title: 'The Bear', year: 2022, poster: null, tmdb: 136315, country: 'us', status: 'returning series', aired: 38, network: 'FX', overview: 'A chef…' }], 'a result without an id is dropped');
   await assert.rejects(searchShows({ kv, fetchFn, clientId: 'cid', query: '' }), (e) => e.status === 400);
   // An odd query can't step outside /search/.
   await searchShows({ kv, fetchFn, clientId: 'cid', query: '../sync/history #x' });
@@ -978,7 +978,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   const { fetchFn, calls } = fakeTrakt({ '/sync/watched/shows': () => [200, []], '/users/hidden/dropped': () => [200, []], '/sync/watchlist/shows': () => [200, []], '/sync/history/episodes': () => [200, []] });
   const f = async (url, init) => (url.includes('/calendars/') ? (calls.push({ path: url.replace('https://api.trakt.tv', '') }), { status: 200, text: async () => '[]', headers: new Map() }) : fetchFn(url, init));
   await loadShows({ kv, fetchFn: f, clientId: 'cid', now: Date.parse('2026-12-10T05:00:00Z') });
-  assert.ok(calls.some((c) => c.path === '/calendars/my/shows/2026-12-09/16?extended=images'), calls.map((c) => c.path).join(' '));
+  assert.ok(calls.some((c) => c.path === '/calendars/my/shows/2026-12-09/16?extended=full,images'), calls.map((c) => c.path).join(' '));
   // A patched model keeps its first expiry, and an expired one isn't re-saved.
   const t = await watchSetup({ progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6 } }] });
   const built = Date.parse((await t.kv.get(SHOWS_CACHE_KEY)).builtAt);
@@ -1108,6 +1108,90 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   const rs = html.slice(html.indexOf('async function rateShow'), html.indexOf('async function rateShow') + 1200);
   assert.ok(rs.includes('if (watchBusy !== null) return;') && (rs.match(/postTrakt\(/g) || []).length === 1);
   assert.ok(!/<a [^>]*class: 'tile'/.test(html), 'no button inside a link: the tile is a div holding the link');
+}
+
+// ---- US holds (a non-US show's season waits for its US date) ---------------------
+{
+  // NOW is 2026-12-10 (CT). Sweetpea-like: UK show, S1 watched, S2 airing in the UK.
+  const uk = wshow(5, { title: 'Sweetpea', aired: 8, eps: range(1, 1, 6, daysAgo(30)) });
+  uk.show.country = 'gb'; uk.show.network = 'Sky Showcase';
+  const p = { aired: 8, completed: 6, seasons: [{ number: 1, aired: 6, completed: 6 }, { number: 2, aired: 2, completed: 0 }], next_episode: { season: 2, number: 1, title: 'One' } };
+  const cal = [{ first_aired: '2026-12-12T21:00:00.000Z', episode: { season: 2, number: 3, title: 'Three' }, show: uk.show }];
+  // No hold: S2 is aired, with a next episode, in Watching and Airing soon.
+  const free = buildShowsModel({ watched: [uk], index: indexFrom([uk]), progress: { 5: p }, calendar: cal, now: NOW });
+  assert.equal(free.watching[0].next.season, 2);
+  assert.equal(free.watching[0].country, 'gb');
+  assert.equal(free.watching[0].network, 'Sky Showcase');
+  assert.equal(free.upcoming.length, 1);
+  assert.equal(free.upcoming[0].country, 'gb', 'Airing soon rows carry the country for the flag');
+  // Held from S2 until Jan 15: Caught up, S2 not counted, out of Airing soon.
+  const holds = { 5: { season: 2, until: '2027-01-15' } };
+  const m = buildShowsModel({ watched: [uk], index: indexFrom([uk]), progress: { 5: p }, calendar: cal, holds, now: NOW });
+  assert.equal(m.watching.length, 0);
+  assert.equal(m.caughtUp.length, 1);
+  assert.deepEqual({ ...m.caughtUp[0].hold }, { season: 2, until: '2027-01-15' });
+  assert.equal(m.caughtUp[0].aired, 6);
+  assert.equal(m.caughtUp[0].watched, 6);
+  assert.equal(m.upcoming.length, 0, 'a held season\'s UK airings are not "soon"');
+  // An ended show that's held waits under Caught up, never Finished.
+  const ended = structuredClone(uk); ended.show.status = 'ended';
+  const me = buildShowsModel({ watched: [ended], index: indexFrom([ended]), progress: { 5: p }, holds, now: NOW });
+  assert.equal(me.caughtUp.length, 1);
+  assert.equal(me.finished.length, 0);
+  // An earlier season still unwatched keeps its ✓: only the held seasons wait.
+  const pS1 = { aired: 8, completed: 4, seasons: [{ number: 1, aired: 6, completed: 4 }, { number: 2, aired: 2, completed: 0 }], next_episode: { season: 1, number: 5 } };
+  const m1 = buildShowsModel({ watched: [uk], index: indexFrom([uk]), progress: { 5: pS1 }, holds, now: NOW });
+  assert.equal(m1.watching[0].next.number, 5);
+  assert.equal(m1.watching[0].aired, 6);
+  // On the US date (CT) the hold ends: the season counts as aired again.
+  const onDay = Date.parse('2027-01-15T07:00:00Z'); // 1am CT Jan 15
+  assert.deepEqual(Object.keys(activeHolds(holds, onDay)), []);
+  assert.deepEqual(Object.keys(activeHolds(holds, Date.parse('2027-01-15T05:00:00Z'))), ['5'], '11pm CT Jan 14 is still before');
+  // Pure helper: no hold or no progress is unchanged.
+  assert.equal(holdProgress(p, null), p);
+  assert.equal(holdProgress(null, holds[5]), null);
+}
+{
+  // Validation.
+  const ok = (b) => validateHold(b, NOW);
+  assert.equal(ok({ show: 5, season: 2, until: '2027-01-15' }), null);
+  assert.equal(ok({ show: 5, until: null }), null, 'clearing needs only the show');
+  assert.ok(ok({ show: 5, season: 2, until: '2026-12-10' }), 'today is not after today');
+  assert.ok(ok({ show: 5, season: 2, until: '2027-02-30' }), 'no such day');
+  assert.ok(ok({ show: 5, season: 0, until: '2027-01-15' }), 'season 0 is specials');
+  assert.ok(ok({ show: 5, season: 2, until: '2031-01-01' }), 'too far ahead');
+  assert.ok(ok({ show: '5', season: 2, until: '2027-01-15' }));
+  assert.ok(ok({ show: 5, season: 2, until: '1/15/27' }));
+}
+{
+  // setHold: saved in the store (never Trakt), expired holds dropped, the model rebuilt.
+  const t = await watchSetup();
+  await t.kv.set(HOLDS_KEY, { 9: { season: 1, until: '2026-12-01' } });
+  const before = t.calls.length;
+  const r = await setHold({ ...t.ctx, show: 1, season: 2, until: '2027-01-15' });
+  assert.deepEqual(await t.kv.get(HOLDS_KEY), { 1: { season: 2, until: '2027-01-15' } });
+  assert.ok(!t.calls.slice(before).some((c) => c.method === 'POST'), 'nothing written to Trakt');
+  assert.ok(rebuiltIn(t.calls, before), 'the model is rebuilt');
+  assert.ok(t.calls.slice(before).some((c) => c.path.startsWith('/shows/1/progress/watched')), 'a held show gets a progress read');
+  assert.deepEqual({ ...r.hold }, { season: 2, until: '2027-01-15' });
+  await setHold({ ...t.ctx, show: 1, until: null });
+  assert.deepEqual(await t.kv.get(HOLDS_KEY), {});
+  await assert.rejects(setHold({ ...t.ctx, show: 1, season: 2, until: '2020-01-01' }), /Not saved/);
+}
+
+{
+  // The page's flag and hold helpers.
+  assert.equal(T.flag('gb'), '🇬🇧');
+  assert.equal(T.flag('AU'), '🇦🇺');
+  assert.equal(T.flag(null), '');
+  assert.equal(T.abroad({ country: 'gb' }), 'gb');
+  assert.equal(T.abroad({ country: 'us' }), null, 'US shows get no flag');
+  assert.equal(T.abroad({ country: null }), null);
+  assert.equal(T.countryName('gb'), 'United Kingdom');
+  assert.equal(T.holdDate('2026-12-20', NOW), 'Dec 20');
+  assert.equal(T.holdDate('2027-01-15', NOW), 'Jan 15, 2027', 'another year shows it');
+  const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
+  assert.ok(/'rate', 'hold',/.test(src), 'hold is an action');
 }
 
 console.log('test-mytv: ok');
