@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, STARTED_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
+import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -1303,6 +1303,41 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   await dropShow({ ...d.ctx, show: 40 });
   assert.deepEqual(Object.keys(await d.kv.get(STARTED_KEY)), ['41']);
   await assert.rejects(startShow({ ...t.ctx, show: 0 }), /show must be a Trakt id/);
+}
+
+// ---- Trakt's hidden list lags: our recent drops and restores win -----------------
+{
+  const d = (id) => ({ show: { title: `S${id}`, ids: { trakt: id } } });
+  const at = new Date(NOW - 60000).toISOString();
+  const old = new Date(NOW - 2 * 3600000).toISOString();
+  const pending = { 1: { dropped: false, at }, 2: { dropped: true, at, show: { title: 'Two', ids: { trakt: 2 } } }, 3: { dropped: false, at: old } };
+  const out = applyPendingHidden([d(1), d(3)], pending, NOW);
+  assert.deepEqual(out.map((x) => x.show.ids.trakt), [3, 2], 'restored 1 removed, dropped 2 added, stale entry for 3 ignored');
+  assert.equal(applyPendingHidden([d(1)], {}, NOW).length, 1);
+}
+{
+  // Restore while Trakt still lists the show as dropped: it lands where its plays put it anyway.
+  const t = await moveSetup({ '/users/hidden/dropped/remove': () => [200, { deleted: { shows: 1 }, not_found: { shows: [] } }] });
+  const m = await t.kv.get(SHOWS_CACHE_KEY);
+  m.dropped.push(m.watching.shift());
+  await t.kv.set(SHOWS_CACHE_KEY, m);
+  let staleReads = 0;
+  const stale = (url, init) => (init.method === 'GET' && url.includes('/users/hidden/dropped') && ++staleReads
+    ? Promise.resolve({ status: 200, text: async () => JSON.stringify([{ show: { title: 'The Bear', ids: { trakt: 1 } } }]), headers: new Map([['x-pagination-page-count', '1']]) })
+    : t.ctx.fetchFn(url, init));
+  const r = await restoreShow({ ...t.ctx, fetchFn: stale, show: 1 });
+  assert.ok(!r.model.dropped.some((x) => x.id === 1), 'not back on Did not finish');
+  assert.ok(r.model.watching.some((x) => x.id === 1), 'back in Watching');
+  assert.ok(staleReads > 0, 'the rebuild did read the stale list');
+  assert.equal((await t.kv.get(HIDDEN_PENDING_KEY))[1].dropped, false);
+}
+{
+  // Drop, then a rebuild while Trakt doesn't list it yet: it stays on Did not finish.
+  const t = await moveSetup({ '/users/hidden/dropped': () => [201, { added: { shows: 1 } }] });
+  await dropShow({ ...t.ctx, show: 1 });
+  assert.equal((await t.kv.get(HIDDEN_PENDING_KEY))[1].show.title, 'The Bear');
+  const m = await loadShows({ ...t.ctx, refresh: true });
+  assert.ok(m.dropped.some((x) => x.id === 1) && !m.watching.some((x) => x.id === 1));
 }
 
 console.log('test-mytv: ok');

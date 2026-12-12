@@ -399,7 +399,7 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
   // From the UTC day before, for 16 days: the page shows local days, and the
   // viewer's today and next 13 days fall inside that in any time zone.
   const calendarStart = new Date(now - DAY_MS).toISOString().slice(0, 10);
-  const [{ index, rebuilt }, watched, dropped, watchlist, calendarAnswer, ratings] = await Promise.all([
+  let [{ index, rebuilt }, watched, dropped, watchlist, calendarAnswer, ratings] = await Promise.all([
     syncHistoryIndex(ctx),
     getAll(ctx, '/sync/watched/shows?extended=full,images'),
     getAll(ctx, '/users/hidden/dropped?type=show'),
@@ -410,6 +410,9 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
   ]);
   const holds = (await kv.get(HOLDS_KEY).catch(() => null)) || {};
   const started = (await kv.get(STARTED_KEY).catch(() => null)) || {};
+  // Our own recent drops and restores win over Trakt's hidden list, which
+  // it serves stale for a while after a change (see HIDDEN_PENDING_KEY).
+  dropped = applyPendingHidden(dropped, (await kv.get(HIDDEN_PENDING_KEY).catch(() => null)) || {}, now);
   const calendar = calendarAnswer.status === 200 && Array.isArray(calendarAnswer.body) ? calendarAnswer.body : [];
 
   // Progress only for shows that look in progress and recent (see the header).
@@ -690,6 +693,30 @@ const validShow = (show) => {
   if (!(Number.isInteger(show) && show > 0)) throw Object.assign(new Error('Nothing was sent to Trakt — show must be a Trakt id.'), { status: 400 });
 };
 
+// ---- Trakt's hidden list lags our writes --------------------------------------------
+// Right after /users/hidden/dropped/remove, /users/hidden/dropped still lists
+// the show for a while (seen 2026-12-12: a Restore rebuilt the model and the
+// show stayed on Did not finish; a probe minutes later had it gone). So every
+// drop and restore is also kept here, { [id]: { dropped, at, show } }, and
+// for HIDDEN_PENDING_MS it overrides what Trakt answers.
+export const HIDDEN_PENDING_KEY = 'tv:hidden:pending';
+export const HIDDEN_PENDING_MS = 60 * 60 * 1000;
+export function applyPendingHidden(dropped, pending, now) {
+  const live = Object.entries(pending || {}).filter(([, e]) => e && now - Date.parse(e.at) < HIDDEN_PENDING_MS);
+  if (!live.length) return dropped;
+  const restored = new Set(live.filter(([, e]) => !e.dropped).map(([id]) => Number(id)));
+  const out = dropped.filter((item) => !restored.has(idOf(item)));
+  const have = new Set(out.map(idOf));
+  for (const [id, e] of live) if (e.dropped && !have.has(Number(id))) out.push({ show: e.show || { ids: { trakt: Number(id) } } });
+  return out;
+}
+async function notePendingHidden(kv, show, dropped, row, now) {
+  const all = (await kv.get(HIDDEN_PENDING_KEY).catch(() => null)) || {};
+  const keep = Object.fromEntries(Object.entries(all).filter(([, e]) => e && now - Date.parse(e.at) < HIDDEN_PENDING_MS));
+  keep[show] = { dropped, at: new Date(now).toISOString(), ...(dropped && row ? { show: { title: row.title, year: row.year || null, ids: { trakt: show, slug: row.slug || null, tmdb: row.tmdb || null } } } : {}) };
+  await kv.set(HIDDEN_PENDING_KEY, keep).catch(() => {});
+}
+
 // ---- Start ------------------------------------------------------------------------
 // Want to watch's Start: the show moves to Watching without a play. Trakt has
 // no "watching" state (its Watching is "has plays"), so a started show is
@@ -745,6 +772,9 @@ export async function dropShow({ kv, fetchFn, clientId, tmdbToken, show, now = D
   const ctx = { kv: memoKv(kv), fetchFn, clientId, now };
   const answer = await traktWrite({ ...ctx, action: 'drop', body: { shows: [{ ids: { trakt: show } }] } });
   if (!countOf(answer.body, 'added') && !countOf(answer.body, 'existing')) throw Object.assign(new Error('Trakt didn\'t move it (it may not know that show).'), { status: 422 });
+  const before = await kv.get(SHOWS_CACHE_KEY).catch(() => null);
+  const known = before && before.builtAt ? findRow(before, show) : null;
+  await notePendingHidden(kv, show, true, known && known.row, now);
   // A started show stops being started (or Restore would put it back in Watching
   // rather than Want to watch).
   const started = await kv.get(STARTED_KEY).catch(() => null);
@@ -776,6 +806,7 @@ export async function restoreShow({ kv, fetchFn, clientId, tmdbToken, show, now 
   const cached = await kv.get(SHOWS_CACHE_KEY);
   const found = cached && cached.builtAt ? findRow(cached, show) : null;
   await traktWrite({ ...ctx, action: 'undrop', body: { shows: [{ ids: { trakt: show } }] } });
+  await notePendingHidden(kv, show, false, null, now);
   await kv.del(SHOWS_CACHE_KEY).catch(() => {});
   // Never watched: back on the watchlist. Unknown (no cache): ask Trakt.
   let watched = found ? found.row.watched > 0 || !!found.row.lastWatched : null;
