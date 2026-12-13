@@ -346,7 +346,7 @@
 		.recent-row { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.8rem; padding: 0.15rem 0; }
 		.recent-row span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-		/* Pages of a list: ‹ 1–6 of 20 ›, the look of myBooks' pager. */
+		/* Pages of a list: ‹ 1–5 of 20 ›, the look of myBooks' pager. */
 		.pager { display: flex; align-items: center; justify-content: center; gap: 0.6rem; margin-top: auto; font-size: 0.8rem; color: var(--muted); }
 		.pager-btn { width: 1.9rem; height: 1.9rem; border-radius: 999px; border: 1px solid var(--border); background: var(--card-bg); color: var(--text); cursor: pointer; font-size: 0.95rem; line-height: 1; }
 		.pager-btn:disabled { opacity: 0.4; cursor: default; }
@@ -1899,7 +1899,7 @@ var MyTV = (function () {
 	let showsToken = 0;        // a stale answer (after logout, or a newer load) is dropped
 	const showsPage = { watching: 0, upcoming: 0, watchlist: 0, dropped: 0 };
 	const showsOpen = { caughtUp: false };
-	const PAGE_SIZE = { watching: 6, watchlist: 5, dropped: 5 };
+	const PAGE_SIZE = { watching: 5, watchlist: 5, dropped: 5 };
 	// The watched button. One write at a time: each patches the server's cached
 	// model, and two at once would each patch the copy from before the other.
 	// A show whose write went unanswered stays locked until the next load:
@@ -2380,7 +2380,7 @@ var MyTV = (function () {
 		document.getElementById(`${id}-note`).textContent = rows.length ? MyTV.plural(rows.length, 'show') : '';
 	}
 
-	// A page of a list and its ‹ 1–6 of 20 › pager.
+	// A page of a list and its ‹ 1–5 of 20 › pager.
 	function fillPaged(key, rows, draw) {
 		const box = document.getElementById(key);
 		const pager = document.getElementById(`${key}-pager`);
