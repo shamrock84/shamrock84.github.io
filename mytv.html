@@ -599,6 +599,20 @@
 				<div id="rated-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a show"></div>
 			</section>
 
+			<div class="row row-even">
+				<section class="card half" aria-labelledby="h-watchlist">
+					<div class="card-head"><h2 class="card-heading" id="h-watchlist">Want to watch</h2><span class="card-note" id="watchlist-note"></span></div>
+					<div id="watchlist" class="show-list"></div>
+					<div class="pager hidden" id="watchlist-pager"></div>
+				</section>
+				<section class="card half" aria-labelledby="h-dropped">
+					<div class="card-head"><h2 class="card-heading" id="h-dropped">Did not finish</h2><span class="card-note" id="dropped-note"></span></div>
+					<div id="dropped" class="show-list"></div>
+					<div class="pager hidden" id="dropped-pager"></div>
+					<div id="dropped-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a show"></div>
+				</section>
+			</div>
+
 			<section class="card" aria-labelledby="h-anticipated">
 				<div class="card-head"><h2 class="card-heading" id="h-anticipated">Anticipated</h2><span class="card-note" id="anticipated-note"></span></div>
 				<div class="strip-wrap">
@@ -616,20 +630,6 @@
 					<button type="button" class="strip-btn" data-strip="popular" data-dir="1" aria-label="Later in the list" disabled>›</button>
 				</div>
 			</section>
-
-			<div class="row row-even">
-				<section class="card half" aria-labelledby="h-watchlist">
-					<div class="card-head"><h2 class="card-heading" id="h-watchlist">Want to watch</h2><span class="card-note" id="watchlist-note"></span></div>
-					<div id="watchlist" class="show-list"></div>
-					<div class="pager hidden" id="watchlist-pager"></div>
-				</section>
-				<section class="card half" aria-labelledby="h-dropped">
-					<div class="card-head"><h2 class="card-heading" id="h-dropped">Did not finish</h2><span class="card-note" id="dropped-note"></span></div>
-					<div id="dropped" class="show-list"></div>
-					<div class="pager hidden" id="dropped-pager"></div>
-					<div id="dropped-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a show"></div>
-				</section>
-			</div>
 
 			<section class="card" aria-labelledby="h-history">
 				<div class="card-head"><h2 class="card-heading" id="h-history">History</h2><span class="card-note" id="history-note"></span></div>
