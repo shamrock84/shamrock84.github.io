@@ -72,6 +72,7 @@
 			--gold-chip-text: #7a5c00;
 			--row-line: #f0eaf7;
 			--cover-empty: #d8cbe9;
+			--star-empty: #a99cc2;
 		}
 		@media (prefers-color-scheme: dark) {
 			:root {
@@ -88,6 +89,7 @@
 				--gold-chip-bg: #3d2e05;
 				--gold-chip-text: #f0c33e;
 				--row-line: #2a2140;
+				--star-empty: #65578a;
 				--cover-empty: #3a2d55;
 			}
 		}
@@ -331,13 +333,14 @@
 		.rate-btn:hover .stars, .rate-btn:hover { color: var(--accent); }
 		.rate-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 		/* The rating bar under Finished: five stars, each two buttons (a half and
-		   a whole), on Trakt's 1–10 scale. */
+		   a whole), on Trakt's 1–10 scale. An empty star is --star-empty, not
+		   --border, which all but vanished on the bar's --chip-bg. */
 		.rate-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.8rem; padding: 0.6rem 0.8rem; border-radius: 10px; background: var(--chip-bg); }
 		.rate-bar-title { font-size: 0.85rem; font-weight: 600; }
 		.rate-stars { display: inline-flex; gap: 0.15rem; }
-		.rate-star { position: relative; display: inline-block; font-size: 1.9rem; line-height: 1; color: var(--border); }
+		.rate-star { position: relative; display: inline-block; font-size: 1.9rem; line-height: 1; color: var(--star-empty); }
 		.rate-star.full { color: var(--gold); }
-		.rate-star.half { background: linear-gradient(90deg, var(--gold) 50%, var(--border) 50%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+		.rate-star.half { background: linear-gradient(90deg, var(--gold) 50%, var(--star-empty) 50%); -webkit-background-clip: text; background-clip: text; color: transparent; }
 		.rate-half { position: absolute; top: 0; bottom: 0; width: 50%; border: none; background: none; padding: 0; cursor: pointer; }
 		.rate-half:first-child { left: 0; }
 		.rate-half:last-child { right: 0; }
