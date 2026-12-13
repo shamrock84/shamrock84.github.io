@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
+import { sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -441,6 +441,19 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.deepEqual(await t.kv.get(ANTICIPATED_IGNORED_KEY), {});
   assert.ok(!t.calls.slice(before).some((c) => c.method === 'POST'), 'nothing written to Trakt');
   await assert.rejects(ignoreAnticipated({ ...ctx, show: '50' }), /Not saved/);
+}
+{
+  // Want to watch: yet to premiere first (soonest first), then the rest
+  // (aired or no date) newest added first.
+  const w = (id, firstAired, listedAt) => ({ id, firstAired, listedAt });
+  const rows = [w(1, '2015-10-10T00:00:00.000Z', '2026-12-12T00:00:00Z'), w(2, null, '2026-12-11T00:00:00Z'), w(3, '2027-01-21T00:00:00.000Z', '2026-12-01T00:00:00Z'),
+    w(4, '2026-12-18T00:00:00.000Z', '2026-12-02T00:00:00Z'), w(5, '2026-12-01T00:00:00.000Z', '2026-12-13T00:00:00Z'), w(6, '2026-12-18T00:00:00.000Z', '2026-12-05T00:00:00Z')];
+  assert.deepEqual(sortWatchlist(rows, NOW).map((r) => r.id), [6, 4, 3, 5, 1, 2], 'premieres soonest first (ties newest added), then newest added');
+  // The model carries first_aired and sorts that way.
+  const wl = [{ listed_at: '2026-12-12T00:00:00Z', show: { title: 'Aired', first_aired: '2020-01-01T00:00:00.000Z', ids: { trakt: 31 } } }, { listed_at: '2026-12-01T00:00:00Z', show: { title: 'Soon', first_aired: '2027-01-06T00:00:00.000Z', ids: { trakt: 32 } } }, { listed_at: '2026-12-11T00:00:00Z', show: { title: 'No date', ids: { trakt: 33 } } }];
+  const mw = buildShowsModel({ watchlist: wl, now: NOW });
+  assert.deepEqual(mw.watchlist.map((r) => r.id), [32, 31, 33]);
+  assert.equal(mw.watchlist[0].firstAired, '2027-01-06T00:00:00.000Z');
 }
 {
   // The page shows only the chart's shows not already on another card.
@@ -1084,7 +1097,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   for (const raw of ['undrop', 'history-remove', 'watchlist-remove']) assert.ok(!actions.includes(`'${raw}'`), `${raw} is not callable raw`);
   // The page: Restore on Dropped rows, stop only on Watching rows, no Start button (tried and removed).
   assert.ok(html.includes("fillPaged('dropped', shows.dropped, (r) => plainRow(r, now, '', restoreButton(r), [starsLine(r, 'dropped', true)]));"));
-  assert.ok(html.includes("fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : '', startButton(r)));"), 'Start on Want to watch rows');
+  assert.ok(/fillPaged\('watchlist', shows\.watchlist, \(r\) => plainRow\(r, now, .*, startButton\(r\)\)\);/.test(html), 'Start on Want to watch rows');
   assert.ok(actions.includes("'start-show'"));
   assert.equal((html.match(/[ (]stopButton\(\w+\)[\],)]/g) || []).length, 1, 'the stop button is on Watching only');
   assert.ok(actions.includes("'drop-show'"));

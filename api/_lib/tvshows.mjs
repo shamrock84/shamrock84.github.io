@@ -301,6 +301,20 @@ export function placeShow(row, p, now) {
   return { list: 'watching', row: { ...base, next } };
 }
 
+// Want to watch's order: shows yet to premiere first, soonest premiere first;
+// then the rest (already aired, or no date yet) newest added first. "Yet to
+// premiere" is Trakt's first_aired after now, so a show leaves the front on
+// the first rebuild after its premiere. In place; returns the rows.
+export function sortWatchlist(rows, now) {
+  const soon = (r) => (r.firstAired && Date.parse(r.firstAired) > now ? r.firstAired : null);
+  return rows.sort((a, b) => {
+    const sa = soon(a), sb = soon(b);
+    if (sa && sb) return sa.localeCompare(sb) || (b.listedAt || '').localeCompare(a.listedAt || '');
+    if (sa || sb) return sa ? -1 : 1;
+    return (b.listedAt || '').localeCompare(a.listedAt || '');
+  });
+}
+
 export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], anticipated = [], popular = [], ignoredAnticipated = {}, progress = {}, index = emptyIndex(), ratings = [], holds = {}, started = {}, now = Date.now() }) {
   const held = activeHolds(holds, now);
   const droppedIds = new Set(dropped.map(idOf).filter(Boolean));
@@ -338,9 +352,9 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
   for (const item of watchlist) {
     if (!item.show || !idOf(item)) continue;
     if (started[idOf(item)]) continue; // started: in Watching, even if Trakt still lists it
-    out.watchlist.push({ ...brief(item.show), listedAt: item.listed_at || null, status: item.show.status || null, aired: Number(item.show.aired_episodes) || 0 });
+    out.watchlist.push({ ...brief(item.show), listedAt: item.listed_at || null, status: item.show.status || null, aired: Number(item.show.aired_episodes) || 0, firstAired: item.show.first_aired || null });
   }
-  out.watchlist.sort((a, b) => (b.listedAt || '').localeCompare(a.listedAt || ''));
+  sortWatchlist(out.watchlist, now);
 
   for (const c of calendar) {
     const id = idOf(c);
@@ -1067,9 +1081,10 @@ export async function addToWatchlist({ kv, fetchFn, clientId, tmdbToken, show, n
   if (!cached.watchlist.some((r) => r.id === show)) {
     const d = await traktGet({ ...ctx, path: `/shows/${show}?extended=full` }).catch(() => null);
     const s = d && d.status === 200 && d.body ? d.body : { ids: { trakt: show }, title: '(untitled)' };
-    const row = { ...brief(s), listedAt: new Date(now).toISOString(), status: s.status || null };
+    const row = { ...brief(s), listedAt: new Date(now).toISOString(), status: s.status || null, aired: Number(s.aired_episodes) || 0, firstAired: s.first_aired || null };
     await addPosters({ watchlist: [row] }, { kv, fetchFn, tmdbToken }, ['watchlist']);
     cached.watchlist.unshift(row);
+    sortWatchlist(cached.watchlist, now);
     restats(cached, now);
   }
   await savePatched(kv, cached, now);

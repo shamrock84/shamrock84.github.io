@@ -2673,7 +2673,10 @@ var MyTV = (function () {
 		}
 		renderRateBar();
 
-		fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : '', startButton(r)));
+		// Want to watch: yet to premiere first, soonest first, then newest added
+		// (the server's order, sortWatchlist in tvshows.mjs); an unaired show
+		// says when it premieres.
+		fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, [r.firstAired && Date.parse(r.firstAired) > now ? `premieres ${MyTV.ctDate(r.firstAired)}` : '', r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : ''].filter(Boolean).join(' · '), startButton(r)));
 		emptyNote(document.getElementById('watchlist'), 'Nothing you want to watch yet.');
 		document.getElementById('watchlist-note').textContent = shows.watchlist.length ? MyTV.plural(shows.watchlist.length, 'show') : '';
 
