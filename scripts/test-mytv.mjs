@@ -379,6 +379,13 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   // Progress overrides the sync counts: a show the progress read finds complete moves on.
   const m2 = buildShowsModel({ watched, dropped, progress: { 1: { aired: 4, completed: 4 } }, index: indexFrom(watched), now: NOW });
   assert.deepEqual(m2.caughtUp.map((r) => r.id).sort(), [1, 4]);
+  // The header's totals: every show with a regular play (dropped show 5
+  // too), seasons summed across shows, specials never a season.
+  assert.equal(m.history.showsWatched, 6);
+  assert.equal(m.history.seasonsWatched, 6);
+  const multi = [wshow(1, { aired: 9, eps: [...range(1, 1, 2, daysAgo(9)), ...range(2, 1, 1, daysAgo(8)), ...range(3, 1, 1, daysAgo(7))] }), wshow(2, { aired: 5, eps: [[0, 1, daysAgo(3)]] }), wshow(3, { aired: 5, eps: range(4, 1, 1, daysAgo(2)) })];
+  const mt = buildShowsModel({ watched: multi, index: indexFrom(multi), now: NOW }).history;
+  assert.deepEqual([mt.showsWatched, mt.seasonsWatched], [2, 4], 'a specials-only show is not counted');
 }
 {
   // History: a bulk-add day is left out of the years and reported apart.
@@ -389,6 +396,8 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.deepEqual(h.bulkDays, [{ day: '2017-10-30', episodes: BULK_DAY + 1 }]);
   assert.equal(h.bulkEpisodes, BULK_DAY + 1);
   assert.equal(h.totalEpisodes, BULK_DAY + 6);
+  assert.equal(h.showsWatched, 2);
+  assert.equal(h.seasonsWatched, 2);
   const nb = [wshow(1, { aired: 400, eps: range(1, 1, BULK_DAY, bulkAt) })];
   const notBulk = buildShowsModel({ watched: nb, index: indexFrom(nb), now: NOW }).history;
   assert.equal(notBulk.bulkEpisodes, 0, `exactly ${BULK_DAY} in a day is still viewing`);

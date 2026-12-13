@@ -197,6 +197,21 @@ export function unindexPlay(index, hid) {
   return true;
 }
 
+// The header's "X shows watched over Y seasons and counting" (mytv.html):
+// every show with a regular (season > 0) play, and every distinct season of
+// those shows with one, summed over all shows. From the whole history, so
+// dropped shows count (they were watched) and bulk-add days do too (they
+// record real viewing, just on the wrong day). Built with the model only: a
+// ✓ that starts a new show or season shows up when the cache next rebuilds.
+export function watchedTotals(index) {
+  let shows = 0, seasons = 0;
+  for (const sh of Object.values((index && index.shows) || {})) {
+    const s = new Set(Object.keys(sh.e || {}).map((k) => Number(k.split('.')[0])).filter((n) => n > 0));
+    if (s.size) { shows++; seasons += s.size; }
+  }
+  return { showsWatched: shows, seasonsWatched: seasons };
+}
+
 // Distinct regular (season > 0) episodes watched, per show.
 function regularCount(index, id) {
   const sh = index && index.shows[id];
@@ -353,6 +368,7 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
     bulkDays,
     bulkEpisodes: bulkDays.reduce((n, b) => n + b.episodes, 0),
     totalEpisodes: index.total,
+    ...watchedTotals(index),
     recent,
   };
   const thisYear = String(ctYear(now));
