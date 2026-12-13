@@ -73,6 +73,13 @@ export const POSTERS_KEY = 'tv:posters';
 export const MAX_POSTER_FETCH = 250;
 const POSTER_CONCURRENCY = 8;
 export const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/w342';
+// Network logos (the page's small icon beside a show's title): TMDB's, read
+// from the same /tv/:id answer as the poster, kept per show in
+// NETWORK_LOGOS_KEY ({ <tmdb id>: { n: name, l: '/logo.png' } | '' }; '' = no
+// network with a logo). w92 is TMDB's smallest logo size that stays sharp at
+// the page's ~1em height on a 2x screen.
+export const NETWORK_LOGOS_KEY = 'tv:netlogos';
+export const TMDB_LOGO_BASE = 'https://image.tmdb.org/t/p/w92';
 
 const idOf = (item) => item && item.show && item.show.ids && item.show.ids.trakt;
 
@@ -989,6 +996,11 @@ function epName(season, number) { return `S${String(season).padStart(2, '0')}E${
 // ?api_key=). Without it, or when TMDB fails, the Trakt poster (if any)
 // stays and the page draws its title tile. Images load from TMDB's image CDN,
 // which needs no key.
+//
+// The same answer carries the show's networks; the first with a logo is kept
+// in NETWORK_LOGOS_KEY and set on the row as networkLogo/networkName. A show
+// whose poster was cached before logos existed is asked again once (within
+// the same MAX_POSTER_FETCH a load), so the logos fill in over a few loads.
 const POSTER_ORDER = ['watching', 'upcoming', 'finished', 'watchlist', 'caughtUp', 'stalled', 'dropped', 'anticipated', 'popular'];
 
 function tmdbRequest(token, path) {
@@ -1002,8 +1014,9 @@ export async function addPosters(model, { kv, fetchFn, tmdbToken }, order = POST
   const stats = { source: tmdbToken ? 'tmdb' : 'trakt', known: 0, fetched: 0, missing: 0, failed: 0 };
   if (!tmdbToken) return stats;
   const saved = (await kv.get(POSTERS_KEY).catch(() => null)) || {};
+  const logos = (await kv.get(NETWORK_LOGOS_KEY).catch(() => null)) || {};
   const want = [];
-  for (const r of rows) if (r.tmdb && !(r.tmdb in saved) && !want.includes(r.tmdb)) want.push(r.tmdb);
+  for (const r of rows) if (r.tmdb && (!(r.tmdb in saved) || !(r.tmdb in logos)) && !want.includes(r.tmdb)) want.push(r.tmdb);
   const batch = want.slice(0, MAX_POSTER_FETCH);
   let i = 0;
   let changed = false;
@@ -1013,10 +1026,12 @@ export async function addPosters(model, { kv, fetchFn, tmdbToken }, order = POST
       try {
         const { url, headers } = tmdbRequest(tmdbToken, `/tv/${id}`);
         const res = await fetchFn(url, { headers, signal: AbortSignal.timeout(5000) });
-        if (res.status === 404) { saved[id] = ''; changed = true; stats.fetched++; continue; }
+        if (res.status === 404) { saved[id] = ''; logos[id] = ''; changed = true; stats.fetched++; continue; }
         if (res.status !== 200) { stats.failed++; continue; }
         const body = JSON.parse(await res.text());
         saved[id] = typeof body.poster_path === 'string' && /^\/[\w.-]+$/.test(body.poster_path) ? body.poster_path : '';
+        const net = (Array.isArray(body.networks) ? body.networks : []).find((n) => n && typeof n.logo_path === 'string' && /^\/[\w.-]+$/.test(n.logo_path));
+        logos[id] = net ? { n: typeof net.name === 'string' ? net.name.slice(0, 60) : '', l: net.logo_path } : '';
         changed = true;
         stats.fetched++;
       } catch (e) {
@@ -1024,9 +1039,11 @@ export async function addPosters(model, { kv, fetchFn, tmdbToken }, order = POST
       }
     }
   }));
-  if (changed) await kv.set(POSTERS_KEY, saved).catch(() => {});
+  if (changed) await Promise.all([kv.set(POSTERS_KEY, saved).catch(() => {}), kv.set(NETWORK_LOGOS_KEY, logos).catch(() => {})]);
   for (const r of rows) {
     if (r.tmdb && saved[r.tmdb]) { r.poster = TMDB_IMAGE_BASE + saved[r.tmdb]; stats.known++; }
+    const logo = r.tmdb && logos[r.tmdb];
+    if (logo && logo.l) { r.networkLogo = TMDB_LOGO_BASE + logo.l; r.networkName = logo.n || r.network || null; }
   }
   stats.missing = Math.max(0, want.length - batch.length) + stats.failed;
   return stats;
