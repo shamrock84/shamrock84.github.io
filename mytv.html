@@ -286,7 +286,7 @@
 			.strip-tiles .tile .poster-empty { font-size: 0.45rem; padding: 0.15rem; }
 		}
 		.tile { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; text-decoration: none; color: var(--text); }
-		/* Anticipated's + (to Want to watch) and − (ignore): two small round
+		/* Anticipated's and Popular's + (to Want to watch) and − (ignore): two small round
 		   buttons under the title, the watched button's look at tile size. */
 		.tile-actions { display: flex; gap: 0.3rem; }
 		.tile-btn { flex: none; width: 1.5rem; height: 1.5rem; padding: 0 0 0.1rem; border-radius: 999px; border: 1.5px solid var(--accent); background: var(--card-bg); color: var(--accent); font: inherit; font-size: 0.9rem; font-weight: 700; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
@@ -603,6 +603,15 @@
 				</div>
 			</section>
 
+			<section class="card" aria-labelledby="h-popular">
+				<div class="card-head"><h2 class="card-heading" id="h-popular">Popular</h2><span class="card-note" id="popular-note"></span></div>
+				<div class="strip-wrap">
+					<button type="button" class="strip-btn" data-strip="popular" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
+					<div class="strip strip-tiles" id="popular"></div>
+					<button type="button" class="strip-btn" data-strip="popular" data-dir="1" aria-label="Later in the list" disabled>›</button>
+				</div>
+			</section>
+
 			<div class="row row-even">
 				<section class="card half" aria-labelledby="h-watchlist">
 					<div class="card-head"><h2 class="card-heading" id="h-watchlist">Want to watch</h2><span class="card-note" id="watchlist-note"></span></div>
@@ -892,10 +901,11 @@ var MyTV = (function () {
 		}
 		return null;
 	}
-	// Anticipated, less every show already on another card (Watching, Caught
-	// up, Finished, Did not finish, Want to watch): the chart's new shows only.
-	function anticipatedRows(model) {
-		return ((model && model.anticipated) || []).filter(function (r) { return !libraryState(model, r.id); });
+	// A Trakt chart (model.anticipated or model.popular), less every show
+	// already on another card (Watching, Caught up, Finished, Did not finish,
+	// Want to watch): the chart's new shows only.
+	function chartRows(model, key) {
+		return ((model && model[key]) || []).filter(function (r) { return !libraryState(model, r.id); });
 	}
 	function pct(watched, aired) { return aired > 0 ? Math.max(0, Math.min(100, Math.round(watched / aired * 100))) : 0; }
 	function traktUrl(row) { return 'https://trakt.tv/shows/' + encodeURIComponent(row.slug || row.id); }
@@ -907,7 +917,7 @@ var MyTV = (function () {
 	}
 
 	return { parseCsv: parseCsv, watchedKeys: watchedKeys, planImport: planImport, chunks: chunks, backupFrom: backupFrom, BACKUP_FILES: BACKUP_FILES, hasMorePages: hasMorePages, pagedPath: pagedPath, notFoundNames: notFoundNames,
-		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, ctDate: ctDate, flag: flag, countryName: countryName, abroad: abroad, holdDate: holdDate, stars: stars, topRated: topRated, anticipatedRows: anticipatedRows, TIME_ZONE: TIME_ZONE };
+		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, ctDate: ctDate, flag: flag, countryName: countryName, abroad: abroad, holdDate: holdDate, stars: stars, topRated: topRated, chartRows: chartRows, TIME_ZONE: TIME_ZONE };
 })();
 </script>
 
@@ -2334,7 +2344,7 @@ var MyTV = (function () {
 		track.style.scrollBehavior = '';
 		updateStrip(id);
 	}
-	const STRIPS = ['finished', 'rated', 'anticipated'];
+	const STRIPS = ['finished', 'rated', 'anticipated', 'popular'];
 	// Every card with a rating bar, and the rows it holds.
 	const RATE_HOME = {
 		finished: (m) => m.finished,
@@ -2452,23 +2462,24 @@ var MyTV = (function () {
 	}
 
 	// ---- Anticipated's + and − ------------------------------------------------
-	// + is search's "+ Want to watch" (addToWatchlist above); the show then
-	// sits on Want to watch, so it leaves Anticipated. − ignores it for good
-	// (`action: 'anticipated-ignore'`, stored server-side, nothing sent to
+	// The same on Anticipated and Popular. + is search's "+ Want to watch"
+	// (addToWatchlist above); the show then sits on Want to watch, so it
+	// leaves both cards. − ignores it for good, on both cards (`action:
+	// 'anticipated-ignore'`, one list stored server-side, nothing sent to
 	// Trakt), with an Undo in the status line. One write at a time (watchBusy).
-	function anticipatedActions(row) {
+	function chartActions(row) {
 		if (!isLoggedIn()) return null;
 		const add = el('button', { type: 'button', class: `tile-btn${watchBusy === `wl:${row.id}` ? ' busy' : ''}`, text: '+', title: 'Add to Want to watch', 'aria-label': `Add ${row.title} to Want to watch` });
-		const ignore = el('button', { type: 'button', class: `tile-btn ignore${watchBusy === `ignore:${row.id}` ? ' busy' : ''}`, text: '−', title: 'Not interested: hide it from Anticipated', 'aria-label': `Hide ${row.title} from Anticipated` });
+		const ignore = el('button', { type: 'button', class: `tile-btn ignore${watchBusy === `ignore:${row.id}` ? ' busy' : ''}`, text: '−', title: 'Not interested: hide it from Anticipated and Popular', 'aria-label': `Hide ${row.title}` });
 		add.disabled = ignore.disabled = watchBusy !== null;
 		add.addEventListener('click', () => addToWatchlist(row));
-		ignore.addEventListener('click', () => ignoreAnticipated(row, true));
+		ignore.addEventListener('click', () => ignoreChartShow(row, true));
 		return el('div', { class: 'tile-actions' }, [add, ignore]);
 	}
-	async function ignoreAnticipated(row, ignore) {
+	async function ignoreChartShow(row, ignore) {
 		if (watchBusy !== null) return;
 		watchBusy = `ignore:${row.id}`;
-		setStatus(ignore ? `Hiding ${row.title} from Anticipated…` : `Putting ${row.title} back on Anticipated…`);
+		setStatus(ignore ? `Hiding ${row.title}…` : `Putting ${row.title} back…`);
 		renderShows();
 		try {
 			const r = await postTrakt({ action: 'anticipated-ignore', show: row.id, ignore });
@@ -2476,10 +2487,10 @@ var MyTV = (function () {
 			shows = r.model;
 			watchBusy = null;
 			renderShows();
-			setStatus(ignore ? `Hid ${row.title} from Anticipated.` : `${row.title} is back on Anticipated.`, 'ok');
+			setStatus(ignore ? `Hid ${row.title} from Anticipated and Popular.` : `${row.title} is back.`, 'ok');
 			if (ignore) {
 				const undo = el('button', { type: 'button', class: 'undo-link', text: 'Undo' });
-				undo.addEventListener('click', () => ignoreAnticipated(row, false));
+				undo.addEventListener('click', () => ignoreChartShow(row, false));
 				statusEl.appendChild(undo);
 			}
 		} catch (err) {
@@ -2652,12 +2663,14 @@ var MyTV = (function () {
 		// rated, from any card, highest first (MyTV.topRated), same tiles.
 		fillStrip('finished', shows.finished, 'No finished shows yet.');
 		fillStrip('rated', MyTV.topRated(shows), 'No rated shows yet. Rate one from its stars.');
-		// Anticipated: Trakt's public chart, most lists first (not yours; the
-		// model's `anticipated`, null when the read failed), less the shows
-		// already on another card (MyTV.anticipatedRows). Same tiles, with +
-		// (Want to watch, which also takes it off this card) and − (ignore)
-		// and its premiere date.
-		fillStrip('anticipated', MyTV.anticipatedRows(shows), shows.anticipated === null ? 'Couldn\'t load Trakt\'s Anticipated list. Try the refresh button.' : 'Nothing new on Trakt\'s Anticipated list.', (r) => [anticipatedActions(r), meta2(r.firstAired ? MyTV.ctDate(r.firstAired) : (r.year ? String(r.year) : ''))]);
+		// Anticipated and Popular: Trakt's public charts in their order (not
+		// yours; the model's `anticipated`/`popular`, null when the read
+		// failed), less the shows already on another card (MyTV.chartRows).
+		// Same tiles, with + (Want to watch, which also takes it off) and −
+		// (ignore) and its premiere date.
+		for (const [key, name] of [['anticipated', 'Anticipated'], ['popular', 'Popular']]) {
+			fillStrip(key, MyTV.chartRows(shows, key), shows[key] === null ? `Couldn't load Trakt's ${name} list. Try the refresh button.` : `Nothing new on Trakt's ${name} list.`, (r) => [chartActions(r), meta2(r.firstAired ? MyTV.ctDate(r.firstAired) : (r.year ? String(r.year) : ''))]);
+		}
 		renderRateBar();
 
 		fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : '', startButton(r)));

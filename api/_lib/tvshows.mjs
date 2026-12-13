@@ -25,7 +25,10 @@
 //       chart (most lists first, ~70 shows), not the account's; extra, so a
 //       failed read leaves the card empty, not the page. Shows ignored with
 //       the card's − (ANTICIPATED_IGNORED_KEY) are left out here; the page
-//       hides the ones already on another card (MyTV.anticipatedRows)
+//       hides the ones already on another card (MyTV.chartRows)
+//   /shows/popular?extended=full,images       Popular: the same, from
+//       Trakt's popular chart; its top POPULAR_LIMIT only (753 shows, 8
+//       pages, on 2026-12-13), one read. Bare shows, not { show } items.
 // buildShowsModel turns those answers into the cards; it is pure, so
 // test-mytv.mjs runs it on fixtures.
 //
@@ -63,6 +66,7 @@ export const CACHE_SECONDS = 10 * 60;
 export const RECENT_DAYS = 365;
 export const MAX_PROGRESS = 60;
 export const BULK_DAY = 150;
+export const POPULAR_LIMIT = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PROGRESS_CONCURRENCY = 6;
 export const POSTERS_KEY = 'tv:posters';
@@ -297,10 +301,10 @@ export function placeShow(row, p, now) {
   return { list: 'watching', row: { ...base, next } };
 }
 
-export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], anticipated = [], ignoredAnticipated = {}, progress = {}, index = emptyIndex(), ratings = [], holds = {}, started = {}, now = Date.now() }) {
+export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], anticipated = [], popular = [], ignoredAnticipated = {}, progress = {}, index = emptyIndex(), ratings = [], holds = {}, started = {}, now = Date.now() }) {
   const held = activeHolds(holds, now);
   const droppedIds = new Set(dropped.map(idOf).filter(Boolean));
-  const out = { watching: [], stalled: [], caughtUp: [], finished: [], dropped: [], watchlist: [], upcoming: [], anticipated: [], history: null, stats: null, builtAt: new Date(now).toISOString() };
+  const out = { watching: [], stalled: [], caughtUp: [], finished: [], dropped: [], watchlist: [], upcoming: [], anticipated: [], popular: [], history: null, stats: null, builtAt: new Date(now).toISOString() };
   for (const item of watched) {
     const show = item.show || {};
     const id = show.ids && show.ids.trakt;
@@ -351,14 +355,20 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
   }
   out.upcoming.sort((a, b) => (a.firstAired || '').localeCompare(b.firstAired || ''));
 
-  // Anticipated: Trakt's chart in its own order (most lists first). null
-  // when the read failed, so the page can tell that from an empty chart.
-  // Genres the manager never watches are left out (ANTICIPATED_SKIP_GENRES).
-  if (anticipated === null) out.anticipated = null;
-  else for (const a of anticipated) {
-    if (!a || !a.show || !idOf(a) || ignoredAnticipated[idOf(a)]) continue;
-    if ((Array.isArray(a.show.genres) ? a.show.genres : []).some((g) => ANTICIPATED_SKIP_GENRES.includes(g))) continue;
-    out.anticipated.push({ ...brief(a.show), firstAired: a.show.first_aired || null, status: a.show.status || null, listCount: Number(a.list_count) || 0 });
+  // Anticipated and Popular: Trakt's charts in their own order. null when
+  // the read failed, so the page can tell that from an empty chart. Shows
+  // ignored with − (either card) and genres the manager never watches
+  // (ANTICIPATED_SKIP_GENRES) are left out. Anticipated's items are
+  // { list_count, show }; Popular's are bare shows.
+  for (const [key, items] of [['anticipated', anticipated], ['popular', popular]]) {
+    if (items === null) { out[key] = null; continue; }
+    for (const a of items) {
+      const show = a && (a.show || (a.ids ? a : null));
+      const id = show && show.ids && show.ids.trakt;
+      if (!id || ignoredAnticipated[id]) continue;
+      if ((Array.isArray(show.genres) ? show.genres : []).some((g) => ANTICIPATED_SKIP_GENRES.includes(g))) continue;
+      out[key].push({ ...brief(show), firstAired: show.first_aired || null, status: show.status || null, ...(a.show ? { listCount: Number(a.list_count) || 0 } : {}) });
+    }
   }
 
   // Your rating of each show (Trakt's 1–10), on every row that has one.
@@ -432,7 +442,7 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
   // From the UTC day before, for 16 days: the page shows local days, and the
   // viewer's today and next 13 days fall inside that in any time zone.
   const calendarStart = new Date(now - DAY_MS).toISOString().slice(0, 10);
-  let [{ index, rebuilt }, watched, dropped, watchlist, calendarAnswer, ratings, anticipated] = await Promise.all([
+  let [{ index, rebuilt }, watched, dropped, watchlist, calendarAnswer, ratings, anticipated, popularAnswer] = await Promise.all([
     syncHistoryIndex(ctx),
     getAll(ctx, '/sync/watched/shows?extended=full,images'),
     getAll(ctx, '/users/hidden/dropped?type=show'),
@@ -442,7 +452,10 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
     getAll(ctx, '/sync/ratings/shows').catch(() => []),
     // So is Anticipated (null: the card says it couldn't load).
     getAll(ctx, '/shows/anticipated?extended=full,images').catch(() => null),
+    // And Popular, its top POPULAR_LIMIT in one read (not every page).
+    traktGet({ ...ctx, path: `/shows/popular?extended=full,images&page=1&limit=${POPULAR_LIMIT}` }).catch(() => null),
   ]);
+  const popular = popularAnswer && popularAnswer.status === 200 && Array.isArray(popularAnswer.body) ? popularAnswer.body : null;
   const holds = (await kv.get(HOLDS_KEY).catch(() => null)) || {};
   const started = (await kv.get(STARTED_KEY).catch(() => null)) || {};
   const ignoredAnticipated = (await kv.get(ANTICIPATED_IGNORED_KEY).catch(() => null)) || {};
@@ -469,7 +482,7 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
       if (r && r.status === 200 && r.body) progress[id] = r.body;
     }
   }));
-  const model = buildShowsModel({ watched, dropped, watchlist, calendar, anticipated, ignoredAnticipated, progress, index, ratings, holds, started, now });
+  const model = buildShowsModel({ watched, dropped, watchlist, calendar, anticipated, popular, ignoredAnticipated, progress, index, ratings, holds, started, now });
   model.progressRead = ids.length;
   model.historyRebuilt = rebuilt;
   model.posters = await addPosters(model, { kv, fetchFn, tmdbToken });
@@ -721,14 +734,16 @@ export async function setHold({ kv, fetchFn, clientId, tmdbToken, show, season, 
   return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), hold: holds[show] || null };
 }
 
-// ---- Ignoring an Anticipated show ------------------------------------------------
-// The Anticipated card's −: the show leaves the card for good. Trakt has no
-// such thing for its public chart, so it is ours: { [id]: { at, title } } in
+// ---- Ignoring a chart show ------------------------------------------------------
+// The − on Anticipated and Popular: "not interested", so the show leaves both
+// cards for good (one list: the key's name predates Popular). Trakt has no
+// such thing for its public charts, so it is ours: { [id]: { at, title } } in
 // ANTICIPATED_IGNORED_KEY, read by loadShows. Ignoring patches the cached
 // model (keeping its expiry); un-ignoring (the page's Undo) rebuilds it, since
-// the cache no longer holds the show's row. Entries for shows that have left
-// the chart are dropped on each save, so the map stays the chart's size.
+// the cache no longer holds the show's row. Entries for shows on neither
+// chart any more are dropped on each save, so the map stays the charts' size.
 export const ANTICIPATED_IGNORED_KEY = 'tv:anticipated:ignored';
+const CHARTS = ['anticipated', 'popular'];
 // Whole genres hidden from Anticipated, by Trakt's genre slug (extended=full).
 // 'anime' is Trakt's own tag, separate from 'animation': on the 2026-12-13
 // chart it marked 22 of 69 shows (One Piece, Kagurabachi, …), while US
@@ -738,17 +753,19 @@ export const ANTICIPATED_SKIP_GENRES = ['anime'];
 export async function ignoreAnticipated({ kv, fetchFn, clientId, tmdbToken, show, ignore = true, now = Date.now() }) {
   if (!(Number.isInteger(show) && show > 0)) throw Object.assign(new Error('Not saved — show must be a Trakt id.'), { status: 400 });
   const cached = await kv.get(SHOWS_CACHE_KEY).catch(() => null);
-  const chart = cached && Array.isArray(cached.anticipated) ? cached.anticipated : null;
+  // Both charts known, or nothing is pruned (an unread chart can't say a show left it).
+  const known = cached && CHARTS.every((k) => Array.isArray(cached[k]));
+  const rows = cached ? CHARTS.flatMap((k) => (Array.isArray(cached[k]) ? cached[k] : [])) : [];
   const all = (await kv.get(ANTICIPATED_IGNORED_KEY).catch(() => null)) || {};
-  // Still on the chart (or the chart is unknown): kept; gone from it: dropped.
-  const onChart = chart ? new Set(chart.map((r) => String(r.id))) : null;
+  // Still on a chart (or the charts are unknown): kept; on neither: dropped.
+  const onChart = known ? new Set(rows.map((r) => String(r.id))) : null;
   const ignored = Object.fromEntries(Object.entries(all).filter(([id]) => !onChart || onChart.has(id)));
-  const row = chart ? chart.find((r) => r.id === show) : null;
+  const row = rows.find((r) => r.id === show);
   if (ignore) ignored[show] = { at: new Date(now).toISOString(), title: row ? row.title : null };
   else delete ignored[show];
   await kv.set(ANTICIPATED_IGNORED_KEY, ignored);
   if (ignore && cached && cached.builtAt) {
-    if (chart) cached.anticipated = chart.filter((r) => r.id !== show);
+    for (const k of CHARTS) if (Array.isArray(cached[k])) cached[k] = cached[k].filter((r) => r.id !== show);
     await savePatched(kv, cached, now);
     return { model: { ...cached, cached: false }, ignored: true };
   }
@@ -959,7 +976,7 @@ function epName(season, number) { return `S${String(season).padStart(2, '0')}E${
 // ?api_key=). Without it, or when TMDB fails, the Trakt poster (if any)
 // stays and the page draws its title tile. Images load from TMDB's image CDN,
 // which needs no key.
-const POSTER_ORDER = ['watching', 'upcoming', 'finished', 'watchlist', 'caughtUp', 'stalled', 'dropped', 'anticipated'];
+const POSTER_ORDER = ['watching', 'upcoming', 'finished', 'watchlist', 'caughtUp', 'stalled', 'dropped', 'anticipated', 'popular'];
 
 function tmdbRequest(token, path) {
   const t = String(token || '').trim();
