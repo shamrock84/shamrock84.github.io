@@ -434,6 +434,30 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.ok(html.includes("action: 'anticipated-ignore'"), 'the page sends the − as anticipated-ignore');
 }
 {
+  // Every action the page sends gets past api/fam.js's allowlist
+  // (TV_TRAKT_ACTIONS answers anything else 400 before the dispatch): the
+  // Anticipated − shipped without it once, tested only through
+  // ignoreAnticipated directly. With no store configured, an allowed action
+  // stops right after, at "No store", so nothing runs.
+  const sent = [...new Set([...html.matchAll(/action: '([a-z-]+)'/g)].map((m) => m[1]))];
+  assert.ok(sent.includes('anticipated-ignore') && sent.length > 10);
+  const savedEnv = { ...process.env };
+  for (const k of Object.keys(process.env)) if (/^(UPSTASH|KV_|REDIS|STORAGE_)/.test(k)) delete process.env[k];
+  process.env.SESSION_SECRET = 'test-secret';
+  process.env.TRAKT_CLIENT_ID = 'cid';
+  try {
+    for (const action of sent) {
+      const res = { code: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, end() { return this; }, json(b) { this.body = b; return this; } };
+      await handler({ method: 'POST', query: {}, headers: { authorization: `Bearer ${createToken('test-secret')}` }, body: { resource: 'tvtrakt', action } }, res);
+      assert.ok(!/Unknown action/.test(res.body && res.body.error), `mytv.html sends action '${action}', which api/fam.js refuses`);
+      assert.equal(res.code, 500, `${action}: stops at the missing store`);
+    }
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
+    Object.assign(process.env, savedEnv);
+  }
+}
+{
   // History: a bulk-add day is left out of the years and reported apart.
   const bulkAt = '2017-10-30T18:00:00.000Z';
   const watched = [wshow(1, { aired: 400, status: 'ended', eps: range(1, 1, BULK_DAY + 1, bulkAt) }), wshow(2, { aired: 20, eps: [...range(1, 1, 3, '2021-05-01T20:00:00.000Z'), ...range(1, 4, 5, daysAgo(2))] })];
