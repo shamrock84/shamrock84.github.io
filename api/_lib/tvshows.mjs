@@ -21,6 +21,9 @@
 //       soon (the page keeps CT today and the 13 days after; `full` for
 //       each show's country, the page's flag)
 //   /shows/:id/progress/watched               next episode, for shows in progress
+//   /shows/anticipated?extended=full,images   Anticipated: Trakt's public
+//       chart (most lists first, ~70 shows), not the account's; extra, so a
+//       failed read leaves the card empty, not the page
 // buildShowsModel turns those answers into the cards; it is pure, so
 // test-mytv.mjs runs it on fixtures.
 //
@@ -292,10 +295,10 @@ export function placeShow(row, p, now) {
   return { list: 'watching', row: { ...base, next } };
 }
 
-export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], progress = {}, index = emptyIndex(), ratings = [], holds = {}, started = {}, now = Date.now() }) {
+export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], anticipated = [], progress = {}, index = emptyIndex(), ratings = [], holds = {}, started = {}, now = Date.now() }) {
   const held = activeHolds(holds, now);
   const droppedIds = new Set(dropped.map(idOf).filter(Boolean));
-  const out = { watching: [], stalled: [], caughtUp: [], finished: [], dropped: [], watchlist: [], upcoming: [], history: null, stats: null, builtAt: new Date(now).toISOString() };
+  const out = { watching: [], stalled: [], caughtUp: [], finished: [], dropped: [], watchlist: [], upcoming: [], anticipated: [], history: null, stats: null, builtAt: new Date(now).toISOString() };
   for (const item of watched) {
     const show = item.show || {};
     const id = show.ids && show.ids.trakt;
@@ -345,6 +348,14 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
     out.upcoming.push({ ...brief(c.show), firstAired: c.first_aired, season: c.episode.season, number: c.episode.number, episodeTitle: c.episode.title || null });
   }
   out.upcoming.sort((a, b) => (a.firstAired || '').localeCompare(b.firstAired || ''));
+
+  // Anticipated: Trakt's chart in its own order (most lists first). null
+  // when the read failed, so the page can tell that from an empty chart.
+  if (anticipated === null) out.anticipated = null;
+  else for (const a of anticipated) {
+    if (!a || !a.show || !idOf(a)) continue;
+    out.anticipated.push({ ...brief(a.show), firstAired: a.show.first_aired || null, status: a.show.status || null, listCount: Number(a.list_count) || 0 });
+  }
 
   // Your rating of each show (Trakt's 1–10), on every row that has one.
   const rated = new Map();
@@ -417,7 +428,7 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
   // From the UTC day before, for 16 days: the page shows local days, and the
   // viewer's today and next 13 days fall inside that in any time zone.
   const calendarStart = new Date(now - DAY_MS).toISOString().slice(0, 10);
-  let [{ index, rebuilt }, watched, dropped, watchlist, calendarAnswer, ratings] = await Promise.all([
+  let [{ index, rebuilt }, watched, dropped, watchlist, calendarAnswer, ratings, anticipated] = await Promise.all([
     syncHistoryIndex(ctx),
     getAll(ctx, '/sync/watched/shows?extended=full,images'),
     getAll(ctx, '/users/hidden/dropped?type=show'),
@@ -425,6 +436,8 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
     traktGet({ ...ctx, path: `/calendars/my/shows/${calendarStart}/${CALENDAR_DAYS}?extended=full,images` }),
     // Ratings are extra: a failed read leaves the stars off, not the page.
     getAll(ctx, '/sync/ratings/shows').catch(() => []),
+    // So is Anticipated (null: the card says it couldn't load).
+    getAll(ctx, '/shows/anticipated?extended=full,images').catch(() => null),
   ]);
   const holds = (await kv.get(HOLDS_KEY).catch(() => null)) || {};
   const started = (await kv.get(STARTED_KEY).catch(() => null)) || {};
@@ -451,7 +464,7 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
       if (r && r.status === 200 && r.body) progress[id] = r.body;
     }
   }));
-  const model = buildShowsModel({ watched, dropped, watchlist, calendar, progress, index, ratings, holds, started, now });
+  const model = buildShowsModel({ watched, dropped, watchlist, calendar, anticipated, progress, index, ratings, holds, started, now });
   model.progressRead = ids.length;
   model.historyRebuilt = rebuilt;
   model.posters = await addPosters(model, { kv, fetchFn, tmdbToken });
@@ -906,7 +919,7 @@ function epName(season, number) { return `S${String(season).padStart(2, '0')}E${
 // ?api_key=). Without it, or when TMDB fails, the Trakt poster (if any)
 // stays and the page draws its title tile. Images load from TMDB's image CDN,
 // which needs no key.
-const POSTER_ORDER = ['watching', 'upcoming', 'finished', 'watchlist', 'caughtUp', 'stalled', 'dropped'];
+const POSTER_ORDER = ['watching', 'upcoming', 'finished', 'watchlist', 'caughtUp', 'stalled', 'dropped', 'anticipated'];
 
 function tmdbRequest(token, path) {
   const t = String(token || '').trim();

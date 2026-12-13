@@ -386,6 +386,17 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   const multi = [wshow(1, { aired: 9, eps: [...range(1, 1, 2, daysAgo(9)), ...range(2, 1, 1, daysAgo(8)), ...range(3, 1, 1, daysAgo(7))] }), wshow(2, { aired: 5, eps: [[0, 1, daysAgo(3)]] }), wshow(3, { aired: 5, eps: range(4, 1, 1, daysAgo(2)) })];
   const mt = buildShowsModel({ watched: multi, index: indexFrom(multi), now: NOW }).history;
   assert.deepEqual([mt.showsWatched, mt.seasonsWatched], [2, 4], 'a specials-only show is not counted');
+  // Anticipated: Trakt's chart in its order, with premiere date and list count; null stays null (a failed read).
+  const anticipated = [
+    { list_count: 900, show: { title: 'Big', year: 2026, first_aired: '2026-12-25T05:00:00.000Z', status: 'in production', ids: { trakt: 50, slug: 'big', tmdb: 7 }, images: { poster: ['media.trakt.tv/p/50.webp'] } } },
+    { list_count: 10, show: { title: 'Small', ids: { trakt: 51 } } },
+    { list_count: 5 },
+  ];
+  const ma = buildShowsModel({ watched, anticipated, index: indexFrom(watched), now: NOW });
+  assert.deepEqual(ma.anticipated.map((r) => [r.id, r.listCount, r.firstAired]), [[50, 900, '2026-12-25T05:00:00.000Z'], [51, 10, null]]);
+  assert.equal(ma.anticipated[0].poster, 'https://media.trakt.tv/p/50.webp');
+  assert.equal(buildShowsModel({ watched, anticipated: null, index: indexFrom(watched), now: NOW }).anticipated, null);
+  assert.deepEqual(buildShowsModel({ watched, index: indexFrom(watched), now: NOW }).anticipated, []);
 }
 {
   // History: a bulk-add day is left out of the years and reported apart.
@@ -1124,6 +1135,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.ok(html.includes('<div class="strip strip-tiles" id="rated"></div>'));
   assert.equal((html.match(/class="strip-btn" data-strip="rated"/g) || []).length, 2, '‹ and ›');
   assert.ok(html.indexOf('id="h-finished"') < html.indexOf('id="h-rated"') && html.indexOf('id="h-rated"') < html.indexOf('id="h-watchlist"'), 'Top Rated sits after Finished');
+  assert.ok(html.indexOf('id="h-rated"') < html.indexOf('id="h-anticipated"') && html.indexOf('id="h-anticipated"') < html.indexOf('id="h-watchlist"'), 'Anticipated sits right under Top Rated');
 }
 {
   // rateShow: one write, the cached rows patched; 0 clears through /sync/ratings/remove.
