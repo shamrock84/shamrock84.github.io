@@ -2568,17 +2568,19 @@ var MyTV = (function () {
 		note.textContent = MyTV.plural(search.results.length, 'result');
 		search.results.forEach((r) => box.appendChild(resultRow(r)));
 	}
-	// The card's ×: closes the results (an answer still on its way is dropped);
-	// the words stay in the box, so Search runs them again.
-	document.getElementById('search-close').addEventListener('click', () => {
-		searchToken++;
-		search = { query: '', results: null, loading: false, error: '' };
-		renderSearch();
-	});
 	// The box's ×: clears the words (not the results), back in the box to type.
 	const searchInput = document.getElementById('search-input');
 	const searchClear = document.getElementById('search-clear');
 	const syncSearchClear = () => searchClear.classList.toggle('hidden', !searchInput.value);
+	// The card's ×: closes the results (an answer still on its way is dropped)
+	// and empties the box too, so the card is back where it started.
+	document.getElementById('search-close').addEventListener('click', () => {
+		searchToken++;
+		search = { query: '', results: null, loading: false, error: '' };
+		searchInput.value = '';
+		syncSearchClear();
+		renderSearch();
+	});
 	searchInput.addEventListener('input', syncSearchClear);
 	searchClear.addEventListener('click', () => { searchInput.value = ''; syncSearchClear(); searchInput.focus(); });
 	document.getElementById('search-form').addEventListener('submit', (e) => {
