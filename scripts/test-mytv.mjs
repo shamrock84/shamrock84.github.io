@@ -465,6 +465,13 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.equal(mw.watchlist[0].firstAired, '2027-01-06T00:00:00.000Z');
 }
 {
+  // The search box's × (clears the words) and the card's × (closes the results).
+  assert.ok(/<span class="search-field">\s*<input type="search" id="search-input"[^>]*>\s*<button type="button" class="search-clear hidden" id="search-clear"/.test(html), 'the box × sits inside the field, after the input');
+  assert.ok(html.includes('id="search-close"') && html.indexOf('id="search-close"') < html.indexOf('id="search-form"'), 'the close × is in the card head');
+  assert.ok(html.includes('::-webkit-search-cancel-button'), "the browser's own × is hidden");
+  assert.ok(!html.includes("text: 'Clear results'"), 'the old Clear results button is gone');
+}
+{
   // The page shows only the chart's shows not already on another card.
   const a = (id) => ({ id, title: `A${id}` });
   const model = { watching: [a(1)], stalled: [a(2)], caughtUp: [a(3)], finished: [a(4)], dropped: [a(5)], watchlist: [a(6)], anticipated: [a(1), a(7), a(2), a(3), a(4), a(5), a(6), a(8)] };

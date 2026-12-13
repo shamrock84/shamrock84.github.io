@@ -225,6 +225,22 @@
 			font-size: 16px; /* under 16px, iOS Safari zooms in on focus */
 		}
 		.search-form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+		/* The box's own × (far right, inside it, only with text in it) clears
+		   the text; the browser's built-in one is hidden so there is one ×.
+		   The card's × (top right, with results showing) closes the results. */
+		.search-field { position: relative; flex: 1; min-width: 0; display: flex; }
+		.search-field input { padding-right: 2.2rem; }
+		.search-field input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
+		.search-form .search-clear, .search-close {
+			display: inline-flex; align-items: center; justify-content: center; padding: 0 0 0.1rem; border: none; border-radius: 999px;
+			background: none; color: var(--muted); font: inherit; font-size: 1.15rem; font-weight: 400; line-height: 1; cursor: pointer;
+		}
+		.search-form .search-clear { position: absolute; right: 0.35rem; top: 50%; transform: translateY(-50%); width: 1.6rem; height: 1.6rem; }
+		.search-close { width: 1.7rem; height: 1.7rem; margin: -0.3rem -0.3rem -0.3rem 0; font-size: 1.3rem; }
+		.search-form .search-clear:hover, .search-close:hover { background: var(--chip-bg); color: var(--accent); }
+		.search-form .search-clear:focus-visible, .search-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+		.search-form .search-clear.hidden, .search-close.hidden { display: none; }
+		.search-head-end { display: inline-flex; align-items: center; gap: 0.5rem; margin-left: auto; }
 		.search-form button, .add-btn {
 			border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 8px;
 			padding: 0.45rem 0.9rem; font-size: 0.85rem; font-weight: 600; cursor: pointer; white-space: nowrap;
@@ -555,9 +571,12 @@
 			<section class="stats" id="stats" aria-label="Totals"></section>
 
 			<section class="card" aria-labelledby="h-search">
-				<div class="card-head"><h2 class="card-heading" id="h-search">Add a show</h2><span class="card-note" id="search-note"></span></div>
+				<div class="card-head"><h2 class="card-heading" id="h-search">Add a show</h2><span class="search-head-end"><span class="card-note" id="search-note"></span><button type="button" class="search-close hidden" id="search-close" aria-label="Close search results" title="Close search results">×</button></span></div>
 				<form class="search-form" id="search-form" role="search">
-					<input type="search" id="search-input" placeholder="Search Trakt for a show" maxlength="100" autocomplete="off" aria-label="Search Trakt for a show">
+					<span class="search-field">
+						<input type="search" id="search-input" placeholder="Search Trakt for a show" maxlength="100" autocomplete="off" aria-label="Search Trakt for a show">
+						<button type="button" class="search-clear hidden" id="search-clear" aria-label="Clear the search box" title="Clear">×</button>
+					</span>
 					<button type="submit" id="search-btn">Search</button>
 				</form>
 				<div id="search-results" class="show-list"></div>
@@ -2538,6 +2557,8 @@ var MyTV = (function () {
 		const box = document.getElementById('search-results');
 		const note = document.getElementById('search-note');
 		document.getElementById('search-btn').disabled = search.loading;
+		// The card's × shows whenever there is something under the box to close.
+		document.getElementById('search-close').classList.toggle('hidden', !(search.loading || search.error || search.results));
 		box.textContent = '';
 		note.textContent = '';
 		if (search.loading) { note.textContent = 'Searching…'; return; }
@@ -2546,15 +2567,20 @@ var MyTV = (function () {
 		if (!search.results.length) { box.appendChild(el('p', { class: 'card-note', text: `Nothing on Trakt matches “${search.query}”.` })); return; }
 		note.textContent = MyTV.plural(search.results.length, 'result');
 		search.results.forEach((r) => box.appendChild(resultRow(r)));
-		const clear = el('button', { type: 'button', class: 'more', text: 'Clear results' });
-		clear.addEventListener('click', () => {
-			searchToken++;
-			search = { query: '', results: null, loading: false, error: '' };
-			document.getElementById('search-input').value = '';
-			renderSearch();
-		});
-		box.appendChild(clear);
 	}
+	// The card's ×: closes the results (an answer still on its way is dropped);
+	// the words stay in the box, so Search runs them again.
+	document.getElementById('search-close').addEventListener('click', () => {
+		searchToken++;
+		search = { query: '', results: null, loading: false, error: '' };
+		renderSearch();
+	});
+	// The box's ×: clears the words (not the results), back in the box to type.
+	const searchInput = document.getElementById('search-input');
+	const searchClear = document.getElementById('search-clear');
+	const syncSearchClear = () => searchClear.classList.toggle('hidden', !searchInput.value);
+	searchInput.addEventListener('input', syncSearchClear);
+	searchClear.addEventListener('click', () => { searchInput.value = ''; syncSearchClear(); searchInput.focus(); });
 	document.getElementById('search-form').addEventListener('submit', (e) => {
 		e.preventDefault();
 		runSearch(document.getElementById('search-input').value);
