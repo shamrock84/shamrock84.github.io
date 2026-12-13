@@ -583,6 +583,15 @@
 				<div id="rated-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a show"></div>
 			</section>
 
+			<section class="card" aria-labelledby="h-anticipated">
+				<div class="card-head"><h2 class="card-heading" id="h-anticipated">Anticipated</h2><span class="card-note" id="anticipated-note"></span></div>
+				<div class="strip-wrap">
+					<button type="button" class="strip-btn" data-strip="anticipated" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
+					<div class="strip strip-tiles" id="anticipated"></div>
+					<button type="button" class="strip-btn" data-strip="anticipated" data-dir="1" aria-label="Later in the list" disabled>›</button>
+				</div>
+			</section>
+
 			<div class="row row-even">
 				<section class="card half" aria-labelledby="h-watchlist">
 					<div class="card-head"><h2 class="card-heading" id="h-watchlist">Want to watch</h2><span class="card-note" id="watchlist-note"></span></div>
@@ -2309,7 +2318,7 @@ var MyTV = (function () {
 		track.style.scrollBehavior = '';
 		updateStrip(id);
 	}
-	const STRIPS = ['finished', 'rated'];
+	const STRIPS = ['finished', 'rated', 'anticipated'];
 	// Every card with a rating bar, and the rows it holds.
 	const RATE_HOME = {
 		finished: (m) => m.finished,
@@ -2328,8 +2337,9 @@ var MyTV = (function () {
 	}
 	// Fill a strip with tiles (poster and title, stars, a date). Re-rendering
 	// keeps where the row was scrolled to (a ✓ elsewhere re-renders the page)
-	// unless the shows in it, or their order, changed.
-	function fillStrip(id, rows, empty) {
+	// unless the shows in it, or their order, changed. `lines` replaces the
+	// stars and date under the title (Anticipated, whose shows have no rating).
+	function fillStrip(id, rows, empty, lines) {
 		const track = document.getElementById(id);
 		const key = rows.map((r) => r.id).join(',');
 		const keepLeft = key === track.dataset.key ? track.scrollLeft : 0;
@@ -2337,7 +2347,7 @@ var MyTV = (function () {
 		track.textContent = '';
 		rows.forEach((r) => {
 			const link = el('a', { class: 'tile-link', href: MyTV.traktUrl(r), target: '_blank', rel: 'noopener', title: `${r.title}${r.year ? ` (${r.year})` : ''}` }, [poster(r), el('span', { class: 'tile-title', text: r.title })]);
-			track.appendChild(el('div', { class: 'tile' }, [link, starsLine(r, id), meta2(r.lastWatched ? MyTV.ctDate(r.lastWatched) : (r.year ? String(r.year) : ''))]));
+			track.appendChild(el('div', { class: 'tile' }, [link, ...(lines ? lines(r) : [starsLine(r, id), meta2(r.lastWatched ? MyTV.ctDate(r.lastWatched) : (r.year ? String(r.year) : ''))])]));
 		});
 		emptyNote(track, empty);
 		placeStrip(id, keepLeft);
@@ -2588,6 +2598,13 @@ var MyTV = (function () {
 		// rated, from any card, highest first (MyTV.topRated), same tiles.
 		fillStrip('finished', shows.finished, 'No finished shows yet.');
 		fillStrip('rated', MyTV.topRated(shows), 'No rated shows yet. Rate one from its stars.');
+		// Anticipated: Trakt's public chart, most lists first (not yours; the
+		// model's `anticipated`, null when the read failed). Same tiles, with
+		// where the show already is in your library and its premiere date.
+		fillStrip('anticipated', shows.anticipated || [], shows.anticipated === null ? 'Couldn\'t load Trakt\'s Anticipated list. Try the refresh button.' : 'Nothing anticipated yet.', (r) => {
+			const at = MyTV.libraryState(shows, r.id);
+			return [meta2(at ? at.label : ''), meta2(r.firstAired ? MyTV.ctDate(r.firstAired) : (r.year ? String(r.year) : ''))];
+		});
 		renderRateBar();
 
 		fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : '', startButton(r)));
