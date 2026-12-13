@@ -23,7 +23,9 @@
 //   /shows/:id/progress/watched               next episode, for shows in progress
 //   /shows/anticipated?extended=full,images   Anticipated: Trakt's public
 //       chart (most lists first, ~70 shows), not the account's; extra, so a
-//       failed read leaves the card empty, not the page
+//       failed read leaves the card empty, not the page. Shows ignored with
+//       the card's − (ANTICIPATED_IGNORED_KEY) are left out here; the page
+//       hides the ones already on another card (MyTV.anticipatedRows)
 // buildShowsModel turns those answers into the cards; it is pure, so
 // test-mytv.mjs runs it on fixtures.
 //
@@ -295,7 +297,7 @@ export function placeShow(row, p, now) {
   return { list: 'watching', row: { ...base, next } };
 }
 
-export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], anticipated = [], progress = {}, index = emptyIndex(), ratings = [], holds = {}, started = {}, now = Date.now() }) {
+export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], anticipated = [], ignoredAnticipated = {}, progress = {}, index = emptyIndex(), ratings = [], holds = {}, started = {}, now = Date.now() }) {
   const held = activeHolds(holds, now);
   const droppedIds = new Set(dropped.map(idOf).filter(Boolean));
   const out = { watching: [], stalled: [], caughtUp: [], finished: [], dropped: [], watchlist: [], upcoming: [], anticipated: [], history: null, stats: null, builtAt: new Date(now).toISOString() };
@@ -353,7 +355,7 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
   // when the read failed, so the page can tell that from an empty chart.
   if (anticipated === null) out.anticipated = null;
   else for (const a of anticipated) {
-    if (!a || !a.show || !idOf(a)) continue;
+    if (!a || !a.show || !idOf(a) || ignoredAnticipated[idOf(a)]) continue;
     out.anticipated.push({ ...brief(a.show), firstAired: a.show.first_aired || null, status: a.show.status || null, listCount: Number(a.list_count) || 0 });
   }
 
@@ -441,6 +443,7 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
   ]);
   const holds = (await kv.get(HOLDS_KEY).catch(() => null)) || {};
   const started = (await kv.get(STARTED_KEY).catch(() => null)) || {};
+  const ignoredAnticipated = (await kv.get(ANTICIPATED_IGNORED_KEY).catch(() => null)) || {};
   // Our own recent drops and restores win over Trakt's hidden list, which
   // it serves stale for a while after a change (see HIDDEN_PENDING_KEY).
   dropped = applyPendingHidden(dropped, (await kv.get(HIDDEN_PENDING_KEY).catch(() => null)) || {}, now);
@@ -464,7 +467,7 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
       if (r && r.status === 200 && r.body) progress[id] = r.body;
     }
   }));
-  const model = buildShowsModel({ watched, dropped, watchlist, calendar, anticipated, progress, index, ratings, holds, started, now });
+  const model = buildShowsModel({ watched, dropped, watchlist, calendar, anticipated, ignoredAnticipated, progress, index, ratings, holds, started, now });
   model.progressRead = ids.length;
   model.historyRebuilt = rebuilt;
   model.posters = await addPosters(model, { kv, fetchFn, tmdbToken });
@@ -714,6 +717,35 @@ export async function setHold({ kv, fetchFn, clientId, tmdbToken, show, season, 
   await kv.set(HOLDS_KEY, holds);
   await kv.del(SHOWS_CACHE_KEY).catch(() => {});
   return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), hold: holds[show] || null };
+}
+
+// ---- Ignoring an Anticipated show ------------------------------------------------
+// The Anticipated card's −: the show leaves the card for good. Trakt has no
+// such thing for its public chart, so it is ours: { [id]: { at, title } } in
+// ANTICIPATED_IGNORED_KEY, read by loadShows. Ignoring patches the cached
+// model (keeping its expiry); un-ignoring (the page's Undo) rebuilds it, since
+// the cache no longer holds the show's row. Entries for shows that have left
+// the chart are dropped on each save, so the map stays the chart's size.
+export const ANTICIPATED_IGNORED_KEY = 'tv:anticipated:ignored';
+export async function ignoreAnticipated({ kv, fetchFn, clientId, tmdbToken, show, ignore = true, now = Date.now() }) {
+  if (!(Number.isInteger(show) && show > 0)) throw Object.assign(new Error('Not saved — show must be a Trakt id.'), { status: 400 });
+  const cached = await kv.get(SHOWS_CACHE_KEY).catch(() => null);
+  const chart = cached && Array.isArray(cached.anticipated) ? cached.anticipated : null;
+  const all = (await kv.get(ANTICIPATED_IGNORED_KEY).catch(() => null)) || {};
+  // Still on the chart (or the chart is unknown): kept; gone from it: dropped.
+  const onChart = chart ? new Set(chart.map((r) => String(r.id))) : null;
+  const ignored = Object.fromEntries(Object.entries(all).filter(([id]) => !onChart || onChart.has(id)));
+  const row = chart ? chart.find((r) => r.id === show) : null;
+  if (ignore) ignored[show] = { at: new Date(now).toISOString(), title: row ? row.title : null };
+  else delete ignored[show];
+  await kv.set(ANTICIPATED_IGNORED_KEY, ignored);
+  if (ignore && cached && cached.builtAt) {
+    if (chart) cached.anticipated = chart.filter((r) => r.id !== show);
+    await savePatched(kv, cached, now);
+    return { model: { ...cached, cached: false }, ignored: true };
+  }
+  await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+  return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), ignored: ignore };
 }
 
 // ---- Restore -------------------------------------------------------------------

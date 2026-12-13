@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
+import { ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -397,6 +397,41 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.equal(ma.anticipated[0].poster, 'https://media.trakt.tv/p/50.webp');
   assert.equal(buildShowsModel({ watched, anticipated: null, index: indexFrom(watched), now: NOW }).anticipated, null);
   assert.deepEqual(buildShowsModel({ watched, index: indexFrom(watched), now: NOW }).anticipated, []);
+  // An ignored show (the card's −) is left out.
+  assert.deepEqual(buildShowsModel({ watched, anticipated, ignoredAnticipated: { 50: { at: NOW } }, index: indexFrom(watched), now: NOW }).anticipated.map((r) => r.id), [51]);
+}
+{
+  // ignoreAnticipated: stored (never Trakt), the cache patched; Undo rebuilds
+  // with the show back; ignores for shows gone from the chart are dropped.
+  const t = await watchSetup();
+  const chart = [{ list_count: 9, show: { title: 'Soon', ids: { trakt: 50 } } }, { list_count: 8, show: { title: 'Later', ids: { trakt: 51 } } }];
+  const fetchFn = async (url, init) => (url.includes('/shows/anticipated') ? { status: 200, text: async () => JSON.stringify(chart), headers: new Map() } : t.ctx.fetchFn(url, init));
+  const ctx = { ...t.ctx, fetchFn };
+  await t.kv.set(SHOWS_CACHE_KEY, { ...t.model, anticipated: buildShowsModel({ anticipated: chart, now: NOW }).anticipated });
+  await t.kv.set(ANTICIPATED_IGNORED_KEY, { 99: { at: 'x' } });
+  const before = t.calls.length;
+  const r = await ignoreAnticipated({ ...ctx, show: 50 });
+  assert.deepEqual(r.model.anticipated.map((x) => x.id), [51]);
+  assert.deepEqual(Object.keys(await t.kv.get(ANTICIPATED_IGNORED_KEY)), ['50'], 'kept: the show; dropped: one no longer on the chart');
+  assert.equal((await t.kv.get(ANTICIPATED_IGNORED_KEY))[50].title, 'Soon');
+  assert.equal(t.calls.length, before, 'no Trakt call at all: a cache patch');
+  assert.deepEqual((await t.kv.get(SHOWS_CACHE_KEY)).anticipated.map((x) => x.id), [51]);
+  // A rebuild keeps it out.
+  assert.deepEqual((await loadShows({ ...ctx, refresh: true })).anticipated.map((x) => x.id), [51]);
+  // Undo: back on the card.
+  const u = await ignoreAnticipated({ ...ctx, show: 50, ignore: false });
+  assert.deepEqual(u.model.anticipated.map((x) => x.id), [50, 51]);
+  assert.deepEqual(await t.kv.get(ANTICIPATED_IGNORED_KEY), {});
+  assert.ok(!t.calls.slice(before).some((c) => c.method === 'POST'), 'nothing written to Trakt');
+  await assert.rejects(ignoreAnticipated({ ...ctx, show: '50' }), /Not saved/);
+}
+{
+  // The page shows only the chart's shows not already on another card.
+  const a = (id) => ({ id, title: `A${id}` });
+  const model = { watching: [a(1)], stalled: [a(2)], caughtUp: [a(3)], finished: [a(4)], dropped: [a(5)], watchlist: [a(6)], anticipated: [a(1), a(7), a(2), a(3), a(4), a(5), a(6), a(8)] };
+  assert.deepEqual([...T.anticipatedRows(model).map((r) => r.id)], [7, 8]);
+  assert.equal(T.anticipatedRows({ anticipated: null }).length, 0);
+  assert.ok(html.includes("action: 'anticipated-ignore'"), 'the page sends the − as anticipated-ignore');
 }
 {
   // History: a bulk-add day is left out of the years and reported apart.

@@ -54,6 +54,8 @@
 // { action: 'drop-show', show } the Watching card's stop button (to Did
 // not finish), { action: 'restore-show', show } the Dropped card's Restore, and
 // { action: 'rate', show, rating } a show's stars (Trakt's 1–10; 0 clears).
+// { action: 'anticipated-ignore', show, ignore? } is the Anticipated card's −
+// (ignore: false is its Undo); stored here, nothing goes to Trakt.
 // { action: 'hold', show, season, until } holds a non-US show's season until
 // its US date (until: null clears); stored here, nothing goes to Trakt.
 // { action: 'dropped-restore-watched', dryRun? } un-drops every dropped show
@@ -103,7 +105,7 @@ import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLi
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
 import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
-import { loadShows, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, restoreWatchedDropped, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
+import { loadShows, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, restoreWatchedDropped, ignoreAnticipated, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
@@ -477,6 +479,8 @@ async function handleTvTrakt(req, res, fetchFn) {
     // The Shows tab's search and its "+ Watchlist" (which patches the cache).
     else if (action === 'search') res.status(200).json(await searchShows({ ...ctx, query: req.body.query }));
     else if (action === 'watchlist') res.status(200).json(await addToWatchlist({ ...ctx, show: req.body.show }));
+    // The Anticipated card's − and its Undo (ignore: false); stored here, nothing goes to Trakt.
+    else if (action === 'anticipated-ignore') res.status(200).json(await ignoreAnticipated({ ...ctx, show: req.body.show, ignore: req.body.ignore !== false }));
     else {
       const out = await traktWrite({ ...ctx, action, body: req.body });
       // The Shows tab's cached model is stale after any write.
