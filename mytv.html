@@ -178,6 +178,11 @@
 		/* A non-US show: its flag beside the title (its dates are that country's
 		   broadcast), and the US hold line and editor. */
 		.region { margin-left: 0.35rem; font-size: 0.85rem; cursor: help; }
+		/* The show's network (TMDB's logo; tvshows.mjs addPosters): tiny, beside
+		   the title like the flag. Logos are dark, coloured or white on
+		   transparent, so each sits on its own small white pill, readable in
+		   both themes. */
+		.net-logo { height: 0.8rem; max-width: 2.6rem; width: auto; margin-left: 0.4rem; padding: 0.1rem 0.25rem; border-radius: 4px; background: #fff; box-shadow: 0 0 0 1px var(--border); object-fit: contain; vertical-align: -0.2rem; box-sizing: content-box; }
 		.show-hold { font-size: 0.8rem; color: var(--accent); font-weight: 600; }
 		.hold-link { border: none; background: none; padding: 0; font: inherit; font-size: 0.78rem; color: var(--accent); cursor: pointer; text-align: left; align-self: flex-start; }
 		.hold-link:hover { text-decoration: underline; }
@@ -1971,6 +1976,13 @@ var MyTV = (function () {
 			const name = MyTV.countryName(cc);
 			const where = `${/^(United|Netherlands|Philippines|Czech|Dominican)/.test(name) ? 'the ' : ''}${name}${row.network ? ` (${row.network})` : ''}`;
 			head.push(el('span', { class: 'region', text: MyTV.flag(cc), title: `From ${where}: its dates are that broadcast, not the US's`, 'aria-label': `From ${where}` }));
+		}
+		// Its network's logo (TMDB's, from the model); a dead link just goes.
+		if (row.networkLogo) {
+			const name = row.networkName || row.network || 'Network';
+			const logo = el('img', { class: 'net-logo', src: row.networkLogo, alt: name, title: name, loading: 'lazy', referrerpolicy: 'no-referrer' });
+			logo.addEventListener('error', () => logo.remove(), { once: true });
+			head.push(logo);
 		}
 		return el('div', { class: 'show-row' }, [poster(row, 'poster-sm'), el('div', { class: 'show-main' }, [el('span', {}, head), ...lines.filter(Boolean)]), trailing || null]);
 	}

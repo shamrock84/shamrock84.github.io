@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE } from '../api/_lib/tvshows.mjs';
+import { sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -788,6 +788,34 @@ const prow = (id, tmdb, poster = null) => ({ id, slug: `s${id}`, title: `T${id}`
   assert.equal((await addPosters(m9, { kv: fakeKv(), fetchFn: none.fetchFn, tmdbToken: null })).source, 'trakt');
   assert.equal(none.calls.length, 0);
   assert.equal(m9.finished[0].poster, 'https://trakt/p.jpg');
+}
+{
+  // Network logos ride the same TMDB answer: the first network with a logo,
+  // kept per show; a show whose poster was cached before logos is asked once more.
+  const kv = fakeKv();
+  await kv.set(POSTERS_KEY, { 11: '/eleven.jpg' }); // cached before logos existed
+  const model = { watching: [prow(1, 11)], finished: [prow(2, 22)], watchlist: [prow(3, 33)], dropped: [prow(4, 44)] };
+  const { fetchFn, calls } = fakeTmdb({
+    11: [200, { poster_path: '/eleven.jpg', networks: [{ id: 49, name: 'HBO', logo_path: '/hbo.png' }] }],
+    22: [200, { poster_path: '/t.jpg', networks: [{ id: 1, name: 'No logo', logo_path: null }, { id: 2, name: 'Apple TV', logo_path: '/apple.svg' }] }],
+    33: [200, { poster_path: '/x.jpg', networks: [{ id: 3, name: 'Odd', logo_path: '//evil.example/l.png' }] }],
+    44: [200, { poster_path: '/y.jpg' }],
+  });
+  await addPosters(model, { kv, fetchFn, tmdbToken: 'eyJx' });
+  assert.equal(calls.length, 4, 'the poster-only show is asked again for its logo');
+  assert.deepEqual([model.watching[0].networkLogo, model.watching[0].networkName], [`${TMDB_LOGO_BASE}/hbo.png`, 'HBO']);
+  assert.deepEqual([model.finished[0].networkLogo, model.finished[0].networkName], [`${TMDB_LOGO_BASE}/apple.svg`, 'Apple TV'], 'the first network with a logo');
+  assert.equal(model.watchlist[0].networkLogo, undefined, 'a logo path is only ever a plain file name');
+  assert.equal(model.dropped[0].networkLogo, undefined, 'no networks: no logo');
+  assert.deepEqual(await kv.get(NETWORK_LOGOS_KEY), { 11: { n: 'HBO', l: '/hbo.png' }, 22: { n: 'Apple TV', l: '/apple.svg' }, 33: '', 44: '' });
+  // Known now: the next load asks TMDB for nothing, and still sets the logos.
+  const again = fakeTmdb({});
+  const m2 = { watching: [prow(1, 11)], watchlist: [prow(3, 33)] };
+  await addPosters(m2, { kv, fetchFn: again.fetchFn, tmdbToken: 'eyJx' });
+  assert.equal(again.calls.length, 0);
+  assert.equal(m2.watching[0].networkLogo, `${TMDB_LOGO_BASE}/hbo.png`);
+  // The page draws it beside the title.
+  assert.ok(html.includes("el('img', { class: 'net-logo', src: row.networkLogo"));
 }
 {
   // At most MAX_POSTER_FETCH a load, Watching first.
