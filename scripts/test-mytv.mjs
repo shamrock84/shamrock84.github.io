@@ -397,6 +397,9 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.equal(ma.anticipated[0].poster, 'https://media.trakt.tv/p/50.webp');
   assert.equal(buildShowsModel({ watched, anticipated: null, index: indexFrom(watched), now: NOW }).anticipated, null);
   assert.deepEqual(buildShowsModel({ watched, index: indexFrom(watched), now: NOW }).anticipated, []);
+  // Anime (Trakt's 'anime' genre) is left out; 'animation' is not.
+  const genred = [{ show: { title: 'Kagura', genres: ['anime', 'action'], ids: { trakt: 70 } } }, { show: { title: 'ted', genres: ['animation', 'comedy'], ids: { trakt: 71 } } }, { show: { title: 'Plain', ids: { trakt: 72 } } }];
+  assert.deepEqual(buildShowsModel({ anticipated: genred, now: NOW }).anticipated.map((r) => r.id), [71, 72]);
   // An ignored show (the card's −) is left out.
   assert.deepEqual(buildShowsModel({ watched, anticipated, ignoredAnticipated: { 50: { at: NOW } }, index: indexFrom(watched), now: NOW }).anticipated.map((r) => r.id), [51]);
 }

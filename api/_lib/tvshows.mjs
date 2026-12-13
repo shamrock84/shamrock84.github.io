@@ -353,9 +353,11 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
 
   // Anticipated: Trakt's chart in its own order (most lists first). null
   // when the read failed, so the page can tell that from an empty chart.
+  // Genres the manager never watches are left out (ANTICIPATED_SKIP_GENRES).
   if (anticipated === null) out.anticipated = null;
   else for (const a of anticipated) {
     if (!a || !a.show || !idOf(a) || ignoredAnticipated[idOf(a)]) continue;
+    if ((Array.isArray(a.show.genres) ? a.show.genres : []).some((g) => ANTICIPATED_SKIP_GENRES.includes(g))) continue;
     out.anticipated.push({ ...brief(a.show), firstAired: a.show.first_aired || null, status: a.show.status || null, listCount: Number(a.list_count) || 0 });
   }
 
@@ -727,6 +729,12 @@ export async function setHold({ kv, fetchFn, clientId, tmdbToken, show, season, 
 // the cache no longer holds the show's row. Entries for shows that have left
 // the chart are dropped on each save, so the map stays the chart's size.
 export const ANTICIPATED_IGNORED_KEY = 'tv:anticipated:ignored';
+// Whole genres hidden from Anticipated, by Trakt's genre slug (extended=full).
+// 'anime' is Trakt's own tag, separate from 'animation': on the 2026-12-13
+// chart it marked 22 of 69 shows (One Piece, Kagurabachi, …), while US
+// cartoons (ted, Dad's House) carry 'animation' and a live-action Japanese
+// show (Quiztopia) neither, so both stay.
+export const ANTICIPATED_SKIP_GENRES = ['anime'];
 export async function ignoreAnticipated({ kv, fetchFn, clientId, tmdbToken, show, ignore = true, now = Date.now() }) {
   if (!(Number.isInteger(show) && show > 0)) throw Object.assign(new Error('Not saved — show must be a Trakt id.'), { status: 400 });
   const cached = await kv.get(SHOWS_CACHE_KEY).catch(() => null);
