@@ -345,8 +345,12 @@
 		.rate-half:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 		.rate-bar .add-btn { padding: 0.3rem 0.7rem; }
 		/* In a list row (Watching, Did not finish) the stars line sits under the
-		   meta line; the bar opens under that card. */
+		   meta line; its bar opens right under it (renderRateBar). */
 		.show-main .rate-btn, .show-main .row-stars { align-self: flex-start; font-size: 0.8rem; }
+		/* Opened from a row, the bar sits right under its Rate line; the show's
+		   name is just above, so the bar's own title is dropped. */
+		.show-main .rate-bar { margin-top: 0.2rem; padding: 0.5rem 0.6rem; gap: 0.4rem 0.6rem; }
+		.show-main .rate-bar-title { display: none; }
 
 		/* History: the chart, the recent list on the right; they stack on a phone. */
 		.history-split { display: flex; gap: 1.5rem; align-items: stretch; }
@@ -2281,8 +2285,9 @@ var MyTV = (function () {
 	// ---- Ratings: stars under each Finished and Top Rated tile, and on the
 	// rows of Watching (and its "not watched in a year") and Did not finish.
 	// Trakt's 1–10 shown as stars out of five (MyTV.stars). Logged in, the
-	// stars line is a button that opens the rating bar under its card
-	// (RATE_BARS; one open at a time). Logged out, a list row shows its stars
+	// stars line is a button that opens that card's rating bar (RATE_BARS;
+	// one open at a time): in a list row, right under the button, since a bar
+	// at the card's foot was off screen on a phone; under a strip, below it. Logged out, a list row shows its stars
 	// only when rated (no "unrated" line on every row). The bar holds:
 	// five stars, each a half (odd) and a whole (even) button, plus Clear.
 	// One write at a time (watchBusy), patched into the cached model.
@@ -2298,23 +2303,35 @@ var MyTV = (function () {
 		if (inRow && !r.rating && !isLoggedIn()) return null;
 		const shown = r.rating ? el('span', { class: 'stars', 'aria-label': `${r.rating / 2} stars`, text: MyTV.stars(r.rating) }) : document.createTextNode(isLoggedIn() ? 'Rate' : 'unrated');
 		if (!isLoggedIn()) return el('span', { class: `tile-meta${inRow ? ' row-stars' : ''}` }, [shown]);
-		const btn = el('button', { type: 'button', class: 'rate-btn tile-meta', title: r.rating ? 'Change your rating' : 'Rate this show', 'aria-label': `Rate ${r.title}` }, [shown]);
-		btn.addEventListener('click', () => { rating = rating && rating.id === r.id && rating.strip === strip ? null : { id: r.id, title: r.title, strip }; renderRateBar(); });
+		const btn = el('button', { type: 'button', class: 'rate-btn tile-meta', title: r.rating ? 'Change your rating' : 'Rate this show', 'aria-label': `Rate ${r.title}`, 'data-rate-id': String(r.id) }, [shown]);
+		btn.addEventListener('click', () => {
+			rating = rating && rating.id === r.id && rating.strip === strip ? null : { id: r.id, title: r.title, strip };
+			renderRateBar();
+			if (rating) RATE_BAR_EL[strip].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+		});
 		return btn;
 	}
-	// The bar sits under the card whose stars were clicked; the others are
-	// hidden. It stays open (on the same show) as Top Rated re-sorts, and
-	// closes if the show leaves that card.
+	// The bar opens in the card whose stars were clicked; the others are
+	// hidden. A list card's bar moves into the clicked row, after its button
+	// (found by data-rate-id among the card's rows); a strip's stays under the
+	// strip, as does a list card's when the row isn't showing (paged away, or
+	// Caught up folded). Bars are held in RATE_BAR_EL, not looked up by id,
+	// since a re-render empties the row holding one; every render puts each
+	// back at its card's foot first. It stays open (on the same show) as Top
+	// Rated re-sorts, and closes if the show leaves that card.
 	function renderRateBar() {
 		let row = rating && shows && findRow(rating.id);
 		if (row && !RATE_HOME[rating.strip](shows).some((x) => x.id === row.id)) row = null;
 		for (const id of RATE_BARS) {
-			const other = document.getElementById(`${id}-rate-bar`);
+			const other = RATE_BAR_EL[id];
 			other.textContent = '';
+			if (other.parentNode !== RATE_BAR_HOME[id]) RATE_BAR_HOME[id].appendChild(other);
 			other.classList.toggle('hidden', !(row && isLoggedIn() && rating.strip === id));
 		}
 		if (!row || !isLoggedIn()) { rating = null; return; }
-		const bar = document.getElementById(`${rating.strip}-rate-bar`);
+		const bar = RATE_BAR_EL[rating.strip];
+		const btn = [...RATE_BAR_HOME[rating.strip].querySelectorAll('.show-main .rate-btn')].find((b) => b.getAttribute('data-rate-id') === String(row.id));
+		if (btn) btn.after(bar);
 		const busy = watchBusy !== null;
 		const current = row.rating || 0;
 		const starsBox = el('span', { class: 'rate-stars' });
@@ -2384,6 +2401,8 @@ var MyTV = (function () {
 		dropped: (m) => m.dropped,
 	};
 	const RATE_BARS = Object.keys(RATE_HOME);
+	const RATE_BAR_EL = Object.fromEntries(RATE_BARS.map((id) => [id, document.getElementById(`${id}-rate-bar`)]));
+	const RATE_BAR_HOME = Object.fromEntries(RATE_BARS.map((id) => [id, RATE_BAR_EL[id].parentNode]));
 	for (const id of STRIPS) {
 		const track = document.getElementById(id);
 		track.addEventListener('scroll', () => updateStrip(id), { passive: true });
