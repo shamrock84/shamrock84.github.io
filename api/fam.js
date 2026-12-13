@@ -415,7 +415,7 @@ async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
 
 // myTV → Trakt (api/_lib/trakt.mjs). POST only and login-gated, like the
 // Hardcover calls; the store holds the link (no store, no Trakt).
-const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'start-show', 'drop-show', 'restore-show', 'rate', 'hold', 'watchlist-clear-started', 'dropped-restore-watched', 'history-add', 'watchlist-add', 'drop'];
+const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'anticipated-ignore', 'start-show', 'drop-show', 'restore-show', 'rate', 'hold', 'watchlist-clear-started', 'dropped-restore-watched', 'history-add', 'watchlist-add', 'drop'];
 async function handleTvTrakt(req, res, fetchFn) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'tvtrakt is POST only.' });
