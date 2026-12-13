@@ -119,7 +119,11 @@
 		}
 		.site-logo { height: 64px; width: auto; display: block; }
 		@media (prefers-color-scheme: dark) { .site-logo { filter: invert(1); } }
+		/* "X shows watched over Y seasons and counting" under the logo: the
+		   other sites' .subtitle (mybooks.html #books-count), including the
+		   wide-screen bump. Hidden until the shows have loaded. */
 		.subtitle { margin: 0; font-size: 0.8rem; color: var(--muted); }
+		@media (min-width: 48.01rem) { #tv-count { font-size: 0.95rem; } }
 
 		.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.6rem; }
 		.stat { background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 0.8rem; }
@@ -510,6 +514,7 @@
 			<span class="site-logo-prefix">my</span>
 			<img src="images/mytvlogo.svg" alt="TV" class="site-logo">
 		</h1>
+		<div class="subtitle hidden" id="tv-count"></div>
 		<div class="subtitle updated-row">
 			<span id="subtitle">From Trakt</span>
 			<button type="button" id="refresh-btn" class="hidden" aria-label="Refresh from Trakt" title="Refresh from Trakt">
@@ -2473,6 +2478,14 @@ var MyTV = (function () {
 		const content = document.getElementById('shows-content');
 		const refresh = document.getElementById('refresh-btn');
 		const subtitle = document.getElementById('subtitle');
+		// The totals come from the model's history (watchedTotals in
+		// api/_lib/tvshows.mjs: seasons summed over every show), so they show
+		// only with a model in hand; an older cached model has none.
+		const count = document.getElementById('tv-count');
+		const h = shows && shows.history;
+		const counted = isLoggedIn() && h && h.showsWatched > 0;
+		count.textContent = counted ? `${MyTV.plural(h.showsWatched, 'show')} watched over ${MyTV.plural(h.seasonsWatched, 'season')} and counting` : '';
+		count.classList.toggle('hidden', !counted);
 		refresh.classList.toggle('hidden', !isLoggedIn());
 		refresh.disabled = showsState === 'loading' || watchBusy !== null;
 		refresh.classList.toggle('spinning', showsState === 'loading');
