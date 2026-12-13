@@ -1262,8 +1262,10 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.ok(html.includes('<div class="strip strip-tiles" id="rated"></div>'));
   assert.equal((html.match(/class="strip-btn" data-strip="rated"/g) || []).length, 2, '‹ and ›');
   assert.ok(html.indexOf('id="h-finished"') < html.indexOf('id="h-rated"') && html.indexOf('id="h-rated"') < html.indexOf('id="h-watchlist"'), 'Top Rated sits after Finished');
-  assert.ok(html.indexOf('id="h-rated"') < html.indexOf('id="h-anticipated"') && html.indexOf('id="h-anticipated"') < html.indexOf('id="h-watchlist"'), 'Anticipated sits right under Top Rated');
-  assert.ok(html.indexOf('id="h-anticipated"') < html.indexOf('id="h-popular"') && html.indexOf('id="h-popular"') < html.indexOf('id="h-watchlist"'), 'Popular sits right under Anticipated');
+  // Anticipated then Popular, just above History (after Want to watch / Did not finish).
+  const at = (id) => html.indexOf(`id="${id}"`);
+  assert.ok(at('h-dropped') < at('h-anticipated') && at('h-anticipated') < at('h-popular') && at('h-popular') < at('h-history'), 'Anticipated, then Popular, just above History');
+  assert.ok(!/<section[^>]*h-\w+[^>]*>/.test(html.slice(html.indexOf('</section>', at('h-popular')), at('h-history')).replace(/<section class="card" aria-labelledby="h-history">/, '')), 'nothing between Popular and History');
 }
 {
   // rateShow: one write, the cached rows patched; 0 clears through /sync/ratings/remove.
