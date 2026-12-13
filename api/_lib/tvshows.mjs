@@ -754,8 +754,11 @@ export async function setHold({ kv, fetchFn, clientId, tmdbToken, show, season, 
 // such thing for its public charts, so it is ours: { [id]: { at, title } } in
 // ANTICIPATED_IGNORED_KEY, read by loadShows. Ignoring patches the cached
 // model (keeping its expiry); un-ignoring (the page's Undo) rebuilds it, since
-// the cache no longer holds the show's row. Entries for shows on neither
-// chart any more are dropped on each save, so the map stays the charts' size.
+// the cache no longer holds the show's row. Entries are never pruned: the
+// cached charts already leave ignored shows out, so pruning against them
+// erased every earlier ignore on each new − (they came back on the next
+// rebuild), and a show can leave Popular's top 100 and return. The map
+// grows only by the manager's clicks.
 export const ANTICIPATED_IGNORED_KEY = 'tv:anticipated:ignored';
 const CHARTS = ['anticipated', 'popular'];
 // Whole genres hidden from Anticipated, by Trakt's genre slug (extended=full).
@@ -767,13 +770,9 @@ export const ANTICIPATED_SKIP_GENRES = ['anime'];
 export async function ignoreAnticipated({ kv, fetchFn, clientId, tmdbToken, show, ignore = true, now = Date.now() }) {
   if (!(Number.isInteger(show) && show > 0)) throw Object.assign(new Error('Not saved — show must be a Trakt id.'), { status: 400 });
   const cached = await kv.get(SHOWS_CACHE_KEY).catch(() => null);
-  // Both charts known, or nothing is pruned (an unread chart can't say a show left it).
-  const known = cached && CHARTS.every((k) => Array.isArray(cached[k]));
   const rows = cached ? CHARTS.flatMap((k) => (Array.isArray(cached[k]) ? cached[k] : [])) : [];
-  const all = (await kv.get(ANTICIPATED_IGNORED_KEY).catch(() => null)) || {};
-  // Still on a chart (or the charts are unknown): kept; on neither: dropped.
-  const onChart = known ? new Set(rows.map((r) => String(r.id))) : null;
-  const ignored = Object.fromEntries(Object.entries(all).filter(([id]) => !onChart || onChart.has(id)));
+  // Read strictly: a failed read must not save a list holding only this show.
+  const ignored = (await kv.get(ANTICIPATED_IGNORED_KEY)) || {};
   const row = rows.find((r) => r.id === show);
   if (ignore) ignored[show] = { at: new Date(now).toISOString(), title: row ? row.title : null };
   else delete ignored[show];

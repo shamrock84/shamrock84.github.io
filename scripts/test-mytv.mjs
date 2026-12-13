@@ -410,7 +410,7 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
 }
 {
   // ignoreAnticipated: stored (never Trakt), the cache patched; Undo rebuilds
-  // with the show back; ignores for shows gone from the chart are dropped.
+  // with the show back.
   const t = await watchSetup();
   const chart = [{ list_count: 9, show: { title: 'Soon', ids: { trakt: 50 } } }, { list_count: 8, show: { title: 'Later', ids: { trakt: 51 } } }];
   const popChart = [{ title: 'Soon', ids: { trakt: 50 } }, { title: 'Hit', ids: { trakt: 52 } }];
@@ -425,7 +425,7 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   const r = await ignoreAnticipated({ ...ctx, show: 50 });
   assert.deepEqual(r.model.anticipated.map((x) => x.id), [51]);
   assert.deepEqual(r.model.popular.map((x) => x.id), [52], 'one − hides it from both cards');
-  assert.deepEqual(Object.keys(await t.kv.get(ANTICIPATED_IGNORED_KEY)), ['50'], 'kept: the show; dropped: one no longer on the chart');
+  assert.deepEqual(Object.keys(await t.kv.get(ANTICIPATED_IGNORED_KEY)).sort(), ['50', '99'], 'added; an earlier ignore kept (never pruned)');
   assert.equal((await t.kv.get(ANTICIPATED_IGNORED_KEY))[50].title, 'Soon');
   assert.equal(t.calls.length, before, 'no Trakt call at all: a cache patch');
   assert.deepEqual((await t.kv.get(SHOWS_CACHE_KEY)).anticipated.map((x) => x.id), [51]);
@@ -438,9 +438,18 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   const u = await ignoreAnticipated({ ...ctx, show: 50, ignore: false });
   assert.deepEqual(u.model.anticipated.map((x) => x.id), [50, 51]);
   assert.deepEqual(u.model.popular.map((x) => x.id), [50, 52]);
-  assert.deepEqual(await t.kv.get(ANTICIPATED_IGNORED_KEY), {});
+  assert.deepEqual(Object.keys(await t.kv.get(ANTICIPATED_IGNORED_KEY)), ['99'], 'Undo takes out only its show');
   assert.ok(!t.calls.slice(before).some((c) => c.method === 'POST'), 'nothing written to Trakt');
   await assert.rejects(ignoreAnticipated({ ...ctx, show: '50' }), /Not saved/);
+  // Hiding one show never un-hides another. The cached charts already leave
+  // ignored shows out, so pruning against them erased every earlier ignore
+  // on each new −, and the shows came back on the next rebuild.
+  await ignoreAnticipated({ ...ctx, show: 50 });
+  await ignoreAnticipated({ ...ctx, show: 51 });
+  await ignoreAnticipated({ ...ctx, show: 52 });
+  assert.deepEqual(Object.keys(await t.kv.get(ANTICIPATED_IGNORED_KEY)).sort(), ['50', '51', '52', '99'], 'every ignore kept');
+  const after = await loadShows({ ...ctx, refresh: true });
+  assert.deepEqual([after.anticipated.length, after.popular.length], [0, 0], 'none come back on a rebuild');
 }
 {
   // Want to watch: yet to premiere first (soonest first), then the rest
