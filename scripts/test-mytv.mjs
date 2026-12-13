@@ -400,6 +400,11 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   // Anime (Trakt's 'anime' genre) is left out; 'animation' is not.
   const genred = [{ show: { title: 'Kagura', genres: ['anime', 'action'], ids: { trakt: 70 } } }, { show: { title: 'ted', genres: ['animation', 'comedy'], ids: { trakt: 71 } } }, { show: { title: 'Plain', ids: { trakt: 72 } } }];
   assert.deepEqual(buildShowsModel({ anticipated: genred, now: NOW }).anticipated.map((r) => r.id), [71, 72]);
+  // Popular: bare shows (no { show } wrapper), the same rules; null stays null.
+  const pop = buildShowsModel({ popular: [{ title: 'Pitt', year: 2025, first_aired: '2025-01-09T02:00:00.000Z', ids: { trakt: 80 } }, { title: 'Anime', genres: ['anime'], ids: { trakt: 81 } }, { title: 'Gone', ids: { trakt: 82 } }, { title: 'no id' }], ignoredAnticipated: { 82: { at: NOW } }, now: NOW }).popular;
+  assert.deepEqual(pop.map((r) => [r.id, r.title, r.firstAired]), [[80, 'Pitt', '2025-01-09T02:00:00.000Z']]);
+  assert.equal(pop[0].listCount, undefined);
+  assert.equal(buildShowsModel({ popular: null, now: NOW }).popular, null);
   // An ignored show (the card's −) is left out.
   assert.deepEqual(buildShowsModel({ watched, anticipated, ignoredAnticipated: { 50: { at: NOW } }, index: indexFrom(watched), now: NOW }).anticipated.map((r) => r.id), [51]);
 }
@@ -408,22 +413,31 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   // with the show back; ignores for shows gone from the chart are dropped.
   const t = await watchSetup();
   const chart = [{ list_count: 9, show: { title: 'Soon', ids: { trakt: 50 } } }, { list_count: 8, show: { title: 'Later', ids: { trakt: 51 } } }];
-  const fetchFn = async (url, init) => (url.includes('/shows/anticipated') ? { status: 200, text: async () => JSON.stringify(chart), headers: new Map() } : t.ctx.fetchFn(url, init));
+  const popChart = [{ title: 'Soon', ids: { trakt: 50 } }, { title: 'Hit', ids: { trakt: 52 } }];
+  let popularPath = '';
+  const answer = (body) => ({ status: 200, text: async () => JSON.stringify(body), headers: new Map() });
+  const fetchFn = async (url, init) => (url.includes('/shows/anticipated') ? answer(chart) : url.includes('/shows/popular') ? (popularPath = url, answer(popChart)) : t.ctx.fetchFn(url, init));
   const ctx = { ...t.ctx, fetchFn };
-  await t.kv.set(SHOWS_CACHE_KEY, { ...t.model, anticipated: buildShowsModel({ anticipated: chart, now: NOW }).anticipated });
+  const charts = buildShowsModel({ anticipated: chart, popular: popChart, now: NOW });
+  await t.kv.set(SHOWS_CACHE_KEY, { ...t.model, anticipated: charts.anticipated, popular: charts.popular });
   await t.kv.set(ANTICIPATED_IGNORED_KEY, { 99: { at: 'x' } });
   const before = t.calls.length;
   const r = await ignoreAnticipated({ ...ctx, show: 50 });
   assert.deepEqual(r.model.anticipated.map((x) => x.id), [51]);
+  assert.deepEqual(r.model.popular.map((x) => x.id), [52], 'one − hides it from both cards');
   assert.deepEqual(Object.keys(await t.kv.get(ANTICIPATED_IGNORED_KEY)), ['50'], 'kept: the show; dropped: one no longer on the chart');
   assert.equal((await t.kv.get(ANTICIPATED_IGNORED_KEY))[50].title, 'Soon');
   assert.equal(t.calls.length, before, 'no Trakt call at all: a cache patch');
   assert.deepEqual((await t.kv.get(SHOWS_CACHE_KEY)).anticipated.map((x) => x.id), [51]);
   // A rebuild keeps it out.
-  assert.deepEqual((await loadShows({ ...ctx, refresh: true })).anticipated.map((x) => x.id), [51]);
+  const rebuiltModel = await loadShows({ ...ctx, refresh: true });
+  assert.deepEqual(rebuiltModel.anticipated.map((x) => x.id), [51]);
+  assert.deepEqual(rebuiltModel.popular.map((x) => x.id), [52]);
+  assert.ok(/\/shows\/popular\?extended=full,images&page=1&limit=100$/.test(popularPath), `Popular reads one page of 100: ${popularPath}`);
   // Undo: back on the card.
   const u = await ignoreAnticipated({ ...ctx, show: 50, ignore: false });
   assert.deepEqual(u.model.anticipated.map((x) => x.id), [50, 51]);
+  assert.deepEqual(u.model.popular.map((x) => x.id), [50, 52]);
   assert.deepEqual(await t.kv.get(ANTICIPATED_IGNORED_KEY), {});
   assert.ok(!t.calls.slice(before).some((c) => c.method === 'POST'), 'nothing written to Trakt');
   await assert.rejects(ignoreAnticipated({ ...ctx, show: '50' }), /Not saved/);
@@ -432,8 +446,9 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   // The page shows only the chart's shows not already on another card.
   const a = (id) => ({ id, title: `A${id}` });
   const model = { watching: [a(1)], stalled: [a(2)], caughtUp: [a(3)], finished: [a(4)], dropped: [a(5)], watchlist: [a(6)], anticipated: [a(1), a(7), a(2), a(3), a(4), a(5), a(6), a(8)] };
-  assert.deepEqual([...T.anticipatedRows(model).map((r) => r.id)], [7, 8]);
-  assert.equal(T.anticipatedRows({ anticipated: null }).length, 0);
+  assert.deepEqual([...T.chartRows(model, 'anticipated').map((r) => r.id)], [7, 8]);
+  assert.equal(T.chartRows({ anticipated: null }, 'anticipated').length, 0);
+  assert.deepEqual([...T.chartRows({ ...model, popular: [a(6), a(9)] }, 'popular').map((r) => r.id)], [9], 'Popular the same');
   assert.ok(html.includes("action: 'anticipated-ignore'"), 'the page sends the − as anticipated-ignore');
 }
 {
@@ -1198,6 +1213,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.equal((html.match(/class="strip-btn" data-strip="rated"/g) || []).length, 2, '‹ and ›');
   assert.ok(html.indexOf('id="h-finished"') < html.indexOf('id="h-rated"') && html.indexOf('id="h-rated"') < html.indexOf('id="h-watchlist"'), 'Top Rated sits after Finished');
   assert.ok(html.indexOf('id="h-rated"') < html.indexOf('id="h-anticipated"') && html.indexOf('id="h-anticipated"') < html.indexOf('id="h-watchlist"'), 'Anticipated sits right under Top Rated');
+  assert.ok(html.indexOf('id="h-anticipated"') < html.indexOf('id="h-popular"') && html.indexOf('id="h-popular"') < html.indexOf('id="h-watchlist"'), 'Popular sits right under Anticipated');
 }
 {
   // rateShow: one write, the cached rows patched; 0 clears through /sync/ratings/remove.
