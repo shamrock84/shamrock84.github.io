@@ -203,6 +203,12 @@ function fakeTrakt(routes) {
     process.env.TRAKT_CLIENT_ID = 'cid';
     assert.equal((await call('POST', { resource: 'tvtrakt', action: 'refresh' }, good)).code, 400, 'unknown actions refused');
     assert.equal((await call('POST', { resource: 'tvtrakt', action: 'status' }, good)).code, 500, 'then the store');
+    // Public: only the Shows tab's read; every other action still needs the login.
+    assert.equal((await call('POST', { resource: 'tvtrakt', action: 'shows' })).code, 500, 'shows is public (reaches the store check)');
+    assert.equal((await call('POST', { resource: 'tvtrakt', action: 'shows' }, 'bogus')).code, 500, 'a bad token reads as logged out');
+    for (const action of ['status', 'get', 'search', 'watched', 'rate', 'hold', 'disconnect', 'start', 'history-add', 'nonsense']) {
+      assert.equal((await call('POST', { resource: 'tvtrakt', action })).code, 401, `${action} stays login-gated`);
+    }
   } finally {
     for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
     Object.assign(process.env, savedEnv);
@@ -604,12 +610,22 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.deepEqual(g.map((x) => [x.label, x.items.length]), [['Today', 1], ['Tomorrow', 2], ['Mon, Dec 14', 1]]);
 }
 {
-  // The page: logged out it never calls Trakt; logging out forgets the model.
+  // The page is public: Shows loads logged out (no token sent, never a
+  // refresh), and every control is logged-in only.
   const at = html.indexOf('function renderAll()');
   const shell = html.slice(at, html.indexOf('\n\t}\n', at));
-  assert.ok(shell.includes("if (!isLoggedIn()) { showsToken++; shows = null;"), 'logging out forgets the shows');
+  assert.ok(!shell.includes('shows = null'), 'logging out keeps the shows');
+  assert.ok(/if \(tab === 'shows' && showsState === 'idle' && !shows\) \{ loadShows\(false\)/.test(shell), 'loaded logged out too');
   const load = html.slice(html.indexOf('async function loadShows'), html.indexOf('function poster('));
-  assert.ok(load.includes('if (!isLoggedIn()) return;') && load.includes('token !== showsToken'), 'no load logged out; a stale answer is dropped');
+  assert.ok(!load.includes('if (!isLoggedIn()) return;') && load.includes('token !== showsToken'), 'loads logged out; a stale answer is dropped');
+  assert.ok(load.includes("refresh: !!refresh && isLoggedIn()"), 'never asks a refresh logged out');
+  assert.ok(html.includes('...(authToken ? { Authorization: `Bearer ${authToken}` } : {})'), 'no token, no header');
+  const fn = (name) => html.slice(html.indexOf(`function ${name}(`), html.indexOf(`function ${name}(`) + 200);
+  for (const name of ['startButton', 'restoreButton', 'chartActions']) assert.ok(fn(name).includes('if (!isLoggedIn()) return null;'), `${name}: logged in only`);
+  assert.ok(html.includes("const actions = !isLoggedIn() ? null : undo ?"), 'Watching rows: no ✓ or stop logged out');
+  assert.ok(html.includes("document.getElementById('h-search').closest('.card').classList.toggle('hidden', !isLoggedIn())"), 'Add a show: logged in only');
+  const fam = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
+  assert.ok(fam.includes("const TV_PUBLIC_ACTIONS = ['shows'];") && fam.includes('refresh: loggedIn && req.body.refresh === true'), 'only shows is public, and only from the cache');
 }
 
 // ---- The watched button and Undo (tvshows.mjs markWatched / unmarkWatched) ------

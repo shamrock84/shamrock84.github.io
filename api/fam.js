@@ -415,20 +415,23 @@ async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
   }
 }
 
-// myTV → Trakt (api/_lib/trakt.mjs). POST only and login-gated, like the
-// Hardcover calls; the store holds the link (no store, no Trakt).
+// myTV → Trakt (api/_lib/trakt.mjs). POST only; the store holds the link (no
+// store, no Trakt). Login-gated like the Hardcover calls, except `shows`, the
+// Shows tab's read: myTV is public, so anyone gets the model, but only from
+// the cache unless logged in (a logged-out `refresh` is ignored), and every
+// other action (writes, search, the link, raw `get`) still needs the login.
+const TV_PUBLIC_ACTIONS = ['shows'];
 const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'anticipated-ignore', 'start-show', 'drop-show', 'restore-show', 'rate', 'hold', 'watchlist-clear-started', 'dropped-restore-watched', 'history-add', 'watchlist-add', 'drop'];
 async function handleTvTrakt(req, res, fetchFn) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'tvtrakt is POST only.' });
     return;
   }
-  if (!process.env.SESSION_SECRET) {
-    res.status(500).json({ error: 'SESSION_SECRET is not configured on this deployment.' });
-    return;
-  }
-  if (!bearerOk(req)) {
-    res.status(401).json({ error: 'Log in again — your session has expired or is invalid.' });
+  const action = (req.body || {}).action;
+  const loggedIn = !!process.env.SESSION_SECRET && bearerOk(req);
+  if (!loggedIn && !TV_PUBLIC_ACTIONS.includes(action)) {
+    if (!process.env.SESSION_SECRET) res.status(500).json({ error: 'SESSION_SECRET is not configured on this deployment.' });
+    else res.status(401).json({ error: 'Log in again — your session has expired or is invalid.' });
     return;
   }
   const clientId = (process.env.TRAKT_CLIENT_ID || '').trim();
@@ -436,7 +439,6 @@ async function handleTvTrakt(req, res, fetchFn) {
     res.status(503).json({ error: 'TRAKT_CLIENT_ID is not configured on this deployment.' });
     return;
   }
-  const action = (req.body || {}).action;
   if (!TV_TRAKT_ACTIONS.includes(action)) {
     res.status(400).json({ error: `Unknown action: use ${TV_TRAKT_ACTIONS.map((a) => `"${a}"`).join(', ')}.` });
     return;
@@ -460,7 +462,7 @@ async function handleTvTrakt(req, res, fetchFn) {
     else if (action === 'status') res.status(200).json(await linkStatus(ctx));
     else if (action === 'disconnect') { await unlink(ctx); await kv.del(SHOWS_CACHE_KEY).catch(() => {}); res.status(200).json({ connected: false }); }
     else if (action === 'get') res.status(200).json(await traktGet({ ...ctx, path: req.body.path }));
-    else if (action === 'shows') res.status(200).json(await loadShows({ ...ctx, refresh: req.body.refresh === true }));
+    else if (action === 'shows') res.status(200).json(await loadShows({ ...ctx, refresh: loggedIn && req.body.refresh === true }));
     // The Shows tab's watched button and its Undo (they patch the cache themselves).
     // `unlist`: the show was on the watchlist, so it leaves it; `relist` puts it back on Undo.
     else if (action === 'watched') res.status(200).json(await markWatched({ ...ctx, show: req.body.show, season: req.body.season, number: req.body.number, unlist: req.body.unlist === true }));
