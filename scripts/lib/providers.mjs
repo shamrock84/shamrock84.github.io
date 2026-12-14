@@ -1874,6 +1874,34 @@ export function bestBallLineupTotal(entries, spec) {
   return total;
 }
 
+// The score each bench player must pass to be seated, as things stand: every
+// other player held at his points so far. The best lineup either seats him or
+// it doesn't, so the team total is max(T0, x + R), where T0 is today's best
+// lineup and R the best lineup of everyone else around him in a seat; he adds
+// nothing below T0 - R and point for point above it. That bar is the score of
+// the starter he would knock out, which can be at another position: with a
+// flex, a bench RB can take RB2, slide the RB2 into the flex and push a WR
+// out, so his bar is that WR's score, not the lowest RB's. Set as
+// `bestBallBar` (null when his position can't be seated); the night card
+// (computeMondayNightMania in myffl.html) turns it into a target. Cents, so
+// the subtraction doesn't drift.
+export function attachBestBallBars(team, spec) {
+  const bench = team.bench || [];
+  if (bench.length === 0) return;
+  const cents = (p) => Math.round(Number(p.points ?? 0) * 100) || 0;
+  const all = [...(team.players || []), ...bench];
+  const base = all.map((p) => ({ position: p.position, value: cents(p) }));
+  const t0 = bestBallLineupTotal(base, spec);
+  const SEATED = 1e9;
+  for (const b of bench) {
+    if (!spec.positions[b.position]) { b.bestBallBar = null; continue; }
+    const i = all.indexOf(b);
+    const forced = base.map((e, j) => (j === i ? { ...e, value: SEATED } : e));
+    const rest = bestBallLineupTotal(forced, spec) - SEATED;
+    b.bestBallBar = (t0 - rest) / 100;
+  }
+}
+
 // One team's best-ball projection: everyone on the roster counts, each at
 // what they have already scored plus what is left of their own game times
 // their projection. A finished game (or a bye) is just its actual score.
@@ -2597,7 +2625,10 @@ export async function fetchScoring(league, cookie, franchiseInfo, projectPlayer,
   // (W)/(L) waits for the bench as well. Set after win probability so that
   // estimate reads exactly what it did before.
   if (lineupSpec && Array.isArray(league.tags) && league.tags.includes('BestBall')) {
-    for (const t of teams) t.bestBall = bestBallProjection(t, lineupSpec, projectPlayer, nflClocks);
+    for (const t of teams) {
+      t.bestBall = bestBallProjection(t, lineupSpec, projectPlayer, nflClocks);
+      attachBestBallBars(t, lineupSpec);
+    }
   }
   attachWinProbabilities(teams, matchups, projectPlayer);
   for (const t of teams) {

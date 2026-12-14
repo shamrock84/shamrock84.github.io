@@ -10847,9 +10847,13 @@
 				if (state !== 'pre' && state !== 'in') continue;
 				// The live player carries its own provider's designation (the sync's
 				// roster join only knows players I roster), and one with points on
-				// the board is playing whatever a stale report says.
-				const own = p.injuryStatus && !p.points ? p.injuryStatus : null;
-				const joined = designations ? designations.get(normalizeName(p.name) || p.name) : null;
+				// the board is playing whatever a stale report says — his own feed's
+				// or another league's: three MFL leagues still said SUSP for Josh
+				// Jacobs while he scored in the SNF game (Dec 13, 2026), which
+				// dropped him and named only a bench player in the summary.
+				const scoring = !!p.points;
+				const own = p.injuryStatus && !scoring ? p.injuryStatus : null;
+				const joined = designations && !scoring ? designations.get(normalizeName(p.name) || p.name) : null;
 				const status = joined && own ? (injurySeverityRank(joined) >= injurySeverityRank(own) ? joined : own) : joined || own;
 				if (status && mondayIsOutDesignation(status)) continue;
 				out.push(status ? { ...p, injury: status } : p);
@@ -10909,6 +10913,17 @@
 		// Smallest score, in hundredths, that strictly beats `gap` points.
 		function mondayPointsToPass(gap) {
 			return (Math.floor(gap * 100 + 1e-6) + 1) / 100;
+		}
+
+		// Best ball: what a bench player must score before his points count at
+		// all. The sync's `bestBallBar` (attachBestBallBars in providers.mjs)
+		// is the score of the starter he would knock out, everyone else held
+		// where they stand; below it he adds nothing, above it point for
+		// point. Less what he already has, never negative. 0 for a starter,
+		// or when the sync sent no bar (no readable lineup shape, ESPN/Sleeper).
+		function mondayBenchHeadStart(p) {
+			if (!p.bench || p.bestBallBar == null) return 0;
+			return Math.max(0, Math.round((p.bestBallBar - (Number(p.points) || 0)) * 100) / 100);
 		}
 
 		// { live, won, lost }: live matchups still in play (likeliest first),
@@ -11239,7 +11254,15 @@
 					const name = el('div', { class: 'monday-row-name' });
 					name.appendChild(playerLine(p));
 					if (p.bench) {
-						const text = target != null ? `Outscore starter by ${target.toFixed(2)}` : 'Outscore a starter';
+						// With the sync's bar the row says the real number: the
+						// side's target on top of the starter he'd replace.
+						const head = mondayBenchHeadStart(p);
+						const bar = p.bestBallBar != null ? Number(p.bestBallBar).toFixed(2) : null;
+						const text = bar == null
+							? (target != null ? `Outscore starter by ${target.toFixed(2)}` : 'Outscore a starter')
+							: target != null
+								? `Needs ${(target + head).toFixed(2)}: ${target.toFixed(2)} past the ${bar} starter he'd replace`
+								: `Counts only past ${bar}`;
 						name.appendChild(el('div', { class: 'scoring-matchup-meta', text }));
 					}
 					const game = playerGameLine(p.team);
@@ -11315,15 +11338,28 @@
 					const verb = count > 1 ? `must combine for ${what}` : `must score ${what}`;
 					return `${who} ${verb}${versus ? ` more than ${versus}` : ''}`;
 				};
+				// Best ball: a bench player's points only count past the
+				// starter he would replace. Alone on the scoring side, that lifts
+				// his figure by the difference (gap 13.46 over a 9.70 starter:
+				// 23.17). Otherwise the combined figure stands and each barred
+				// bench player, on either side, is named with his bar.
+				const toGain = (left, target, versus) => {
+					const alone = left.length === 1;
+					const barred = [...(alone ? [] : left), ...versus].filter((p) => mondayBenchHeadStart(p) > 0);
+					const note = barred.map((p) => `${abbreviatePlayerName(p.name, p.position) || `#${p.id || '?'}`} counts only past ${Number(p.bestBallBar).toFixed(2)}`).join('; ');
+					return { what: (target + (alone ? mondayBenchHeadStart(left[0]) : 0)).toFixed(2), note: note ? ` (${note})` : '' };
+				};
 				if (e.needed != null) {
 					summary.appendChild(downLabel());
-					summary.appendChild(document.createTextNode(` — ${mustScore(mineNames, e.myLeft.length, e.needed.toFixed(2), theirNames)} to win`));
+					const g = toGain(e.myLeft, e.needed, e.oppLeft);
+					summary.appendChild(document.createTextNode(` — ${mustScore(mineNames, e.myLeft.length, g.what, theirNames)} to win${g.note}`));
 				} else if (e.oppMustLose != null) {
 					summary.appendChild(downLabel());
 					summary.appendChild(document.createTextNode(` — ${mustScore(theirNames, e.oppLeft.length, `−${e.oppMustLose.toFixed(2)} or lower`, '')} to win`));
 				} else if (e.oppNeeded != null) {
 					summary.appendChild(upLabel());
-					summary.appendChild(document.createTextNode(` — ${mustScore(theirNames, e.oppLeft.length, e.oppNeeded.toFixed(2), mineNames)} to lose`));
+					const g = toGain(e.oppLeft, e.oppNeeded, e.myLeft);
+					summary.appendChild(document.createTextNode(` — ${mustScore(theirNames, e.oppLeft.length, g.what, mineNames)} to lose${g.note}`));
 				} else {
 					// Ahead with the opponent done: the framing is what it takes for
 					// me to LOSE, so the figure is myRisk itself — the first
