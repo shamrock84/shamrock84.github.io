@@ -314,7 +314,7 @@
 			.strip-tiles .tile .poster-empty { font-size: 0.45rem; padding: 0.15rem; }
 		}
 		.tile { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; text-decoration: none; color: var(--text); }
-		/* Anticipated's and Popular's + (to Want to watch) and − (ignore): two small round
+		/* Discover's + (to Want to watch) and − (ignore): two small round
 		   buttons under the title, the watched button's look at tile size. */
 		.tile-actions { display: flex; gap: 0.3rem; }
 		.tile-btn { flex: none; width: 1.5rem; height: 1.5rem; padding: 0 0 0.1rem; border-radius: 999px; border: 1.5px solid var(--accent); background: var(--card-bg); color: var(--accent); font: inherit; font-size: 0.9rem; font-weight: 700; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
@@ -432,16 +432,17 @@
 		}
 		.tab-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 		.tab-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-		/* Review's Finished / Top rated switch: two small pills, the tabs' look,
-		   between the heading and the count (setReviewView). */
-		.review-toggle { display: inline-flex; gap: 0.3rem; margin-right: auto; }
-		.review-btn {
+		/* A two-view card's switch (Review: Finished / Top rated; Discover:
+		   Anticipated / Popular): small pills, the tabs' look, at the right of
+		   the head with the count after it (setCardView). */
+		.view-toggle { display: inline-flex; gap: 0.3rem; margin-left: auto; }
+		.view-btn {
 			border: 1px solid var(--border); background: var(--card-bg); color: var(--muted);
 			padding: 0.2rem 0.7rem; border-radius: 999px; font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer;
 		}
-		.review-btn:hover:not(.active) { color: var(--accent); border-color: var(--accent); }
-		.review-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; cursor: default; }
-		.review-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		.view-btn:hover:not(.active) { color: var(--accent); border-color: var(--accent); }
+		.view-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; cursor: default; }
+		.view-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 		.status-bar { position: sticky; bottom: 0; background: var(--bg); padding: 0.2rem 0; }
 		.status { min-height: 1.2em; margin-top: 0.4rem; font-size: 0.8rem; color: var(--muted); text-align: center; }
@@ -626,9 +627,9 @@
 			<section class="card" aria-labelledby="h-review">
 				<div class="card-head">
 					<h2 class="card-heading" id="h-review">Review</h2>
-					<div class="review-toggle" role="group" aria-label="Show in Review">
-						<button type="button" class="review-btn active" data-review="finished" aria-pressed="true">Finished</button>
-						<button type="button" class="review-btn" data-review="rated" aria-pressed="false">Top rated</button>
+					<div class="view-toggle" role="group" aria-label="Show in Review">
+						<button type="button" class="view-btn active" data-card="review" data-view="finished" aria-pressed="true">Finished</button>
+						<button type="button" class="view-btn" data-card="review" data-view="rated" aria-pressed="false">Top rated</button>
 					</div>
 					<span class="card-note" id="review-note"></span>
 				</div>
@@ -654,21 +655,19 @@
 				</section>
 			</div>
 
-			<section class="card" aria-labelledby="h-anticipated">
-				<div class="card-head"><h2 class="card-heading" id="h-anticipated">Anticipated</h2><span class="card-note" id="anticipated-note"></span></div>
-				<div class="strip-wrap">
-					<button type="button" class="strip-btn" data-strip="anticipated" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
-					<div class="strip strip-tiles" id="anticipated"></div>
-					<button type="button" class="strip-btn" data-strip="anticipated" data-dir="1" aria-label="Later in the list" disabled>›</button>
+			<section class="card" aria-labelledby="h-discover">
+				<div class="card-head">
+					<h2 class="card-heading" id="h-discover">Discover</h2>
+					<div class="view-toggle" role="group" aria-label="Show in Discover">
+						<button type="button" class="view-btn active" data-card="discover" data-view="anticipated" aria-pressed="true">Anticipated</button>
+						<button type="button" class="view-btn" data-card="discover" data-view="popular" aria-pressed="false">Popular</button>
+					</div>
+					<span class="card-note" id="discover-note"></span>
 				</div>
-			</section>
-
-			<section class="card" aria-labelledby="h-popular">
-				<div class="card-head"><h2 class="card-heading" id="h-popular">Popular</h2><span class="card-note" id="popular-note"></span></div>
 				<div class="strip-wrap">
-					<button type="button" class="strip-btn" data-strip="popular" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
-					<div class="strip strip-tiles" id="popular"></div>
-					<button type="button" class="strip-btn" data-strip="popular" data-dir="1" aria-label="Later in the list" disabled>›</button>
+					<button type="button" class="strip-btn" data-strip="discover" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
+					<div class="strip strip-tiles" id="discover"></div>
+					<button type="button" class="strip-btn" data-strip="discover" data-dir="1" aria-label="Later in the list" disabled>›</button>
 				</div>
 			</section>
 
@@ -2441,23 +2440,31 @@ var MyTV = (function () {
 		track.style.scrollBehavior = '';
 		updateStrip(id);
 	}
-	const STRIPS = ['review', 'anticipated', 'popular'];
-	// Review is one card over two lists, switched by its toggle: Finished
-	// (the model's `finished`) or Top rated (MyTV.topRated). The last view is
-	// kept in this browser (REVIEW_KEY, like the tab); anything else stored
-	// opens on Finished. Switching closes an open rating bar.
-	const REVIEW_KEY = 'tvReviewView';
-	let reviewView = 'finished';
-	try { if (localStorage.getItem(REVIEW_KEY) === 'rated') reviewView = 'rated'; } catch (e) { /* opens on Finished */ }
-	const reviewRows = (m) => reviewView === 'rated' ? MyTV.topRated(m) : m.finished;
-	function setReviewView(view) {
-		if (view === reviewView) return;
-		reviewView = view;
-		try { localStorage.setItem(REVIEW_KEY, view); } catch (e) { /* the view still switches */ }
-		if (rating && rating.strip === 'review') rating = null;
+	const STRIPS = ['review', 'discover'];
+	// Two cards are one strip over two lists, switched by a toggle in the
+	// head (.view-btn, data-card/data-view): Review is Finished (the model's
+	// `finished`) or Top rated (MyTV.topRated); Discover is Trakt's
+	// Anticipated or Popular chart. Each card's last view is kept in this
+	// browser (its `key`, like the tab); anything else stored opens on its
+	// first view. Switching Review closes an open rating bar.
+	const CARD_VIEWS = {
+		review: { key: 'tvReviewView', views: ['finished', 'rated'] },
+		discover: { key: 'tvDiscoverView', views: ['anticipated', 'popular'] },
+	};
+	const cardView = {};
+	for (const [card, { key, views }] of Object.entries(CARD_VIEWS)) {
+		cardView[card] = views[0];
+		try { const saved = localStorage.getItem(key); if (views.includes(saved)) cardView[card] = saved; } catch (e) { /* opens on the first view */ }
+	}
+	const reviewRows = (m) => cardView.review === 'rated' ? MyTV.topRated(m) : m.finished;
+	function setCardView(card, view) {
+		if (view === cardView[card] || !CARD_VIEWS[card].views.includes(view)) return;
+		cardView[card] = view;
+		try { localStorage.setItem(CARD_VIEWS[card].key, view); } catch (e) { /* the view still switches */ }
+		if (rating && rating.strip === card) rating = null;
 		if (shows) renderShows();
 	}
-	document.querySelectorAll('.review-btn').forEach((btn) => btn.addEventListener('click', () => setReviewView(btn.getAttribute('data-review'))));
+	document.querySelectorAll('.view-btn').forEach((btn) => btn.addEventListener('click', () => setCardView(btn.getAttribute('data-card'), btn.getAttribute('data-view'))));
 	// Every card with a rating bar, and the rows it holds.
 	const RATE_HOME = {
 		review: reviewRows,
@@ -2478,7 +2485,7 @@ var MyTV = (function () {
 	// Fill a strip with tiles (poster and title, stars, a date). Re-rendering
 	// keeps where the row was scrolled to (a ✓ elsewhere re-renders the page)
 	// unless the shows in it, or their order, changed. `lines` replaces the
-	// stars and date under the title (Anticipated, whose shows have no rating).
+	// stars and date under the title (Discover, whose shows have no rating).
 	function fillStrip(id, rows, empty, lines) {
 		const track = document.getElementById(id);
 		const key = rows.map((r) => r.id).join(',');
@@ -2575,8 +2582,8 @@ var MyTV = (function () {
 		}
 	}
 
-	// ---- Anticipated's + and − ------------------------------------------------
-	// The same on Anticipated and Popular. + is search's "+ Want to watch"
+	// ---- Discover's + and − ------------------------------------------------
+	// The same on Anticipated and Popular (both Discover views). + is search's "+ Want to watch"
 	// (addToWatchlist above); the show then sits on Want to watch, so it
 	// leaves both cards. − ignores it for good, on both cards (`action:
 	// 'anticipated-ignore'`, one list stored server-side, nothing sent to
@@ -2716,7 +2723,7 @@ var MyTV = (function () {
 		[[(s.watching || 0) + shows.stalled.length, 'Watching', 'h-watching'], [s.episodesThisYear, `Episodes in ${MyTV.ctYear(now)}`, 'h-history'], [s.finished, 'Finished', 'h-review'], [s.watchlist, 'Want to watch', 'h-watchlist']].forEach(([n, label, target]) => {
 			const stat = el('button', { type: 'button', class: 'stat', title: `Go to ${label}` }, [el('span', { class: 'stat-n', text: (n || 0).toLocaleString('en-US') }), el('span', { class: 'stat-label', text: label })]);
 			stat.addEventListener('click', () => {
-				if (target === 'h-review') setReviewView('finished');   // Finished is a view of Review
+				if (target === 'h-review') setCardView('review', 'finished');   // Finished is a view of Review
 				const card = document.getElementById(target)?.closest('.card');
 				if (card) card.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
 			});
@@ -2781,21 +2788,20 @@ var MyTV = (function () {
 		// Review, one sideways row: Finished is every finished show, last
 		// finished first, each with the date of its last watch (CT); Top rated
 		// is every show you've rated, from any card, highest first
-		// (MyTV.topRated), same tiles. The toggle picks which (reviewView).
-		document.querySelectorAll('.review-btn').forEach((btn) => {
-			const on = btn.getAttribute('data-review') === reviewView;
+		// (MyTV.topRated), same tiles. The toggles pick which (cardView).
+		document.querySelectorAll('.view-btn').forEach((btn) => {
+			const on = btn.getAttribute('data-view') === cardView[btn.getAttribute('data-card')];
 			btn.classList.toggle('active', on);
 			btn.setAttribute('aria-pressed', String(on));
 		});
-		fillStrip('review', reviewRows(shows), reviewView === 'rated' ? 'No rated shows yet. Rate one from its stars.' : 'No finished shows yet.');
-		// Anticipated and Popular: Trakt's public charts in their order (not
-		// yours; the model's `anticipated`/`popular`, null when the read
+		fillStrip('review', reviewRows(shows), cardView.review === 'rated' ? 'No rated shows yet. Rate one from its stars.' : 'No finished shows yet.');
+		// Discover: Trakt's public Anticipated or Popular chart in its order
+		// (not yours; the model's `anticipated`/`popular`, null when the read
 		// failed), less the shows already on another card (MyTV.chartRows).
 		// Same tiles, with + (Want to watch, which also takes it off) and −
 		// (ignore) and its premiere date.
-		for (const [key, name] of [['anticipated', 'Anticipated'], ['popular', 'Popular']]) {
-			fillStrip(key, MyTV.chartRows(shows, key), shows[key] === null ? `Couldn't load Trakt's ${name} list. Try the refresh button.` : `Nothing new on Trakt's ${name} list.`, (r) => [chartActions(r), meta2(r.firstAired ? MyTV.ctDate(r.firstAired) : (r.year ? String(r.year) : ''))]);
-		}
+		const chart = cardView.discover, chartName = chart === 'popular' ? 'Popular' : 'Anticipated';
+		fillStrip('discover', MyTV.chartRows(shows, chart), shows[chart] === null ? `Couldn't load Trakt's ${chartName} list. Try the refresh button.` : `Nothing new on Trakt's ${chartName} list.`, (r) => [chartActions(r), meta2(r.firstAired ? MyTV.ctDate(r.firstAired) : (r.year ? String(r.year) : ''))]);
 		renderRateBar();
 
 		// Want to watch: yet to premiere first, soonest first, then newest added

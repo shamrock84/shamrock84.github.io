@@ -1275,13 +1275,19 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.ok(html.includes('<div class="strip strip-tiles" id="review"></div>'));
   assert.equal((html.match(/class="strip-btn" data-strip="review"/g) || []).length, 2, '‹ and ›');
   assert.ok(!html.includes('id="finished"') && !html.includes('id="rated"') && !html.includes('id="h-finished"') && !html.includes('id="h-rated"'), 'no separate Finished or Top Rated card');
-  assert.deepEqual([...html.matchAll(/data-review="(\w+)"/g)].map((m) => m[1]), ['finished', 'rated'], 'the toggle: Finished, then Top rated');
-  assert.match(html, /const reviewRows = \(m\) => reviewView === 'rated' \? MyTV\.topRated\(m\) : m\.finished;/);
+  // Each toggle's buttons are its CARD_VIEWS entry's views, in order (the
+  // first is the default), so a renamed view can't leave a dead button.
+  const toggles = {};
+  for (const m of html.matchAll(/data-card="(\w+)" data-view="(\w+)"/g)) (toggles[m[1]] ||= []).push(m[2]);
+  assert.deepEqual(toggles, { review: ['finished', 'rated'], discover: ['anticipated', 'popular'] }, 'Review: Finished, Top rated; Discover: Anticipated, Popular');
+  assert.ok(html.includes("review: { key: 'tvReviewView', views: ['finished', 'rated'] },"));
+  assert.ok(html.includes("discover: { key: 'tvDiscoverView', views: ['anticipated', 'popular'] },"));
+  assert.match(html, /const reviewRows = \(m\) => cardView\.review === 'rated' \? MyTV\.topRated\(m\) : m\.finished;/);
   assert.match(html, /review: reviewRows,/, 'the rating bar follows the view');
-  assert.match(html, /if \(target === 'h-review'\) setReviewView\('finished'\);/);
-  // The last view survives a reload; only 'rated' is honoured from storage.
-  assert.match(html, /if \(localStorage\.getItem\(REVIEW_KEY\) === 'rated'\) reviewView = 'rated';/);
-  assert.match(html, /reviewView = view;\n\t\ttry \{ localStorage\.setItem\(REVIEW_KEY, view\);/);
+  assert.match(html, /if \(target === 'h-review'\) setCardView\('review', 'finished'\);/);
+  // The last view survives a reload; only a known view is honoured from storage.
+  assert.match(html, /const saved = localStorage\.getItem\(key\); if \(views\.includes\(saved\)\) cardView\[card\] = saved;/);
+  assert.match(html, /cardView\[card\] = view;\n\t\ttry \{ localStorage\.setItem\(CARD_VIEWS\[card\]\.key, view\);/);
   assert.ok(!html.includes('review-pager') && !/PAGE_SIZE = \{[^}]*(finished|review)/.test(html), 'no pager for Review');
   assert.equal(T.ctDate(new Date(Date.UTC(2027, 0, 1, 3)).toISOString()), '12/31/26', 'the tile date is the CT date');
   const books = readFileSync(new URL('../mybooks.html', import.meta.url), 'utf8');
@@ -1316,10 +1322,14 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.deepEqual([...T.topRated(model).map((x) => x.id)], [2, 7, 5, 3, 1, 6]);
   assert.equal(T.topRated({}).length, 0, 'an empty model');
   assert.ok(html.indexOf('id="h-upcoming"') < html.indexOf('id="h-review"') && html.indexOf('id="h-review"') < html.indexOf('id="h-watchlist"'), 'Review sits between Airing soon and Want to watch');
-  // Anticipated then Popular, just above History (after Want to watch / Did not finish).
+  // Discover (Anticipated and Popular, one card), just above History (after Want to watch / Did not finish).
   const at = (id) => html.indexOf(`id="${id}"`);
-  assert.ok(at('h-dropped') < at('h-anticipated') && at('h-anticipated') < at('h-popular') && at('h-popular') < at('h-history'), 'Anticipated, then Popular, just above History');
-  assert.ok(!/<section[^>]*h-\w+[^>]*>/.test(html.slice(html.indexOf('</section>', at('h-popular')), at('h-history')).replace(/<section class="card" aria-labelledby="h-history">/, '')), 'nothing between Popular and History');
+  assert.ok(at('h-dropped') < at('h-discover') && at('h-discover') < at('h-history'), 'Discover just above History');
+  assert.ok(!html.includes('id="h-anticipated"') && !html.includes('id="h-popular"') && !html.includes('id="anticipated"') && !html.includes('id="popular"'), 'no separate Anticipated or Popular card');
+  assert.ok(html.includes('<div class="strip strip-tiles" id="discover"></div>'));
+  assert.equal((html.match(/class="strip-btn" data-strip="discover"/g) || []).length, 2, '‹ and ›');
+  assert.match(html, /fillStrip\('discover', MyTV\.chartRows\(shows, chart\),/);
+  assert.ok(!/<section[^>]*h-\w+[^>]*>/.test(html.slice(html.indexOf('</section>', at('h-discover')), at('h-history')).replace(/<section class="card" aria-labelledby="h-history">/, '')), 'nothing between Discover and History');
 }
 {
   // rateShow: one write, the cached rows patched; 0 clears through /sync/ratings/remove.
