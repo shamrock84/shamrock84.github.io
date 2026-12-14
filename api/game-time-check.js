@@ -25,8 +25,9 @@
 //
 // Environment (Vercel project settings, never the repo):
 //   GAMETIME_CHECK_SECRET, PUSHOVER_APP_TOKEN, PUSHOVER_USER_KEY (required)
-//   ALERT_TIMEZONE (optional, default America/New_York — times in the message
-//     are built here, on a UTC server, so the zone has to be named)
+//   ALERT_TIMEZONE (optional, default America/Chicago, the manager's zone —
+//     times in the message are built here, on a UTC server, so the zone has
+//     to be named)
 //   MFL_USERNAME/MFL_PASSWORD and the Upstash variables, already set for the
 //     other endpoints.
 
@@ -90,7 +91,7 @@ async function pushover({ title, body, priority }) {
 }
 
 function whenLabel(kickoff) {
-  const tz = process.env.ALERT_TIMEZONE || 'America/New_York';
+  const tz = process.env.ALERT_TIMEZONE || 'America/Chicago';
   const at = new Date(kickoff);
   const day = at.toLocaleDateString('en-US', { timeZone: tz, weekday: 'short' });
   const time = at.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' });
