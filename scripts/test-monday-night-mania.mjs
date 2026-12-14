@@ -440,13 +440,23 @@ const games = { MIA: st('pre'), NYJ: st('in'), KC: st('post') };
 	barred.scoring.teams[0].bench = [{ ...pl('b1', 'Bench One', 'MIA', null), bestBallBar: 4.5 }];
 	barred.scoring.teams[1].bench = [{ ...pl('bt', 'Bhayshul Tuten', 'NYJ', null), bestBallBar: 9.7 }];
 	const t4 = fullText(ctx.renderMondayNightManiaCard([barred], MONDAY));
-	assert.match(t4, /Up 13\.46 — opponent's B\. Tuten \(MNF\) must score 23\.17 more than B\. One \(MNF\) to lose \(B\. One counts only past 4\.50\)/);
+	assert.match(t4, /Up 13\.46 — opponent's B\. Tuten \(MNF\) must score 23\.17 more than B\. One \(MNF\) to lose \(bench players count only past the starter they'd replace\)/);
 	assert.match(t4, /B\. Tuten[\s\S]*Needs 23\.17: 13\.47 past the 9\.70 starter he'd replace/);
 	assert.match(t4, /B\. One[\s\S]*Counts only past 4\.50/);
-	// Several left: the combined figure stands and the bench bar is named.
+	// Several left: the combined figure stands with one generic note, never
+	// a per-player list of bars.
 	barred.scoring.teams[1].players = [pl('j', 'Josh Jacobs', 'NYJ', 11.3)];
 	const t5 = fullText(ctx.renderMondayNightManiaCard([barred], MONDAY));
-	assert.match(t5, /must combine for 13\.47 more than B\. One \(MNF\) to lose \(B\. Tuten counts only past 9\.70; B\. One counts only past 4\.50\)/);
+	assert.match(t5, /must combine for 13\.47 more than B\. One \(MNF\) to lose \(bench players count only past the starter they'd replace\)/);
+	assert.doesNotMatch(t5, /counts only past/);
+	// The SuperCap case (Dec 14 2026): several opposing bench players, my
+	// side done: the figure is stated against the starters they'd replace.
+	const superCap = lg('9', '138.46', '125.00', [], [], { tags: ['BestBall'] });
+	superCap.scoring.teams[1].bench = [
+		{ ...pl('bt', 'Bhayshul Tuten', 'NYJ', null), bestBallBar: 6.1 },
+		{ ...pl('bth', 'Brian Thomas', 'NYJ', null), bestBallBar: 6.1 },
+	];
+	assert.match(fullText(ctx.renderMondayNightManiaCard([superCap], MONDAY)), /must combine for 13\.47 more than the starters they'd replace to lose(?! \()/);
 	// The screenshot's case: my side done, Tuten alone.
 	barred.scoring.teams[0].bench = [];
 	barred.scoring.teams[1].players = [];
