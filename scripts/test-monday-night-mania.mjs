@@ -432,6 +432,25 @@ const games = { MIA: st('pre'), NYJ: st('in'), KC: st('post') };
 	const t3 = fullText(ctx.renderMondayNightManiaCard([lead], MONDAY));
 	assert.match(t3, /B\. One[\s\S]*Outscore a starter(?! by)/);
 	assert.match(t3, /O\. Bench[\s\S]*Outscore starter by 10\.01/);
+	// With the sync's bar the bench figure is the gap ON TOP of the starter
+	// he'd replace (Iron Bank, SNF Dec 13 2026: up 13.46, B. Tuten's bar
+	// 9.70 -> 23.17), alone in the summary and on his row; my own bench
+	// player just says where his points start counting.
+	const barred = lg('9', '138.46', '125.00', [pl('s1', 'Starter One', 'KC', 8)], [], { tags: ['BestBall'] });
+	barred.scoring.teams[0].bench = [{ ...pl('b1', 'Bench One', 'MIA', null), bestBallBar: 4.5 }];
+	barred.scoring.teams[1].bench = [{ ...pl('bt', 'Bhayshul Tuten', 'NYJ', null), bestBallBar: 9.7 }];
+	const t4 = fullText(ctx.renderMondayNightManiaCard([barred], MONDAY));
+	assert.match(t4, /Up 13\.46 — opponent's B\. Tuten \(MNF\) must score 23\.17 more than B\. One \(MNF\) to lose \(B\. One counts only past 4\.50\)/);
+	assert.match(t4, /B\. Tuten[\s\S]*Needs 23\.17: 13\.47 past the 9\.70 starter he'd replace/);
+	assert.match(t4, /B\. One[\s\S]*Counts only past 4\.50/);
+	// Several left: the combined figure stands and the bench bar is named.
+	barred.scoring.teams[1].players = [pl('j', 'Josh Jacobs', 'NYJ', 11.3)];
+	const t5 = fullText(ctx.renderMondayNightManiaCard([barred], MONDAY));
+	assert.match(t5, /must combine for 13\.47 more than B\. One \(MNF\) to lose \(B\. Tuten counts only past 9\.70; B\. One counts only past 4\.50\)/);
+	// The screenshot's case: my side done, Tuten alone.
+	barred.scoring.teams[0].bench = [];
+	barred.scoring.teams[1].players = [];
+	assert.match(fullText(ctx.renderMondayNightManiaCard([barred], MONDAY)), /Up 13\.46 — opponent's B\. Tuten \(MNF\) must score 23\.17 to lose(?! \()/);
 	// Team sections: mine first, then the opponent, a side with nobody
 	// left says so, and the header is the league name.
 	const empty = lg('2', '120.00', '110.00', [], [pl('c', 'Opp Guy', 'NYJ', 5)]);

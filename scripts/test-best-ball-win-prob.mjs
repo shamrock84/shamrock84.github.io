@@ -10,7 +10,7 @@
 // starter. Non-BestBall leagues keep the starter-only estimate.
 
 import assert from 'node:assert/strict';
-import { bestBallLineupSpec, bestBallLineupTotal, bestBallProjection, fetchScoring } from './lib/providers.mjs';
+import { attachBestBallBars, bestBallLineupSpec, bestBallLineupTotal, bestBallProjection, fetchScoring } from './lib/providers.mjs';
 
 const leagueData = (positions, count) => ({ league: { starters: { count: String(count), position: positions } } });
 
@@ -101,5 +101,25 @@ assert.equal((await scoringFor(['BestBall'], null)).minutesRemaining, 0, 'no lin
 assert.equal((await scoringFor(['BestBall'], oneSlot)).minutesRemaining, 60, 'best ball: the unplayed bench RB\'s game counts');
 // A position the lineup can't seat never counts toward min left.
 assert.equal(bestBallProjection({ players: [], bench: [{ id: 'K', position: 'PK', team: 'DAL', points: null }] }, oneSlot, projectPlayer, clocks).minutes, 0);
+
+// --- bars: what a bench player must pass to be seated ---
+// Iron Bank, SNF Dec 13 2026 (Joegon): one flex among RB/WR. A bench RB
+// takes RB2, Jacobs (11.30) slides to the flex and Waddle (9.70) drops, so
+// the bar is the WR's 9.70, not the lowest RB's 11.30.
+{
+	const flex = { positions: { QB: { min: 1, max: 1 }, RB: { min: 2, max: 3 }, WR: { min: 3, max: 4 }, TE: { min: 1, max: 2 } }, total: 8 };
+	const P = (name, position, points) => ({ name, position, points });
+	const team = {
+		players: [P('McCord', 'QB', 18.1), P('Taylor', 'RB', 23.5), P('Jacobs', 'RB', 11.3), P('Waddle', 'WR', 9.7), P('Olave', 'WR', 28.6), P('Douglas', 'WR', 12.4), P('Collins', 'WR', 15.3), P('Schultz', 'TE', 6.1)],
+		bench: [P('Stafford', 'QB', 5.04), P('Tuten', 'RB', null), P('Okonkwo', 'TE', 4.2), P('Kicker', 'PK', 9)],
+	};
+	attachBestBallBars(team, flex);
+	const bar = Object.fromEntries(team.bench.map((b) => [b.name, b.bestBallBar]));
+	assert.equal(bar.Tuten, 9.7, 'bench RB: the flex chain pushes out the 9.70 WR');
+	assert.equal(bar.Stafford, 18.1, 'QB max 1: only the starting QB can go');
+	assert.equal(bar.Okonkwo, 6.1, 'TE: the cheaper of TE1 (6.10) and the flex chain (9.70)');
+	assert.equal(bar.Kicker, null, 'a position the lineup cannot seat has no bar');
+	assert.equal(team.players.some((p) => 'bestBallBar' in p), false, 'starters carry none');
+}
 
 console.log('test-best-ball-win-prob: all assertions passed');
