@@ -340,7 +340,7 @@
 		.rate-btn { border: none; background: none; padding: 0; font: inherit; text-align: left; cursor: pointer; color: var(--muted); white-space: nowrap; }
 		.rate-btn:hover .stars, .rate-btn:hover { color: var(--accent); }
 		.rate-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-		/* The rating bar under Finished: five stars, each two buttons (a half and
+		/* The rating bar under Review's strip: five stars, each two buttons (a half and
 		   a whole), on Trakt's 1–10 scale. An empty star is --star-empty, not
 		   --border, which all but vanished on the bar's --chip-bg. */
 		.rate-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.8rem; padding: 0.6rem 0.8rem; border-radius: 10px; background: var(--chip-bg); }
@@ -432,6 +432,16 @@
 		}
 		.tab-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 		.tab-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		/* Review's Finished / Top rated switch: two small pills, the tabs' look,
+		   between the heading and the count (setReviewView). */
+		.review-toggle { display: inline-flex; gap: 0.3rem; margin-right: auto; }
+		.review-btn {
+			border: 1px solid var(--border); background: var(--card-bg); color: var(--muted);
+			padding: 0.2rem 0.7rem; border-radius: 999px; font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+		}
+		.review-btn:hover:not(.active) { color: var(--accent); border-color: var(--accent); }
+		.review-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; cursor: default; }
+		.review-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 		.status-bar { position: sticky; bottom: 0; background: var(--bg); padding: 0.2rem 0; }
 		.status { min-height: 1.2em; margin-top: 0.4rem; font-size: 0.8rem; color: var(--muted); text-align: center; }
@@ -613,24 +623,21 @@
 				</section>
 			</div>
 
-			<section class="card" aria-labelledby="h-finished">
-				<div class="card-head"><h2 class="card-heading" id="h-finished">Finished</h2><span class="card-note" id="finished-note"></span></div>
-				<div class="strip-wrap">
-					<button type="button" class="strip-btn" data-strip="finished" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
-					<div class="strip strip-tiles" id="finished"></div>
-					<button type="button" class="strip-btn" data-strip="finished" data-dir="1" aria-label="Later in the list" disabled>›</button>
+			<section class="card" aria-labelledby="h-review">
+				<div class="card-head">
+					<h2 class="card-heading" id="h-review">Review</h2>
+					<div class="review-toggle" role="group" aria-label="Show in Review">
+						<button type="button" class="review-btn active" data-review="finished" aria-pressed="true">Finished</button>
+						<button type="button" class="review-btn" data-review="rated" aria-pressed="false">Top rated</button>
+					</div>
+					<span class="card-note" id="review-note"></span>
 				</div>
-				<div id="finished-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a show"></div>
-			</section>
-
-			<section class="card" aria-labelledby="h-rated">
-				<div class="card-head"><h2 class="card-heading" id="h-rated">Top Rated</h2><span class="card-note" id="rated-note"></span></div>
 				<div class="strip-wrap">
-					<button type="button" class="strip-btn" data-strip="rated" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
-					<div class="strip strip-tiles" id="rated"></div>
-					<button type="button" class="strip-btn" data-strip="rated" data-dir="1" aria-label="Later in the list" disabled>›</button>
+					<button type="button" class="strip-btn" data-strip="review" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
+					<div class="strip strip-tiles" id="review"></div>
+					<button type="button" class="strip-btn" data-strip="review" data-dir="1" aria-label="Later in the list" disabled>›</button>
 				</div>
-				<div id="rated-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a show"></div>
+				<div id="review-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a show"></div>
 			</section>
 
 			<div class="row row-even">
@@ -2324,7 +2331,7 @@ var MyTV = (function () {
 
 	function meta2(text) { return text ? el('span', { class: 'tile-meta', text }) : null; }
 
-	// ---- Ratings: stars under each Finished and Top Rated tile, and on the
+	// ---- Ratings: stars under each Review tile (Finished and Top rated), and on the
 	// rows of Watching (and its "not watched in a year") and Did not finish.
 	// Trakt's 1–10 shown as stars out of five (MyTV.stars). Logged in, the
 	// stars line is a button that opens that card's rating bar (RATE_BARS;
@@ -2360,7 +2367,7 @@ var MyTV = (function () {
 	// Caught up folded). Bars are held in RATE_BAR_EL, not looked up by id,
 	// since a re-render empties the row holding one; every render puts each
 	// back at its card's foot first. It stays open (on the same show) as Top
-	// Rated re-sorts, and closes if the show leaves that card.
+	// Rated re-sorts, and closes if the show leaves that card (or Review's view switches).
 	function renderRateBar() {
 		let row = rating && shows && findRow(rating.id);
 		if (row && !RATE_HOME[rating.strip](shows).some((x) => x.id === row.id)) row = null;
@@ -2413,7 +2420,7 @@ var MyTV = (function () {
 		}
 	}
 
-	// The sideways row (Finished; mybooks.html's updateStrip, kept in step).
+	// The sideways row (Review; mybooks.html's updateStrip, kept in step).
 	// An arrow moves one row-width (snapping lands it on a tile's edge); each
 	// arrow greys out at its end, and both hide when everything fits. Posters
 	// are lazy images, so only the ones scrolled into view load. Each render
@@ -2434,11 +2441,22 @@ var MyTV = (function () {
 		track.style.scrollBehavior = '';
 		updateStrip(id);
 	}
-	const STRIPS = ['finished', 'rated', 'anticipated', 'popular'];
+	const STRIPS = ['review', 'anticipated', 'popular'];
+	// Review is one card over two lists, switched by its toggle: Finished
+	// (the model's `finished`) or Top rated (MyTV.topRated). Not kept across
+	// reloads; it opens on Finished. Switching closes an open rating bar.
+	let reviewView = 'finished';
+	const reviewRows = (m) => reviewView === 'rated' ? MyTV.topRated(m) : m.finished;
+	function setReviewView(view) {
+		if (view === reviewView) return;
+		reviewView = view;
+		if (rating && rating.strip === 'review') rating = null;
+		if (shows) renderShows();
+	}
+	document.querySelectorAll('.review-btn').forEach((btn) => btn.addEventListener('click', () => setReviewView(btn.getAttribute('data-review'))));
 	// Every card with a rating bar, and the rows it holds.
 	const RATE_HOME = {
-		finished: (m) => m.finished,
-		rated: (m) => MyTV.topRated(m),
+		review: reviewRows,
 		watching: (m) => [...m.watching, ...m.stalled, ...m.caughtUp],
 		dropped: (m) => m.dropped,
 	};
@@ -2691,9 +2709,10 @@ var MyTV = (function () {
 		const stats = document.getElementById('stats');
 		stats.textContent = '';
 		// Each total jumps to the card it counts (by the card's heading id).
-		[[(s.watching || 0) + shows.stalled.length, 'Watching', 'h-watching'], [s.episodesThisYear, `Episodes in ${MyTV.ctYear(now)}`, 'h-history'], [s.finished, 'Finished', 'h-finished'], [s.watchlist, 'Want to watch', 'h-watchlist']].forEach(([n, label, target]) => {
+		[[(s.watching || 0) + shows.stalled.length, 'Watching', 'h-watching'], [s.episodesThisYear, `Episodes in ${MyTV.ctYear(now)}`, 'h-history'], [s.finished, 'Finished', 'h-review'], [s.watchlist, 'Want to watch', 'h-watchlist']].forEach(([n, label, target]) => {
 			const stat = el('button', { type: 'button', class: 'stat', title: `Go to ${label}` }, [el('span', { class: 'stat-n', text: (n || 0).toLocaleString('en-US') }), el('span', { class: 'stat-label', text: label })]);
 			stat.addEventListener('click', () => {
+				if (target === 'h-review') setReviewView('finished');   // Finished is a view of Review
 				const card = document.getElementById(target)?.closest('.card');
 				if (card) card.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
 			});
@@ -2755,11 +2774,16 @@ var MyTV = (function () {
 		renderHistory(shows.history, now);
 		renderSearch();
 
-		// Finished: every show in one sideways row, last finished first, each
-		// with the date of its last watch (CT). Top Rated: every show you've
-		// rated, from any card, highest first (MyTV.topRated), same tiles.
-		fillStrip('finished', shows.finished, 'No finished shows yet.');
-		fillStrip('rated', MyTV.topRated(shows), 'No rated shows yet. Rate one from its stars.');
+		// Review, one sideways row: Finished is every finished show, last
+		// finished first, each with the date of its last watch (CT); Top rated
+		// is every show you've rated, from any card, highest first
+		// (MyTV.topRated), same tiles. The toggle picks which (reviewView).
+		document.querySelectorAll('.review-btn').forEach((btn) => {
+			const on = btn.getAttribute('data-review') === reviewView;
+			btn.classList.toggle('active', on);
+			btn.setAttribute('aria-pressed', String(on));
+		});
+		fillStrip('review', reviewRows(shows), reviewView === 'rated' ? 'No rated shows yet. Rate one from its stars.' : 'No finished shows yet.');
 		// Anticipated and Popular: Trakt's public charts in their order (not
 		// yours; the model's `anticipated`/`popular`, null when the read
 		// failed), less the shows already on another card (MyTV.chartRows).
