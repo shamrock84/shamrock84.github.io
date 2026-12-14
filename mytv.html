@@ -32,13 +32,16 @@
 		The Shows tab is public: one `action: 'shows'` call answers the whole
 		model (the only tvtrakt action api/fam.js answers logged out, and then
 		from the saved model, never a Trakt sync: publicShows), built
-		server-side and cached ten minutes (api/_lib/tvshows.mjs, whose header
+		server-side and saved: cron-job.org rebuilds it hourly, and a logged-in
+		load serves the saved model while it is under two hours old, so only
+		the refresh button (or a missed hourly run) reads Trakt on a load
+		(api/_lib/tvshows.mjs, whose header
 		has the rules: what counts as Watching, Stalled, Caught up, Finished;
 		why bulk-add days are left out of History; posters from TMDB). The header's refresh
-		button skips that cache. Each Watching row's ✓ marks its next episode
+		button rebuilds it now. Each Watching row's ✓ marks its next episode
 		watched (`action: 'watched'`); for 4 seconds after, that ✓ is an ✗
 		that undoes it, removing that one play
-		by its Trakt history id; both patch the cached model server-side, and
+		by its Trakt history id; both patch the saved model server-side, and
 		an unanswered write is never retried (markWatched in tvshows.mjs).
 		The Add a show card searches Trakt (`action: 'search'`); a show not
 		started yet can go on the watchlist (`action: 'watchlist'`) or be
@@ -1935,9 +1938,10 @@ var MyTV = (function () {
 
 	// ---- Shows tab --------------------------------------------------------------
 	// One call draws it all: `action: 'shows'` (api/_lib/tvshows.mjs) reads
-	// Trakt server-side and answers a compact model, cached there for ten
-	// minutes; the refresh button asks it to skip that cache. Trakt is behind
-	// the login, so logged out the tab only says so. The ✓ on a Watching row
+	// Trakt server-side and answers a compact model. A load never reads Trakt
+	// while a saved one is under two hours old (cron-job.org rebuilds it
+	// hourly; savedModel in tvshows.mjs), so it opens fast; the refresh button
+	// asks for a rebuild now. The ✓ on a Watching row
 	// marks its next episode watched (markWatched, below).
 	let shows = null;          // the last model
 	let showsState = 'idle';   // idle | loading | ready | error
