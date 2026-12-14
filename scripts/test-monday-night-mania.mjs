@@ -443,20 +443,26 @@ const games = { MIA: st('pre'), NYJ: st('in'), KC: st('post') };
 	assert.match(t4, /Up 13\.46 — opponent's B\. Tuten \(MNF\) must score 23\.17 more than B\. One \(MNF\) to lose \(bench players count only past the starter they'd replace\)/);
 	assert.match(t4, /B\. Tuten[\s\S]*Needs 23\.17: 13\.47 past the 9\.70 starter he'd replace/);
 	assert.match(t4, /B\. One[\s\S]*Counts only past 4\.50/);
-	// Several left: the combined figure stands with one generic note, never
-	// a per-player list of bars.
+	// Several left with a starter among them: the floor is the plain target
+	// (the starter alone), "at least", with one generic note, never a
+	// per-player list of bars.
 	barred.scoring.teams[1].players = [pl('j', 'Josh Jacobs', 'NYJ', 11.3)];
 	const t5 = fullText(ctx.renderMondayNightManiaCard([barred], MONDAY));
-	assert.match(t5, /must combine for 13\.47 more than B\. One \(MNF\) to lose \(bench players count only past the starter they'd replace\)/);
+	assert.match(t5, /must combine for at least 13\.47 more than B\. One \(MNF\) to lose \(bench players count only past the starter they'd replace\)/);
 	assert.doesNotMatch(t5, /counts only past/);
 	// The SuperCap case (Dec 14 2026): several opposing bench players, my
-	// side done: the figure is stated against the starters they'd replace.
+	// side done. They need at least the gap past the cheapest starter
+	// (13.47 + 6.10, or 6.10 less what a player already has), between them.
 	const superCap = lg('9', '138.46', '125.00', [], [], { tags: ['BestBall'] });
 	superCap.scoring.teams[1].bench = [
 		{ ...pl('bt', 'Bhayshul Tuten', 'NYJ', null), bestBallBar: 6.1 },
-		{ ...pl('bth', 'Brian Thomas', 'NYJ', null), bestBallBar: 6.1 },
+		{ ...pl('bth', 'Brian Thomas', 'NYJ', null), bestBallBar: 7.5 },
 	];
-	assert.match(fullText(ctx.renderMondayNightManiaCard([superCap], MONDAY)), /must combine for 13\.47 more than the starters they'd replace to lose(?! \()/);
+	const t6 = fullText(ctx.renderMondayNightManiaCard([superCap], MONDAY));
+	assert.match(t6, /must combine for at least 19\.57 to lose — that's one of them alone; spread across several it takes more(?! \()/);
+	assert.doesNotMatch(t6, /counts only past/);
+	superCap.scoring.teams[1].bench[1] = { ...pl('bth', 'Brian Thomas', 'NYJ', 3), bestBallBar: 7.5 };
+	assert.match(fullText(ctx.renderMondayNightManiaCard([superCap], MONDAY)), /at least 17\.97 to lose/);
 	// The screenshot's case: my side done, Tuten alone.
 	barred.scoring.teams[0].bench = [];
 	barred.scoring.teams[1].players = [];
