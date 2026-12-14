@@ -29,7 +29,9 @@
 		`resource=tvtrakt` (api/_lib/trakt.mjs), never directly, so the Trakt
 		login stays on the server.
 
-		The Shows tab needs the login (Trakt is private): one `action: 'shows'` call answers the whole model, built
+		The Shows tab is public: one `action: 'shows'` call answers the whole
+		model (the only tvtrakt action api/fam.js answers logged out, and then
+		from the saved model, never a Trakt sync: publicShows), built
 		server-side and cached ten minutes (api/_lib/tvshows.mjs, whose header
 		has the rules: what counts as Watching, Stalled, Caught up, Finished;
 		why bulk-add days are left out of History; posters from TMDB). The header's refresh
@@ -40,7 +42,9 @@
 		an unanswered write is never retried (markWatched in tvshows.mjs).
 		The Add a show card searches Trakt (`action: 'search'`); a show not
 		started yet can go on the watchlist (`action: 'watchlist'`) or be
-		started with ✓ S01E01 (the same watched button).
+		started with ✓ S01E01 (the same watched button). Logged out the page
+		is read-only: no ✓, stop, Start, Restore, +/−, rating, US date or
+		Add a show, and no refresh button.
 
 		Logged in, an Admin tab has the Trakt card (connect the account,
 		Trakt's device flow) and the Tasks and Quick Links cards the other
@@ -1666,7 +1670,8 @@ var MyTV = (function () {
 	async function postTrakt(body) {
 		const res = await fetch(API_URL, {
 			method: 'POST',
-			headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+			// Logged out only `shows` is answered (public), so no token is sent.
+			headers: { 'Content-Type': 'application/json', ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}) },
 			body: JSON.stringify({ resource: 'tvtrakt', ...body }),
 		});
 		const out = await res.json().catch(() => ({}));
@@ -1954,13 +1959,12 @@ var MyTV = (function () {
 	}
 
 	async function loadShows(refresh) {
-		if (!isLoggedIn()) return;
 		const token = ++showsToken;
 		showsState = 'loading';
 		showsError = '';
 		renderShows();
 		try {
-			const model = await postTrakt({ action: 'shows', refresh: !!refresh });
+			const model = await postTrakt({ action: 'shows', refresh: !!refresh && isLoggedIn() });
 			if (token !== showsToken) return;
 			shows = model;
 			showsState = 'ready';
@@ -2120,7 +2124,7 @@ var MyTV = (function () {
 			if (row.next.title) next.appendChild(document.createTextNode(` · ${row.next.title}`));
 		}
 		const last = row.lastWatched ? `last watched ${MyTV.timeAgo(row.lastWatched, now)}` : row.startedAt ? `started ${MyTV.timeAgo(row.startedAt, now)}` : '';
-		const actions = undo ? undoButton() : el('div', { class: 'row-actions' }, [row.next ? watchButton(row) : null, stopButton(row)]);
+		const actions = !isLoggedIn() ? null : undo ? undoButton() : el('div', { class: 'row-actions' }, [row.next ? watchButton(row) : null, stopButton(row)]);
 		return showRow(row, [next, bar(row), meta([progressText(row), last].filter(Boolean).join(' · ')), starsLine(row, 'watching', true), ...holdLines(row, 'watching', row.next && row.next.season)], actions);
 	}
 	// The show just marked when it has left Watching (its last episode moved it
@@ -2227,6 +2231,7 @@ var MyTV = (function () {
 	// next. Like the stop button it doesn't ask; the stop button sends it to
 	// Did not finish, whose Restore puts a never-watched show back here.
 	function startButton(row) {
+		if (!isLoggedIn()) return null;
 		const btn = el('button', { type: 'button', class: `add-btn secondary${watchBusy === `start:${row.id}` ? ' busy' : ''}`, text: 'Start', title: 'Start: move to Watching (nothing is marked watched)', 'aria-label': `Start ${row.title}` });
 		btn.disabled = watchBusy !== null;
 		btn.addEventListener('click', () => startShow(row));
@@ -2288,6 +2293,7 @@ var MyTV = (function () {
 	// it, or on the watchlist if it was never watched. The server rebuilds the
 	// model, so it takes a few seconds. Same one-write rule as ✓ (watchBusy).
 	function restoreButton(row) {
+		if (!isLoggedIn()) return null;
 		const btn = el('button', { type: 'button', class: `add-btn secondary${watchBusy === `restore:${row.id}` ? ' busy' : ''}`, text: 'Restore', title: row.watched > 0 || row.lastWatched ? 'Restore: back to where your progress puts it' : 'Restore: back to Want to watch', 'aria-label': `Restore ${row.title}` });
 		btn.disabled = watchBusy !== null;
 		btn.addEventListener('click', () => restoreShow(row));
@@ -2650,29 +2656,24 @@ var MyTV = (function () {
 		// only with a model in hand; an older cached model has none.
 		const count = document.getElementById('tv-count');
 		const h = shows && shows.history;
-		const counted = isLoggedIn() && h && h.showsWatched > 0;
+		const counted = h && h.showsWatched > 0;
 		count.textContent = counted ? `${MyTV.plural(h.showsWatched, 'show')} watched over ${MyTV.plural(h.seasonsWatched, 'season')} and counting` : '';
 		count.classList.toggle('hidden', !counted);
 		refresh.classList.toggle('hidden', !isLoggedIn());
 		refresh.disabled = showsState === 'loading' || watchBusy !== null;
 		refresh.classList.toggle('spinning', showsState === 'loading');
 		message.classList.remove('error');
-		if (!isLoggedIn()) {
-			subtitle.textContent = 'From Trakt';
-			message.textContent = 'Log in to see your shows.';
-			message.classList.remove('hidden');
-			content.classList.add('hidden');
-			return;
-		}
+		// Add a show is a write (search, then add): logged in only.
+		document.getElementById('h-search').closest('.card').classList.toggle('hidden', !isLoggedIn());
 		if (!shows) {
 			subtitle.textContent = 'From Trakt';
 			content.classList.add('hidden');
 			message.classList.remove('hidden');
 			if (showsState === 'error') {
-				message.textContent = `Couldn't load your shows: ${showsError}`;
+				message.textContent = `Couldn't load the shows: ${showsError}`;
 				message.classList.add('error');
 			} else {
-				message.textContent = 'Loading your shows from Trakt…';
+				message.textContent = 'Loading the shows from Trakt…';
 			}
 			return;
 		}
@@ -2850,10 +2851,11 @@ var MyTV = (function () {
 		document.getElementById('shows-view').classList.toggle('hidden', tab === 'admin');
 		admin.classList.toggle('hidden', tab !== 'admin');
 		if (tab === 'admin') adminView().forEach((c) => admin.appendChild(c));
-		// Shows: loaded the first time it is seen while logged in; logged out it
-		// forgets the model (private, like the tasks) and says to log in.
-		if (!isLoggedIn()) { showsToken++; shows = null; showsState = 'idle'; watchBusy = null; lockedShows = new Set(); clearTimeout(undoTimer); undoable = null; searchToken++; search = { query: '', results: null, loading: false, error: '' }; }
-		else if (tab === 'shows' && showsState === 'idle' && !shows) { loadShows(false); return; }
+		// Shows: public, loaded the first time it is seen. Logging out keeps
+		// the model but drops what only a login could do (a write in flight,
+		// the ✗ undo, the search).
+		if (!isLoggedIn()) { watchBusy = null; lockedShows = new Set(); clearTimeout(undoTimer); undoable = null; searchToken++; search = { query: '', results: null, loading: false, error: '' }; holdEdit = null; rating = null; }
+		if (tab === 'shows' && showsState === 'idle' && !shows) { loadShows(false); return; }
 		renderShows();
 	}
 

@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, MAX_PREMIERE_EPISODES, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE } from '../api/_lib/tvshows.mjs';
+import { publicShows, SHOWS_LAST_KEY, sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, MAX_PREMIERE_EPISODES, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -203,6 +203,12 @@ function fakeTrakt(routes) {
     process.env.TRAKT_CLIENT_ID = 'cid';
     assert.equal((await call('POST', { resource: 'tvtrakt', action: 'refresh' }, good)).code, 400, 'unknown actions refused');
     assert.equal((await call('POST', { resource: 'tvtrakt', action: 'status' }, good)).code, 500, 'then the store');
+    // Public: only the Shows tab's read; every other action still needs the login.
+    assert.equal((await call('POST', { resource: 'tvtrakt', action: 'shows' })).code, 500, 'shows is public (reaches the store check)');
+    assert.equal((await call('POST', { resource: 'tvtrakt', action: 'shows' }, 'bogus')).code, 500, 'a bad token reads as logged out');
+    for (const action of ['status', 'get', 'search', 'watched', 'rate', 'hold', 'disconnect', 'start', 'history-add', 'nonsense']) {
+      assert.equal((await call('POST', { resource: 'tvtrakt', action })).code, 401, `${action} stays login-gated`);
+    }
   } finally {
     for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
     Object.assign(process.env, savedEnv);
@@ -547,6 +553,18 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   await loadShows({ ...ctx, refresh: true });
   assert.ok(calls.length > before, 'refresh skips the cache');
   assert.ok(await kv.get(SHOWS_CACHE_KEY));
+  assert.equal((await kv.get(SHOWS_LAST_KEY)).builtAt, (await kv.get(SHOWS_CACHE_KEY)).builtAt, 'every build also saves the last model');
+}
+{
+  // The public (logged-out) read: the cache, else the last model built, never Trakt.
+  const kv = fakeKv();
+  await assert.rejects(publicShows({ kv }), (e) => e.status === 503, 'nothing built yet');
+  const last = { builtAt: '2026-12-01T00:00:00.000Z', watching: [] };
+  await kv.set(SHOWS_LAST_KEY, last);
+  assert.equal((await publicShows({ kv })).builtAt, last.builtAt, 'an expired cache falls back to the last model');
+  await kv.set(SHOWS_CACHE_KEY, { builtAt: '2026-12-10T00:00:00.000Z' }, 600);
+  assert.equal((await publicShows({ kv })).builtAt, '2026-12-10T00:00:00.000Z', 'a fresh cache wins');
+  assert.equal(publicShows.length, 1, 'takes only the store: no fetch, so no Trakt call is possible');
 }
 {
   // loadShows reads progress for the quiet shows too (Watching first), so
@@ -604,12 +622,22 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.deepEqual(g.map((x) => [x.label, x.items.length]), [['Today', 1], ['Tomorrow', 2], ['Mon, Dec 14', 1]]);
 }
 {
-  // The page: logged out it never calls Trakt; logging out forgets the model.
+  // The page is public: Shows loads logged out (no token sent, never a
+  // refresh), and every control is logged-in only.
   const at = html.indexOf('function renderAll()');
   const shell = html.slice(at, html.indexOf('\n\t}\n', at));
-  assert.ok(shell.includes("if (!isLoggedIn()) { showsToken++; shows = null;"), 'logging out forgets the shows');
+  assert.ok(!shell.includes('shows = null'), 'logging out keeps the shows');
+  assert.ok(/if \(tab === 'shows' && showsState === 'idle' && !shows\) \{ loadShows\(false\)/.test(shell), 'loaded logged out too');
   const load = html.slice(html.indexOf('async function loadShows'), html.indexOf('function poster('));
-  assert.ok(load.includes('if (!isLoggedIn()) return;') && load.includes('token !== showsToken'), 'no load logged out; a stale answer is dropped');
+  assert.ok(!load.includes('if (!isLoggedIn()) return;') && load.includes('token !== showsToken'), 'loads logged out; a stale answer is dropped');
+  assert.ok(load.includes("refresh: !!refresh && isLoggedIn()"), 'never asks a refresh logged out');
+  assert.ok(html.includes('...(authToken ? { Authorization: `Bearer ${authToken}` } : {})'), 'no token, no header');
+  const fn = (name) => html.slice(html.indexOf(`function ${name}(`), html.indexOf(`function ${name}(`) + 200);
+  for (const name of ['startButton', 'restoreButton', 'chartActions']) assert.ok(fn(name).includes('if (!isLoggedIn()) return null;'), `${name}: logged in only`);
+  assert.ok(html.includes("const actions = !isLoggedIn() ? null : undo ?"), 'Watching rows: no ✓ or stop logged out');
+  assert.ok(html.includes("document.getElementById('h-search').closest('.card').classList.toggle('hidden', !isLoggedIn())"), 'Add a show: logged in only');
+  const fam = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
+  assert.ok(fam.includes("const TV_PUBLIC_ACTIONS = ['shows'];") && fam.includes('loggedIn ? await loadShows({ ...ctx, refresh: req.body.refresh === true }) : await publicShows(ctx)'), 'only shows is public, and never a sync');
 }
 
 // ---- The watched button and Undo (tvshows.mjs markWatched / unmarkWatched) ------
