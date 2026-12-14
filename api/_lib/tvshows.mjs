@@ -121,18 +121,27 @@ function brief(show) {
 // lists the season's US days instead of its home ones. It stops mattering
 // once every known episode's US day has come (placeHeld then drops it from
 // the row), and is kept WEEKLY_HOLD_WEEKS from the premiere in case the home
-// broadcast adds episodes later. A US premiere of two episodes at once is not
-// modelled: the second counts a week late.
+// broadcast adds episodes later. `premiere` (2..MAX_PREMIERE_EPISODES, only
+// stored above 1) is how many episodes the US premiere drops at once: those
+// all reach the US on `until`, and the weekly run follows from the next one.
+// Other breaks (a double finale, a skipped week) are not modelled.
 export const HOLDS_KEY = 'tv:holds';
 export const MAX_HOLD_DAYS = 3 * 366;
 export const WEEKLY_HOLD_WEEKS = 52;
+export const MAX_PREMIERE_EPISODES = 10;
 function addDays(ymd, n) { return new Date(Date.parse(`${ymd}T12:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10); }
-export function usEpisodeDay(hold, number) { return addDays(hold.until, 7 * (number - 1)); }
+export function usEpisodeDay(hold, number) {
+  const k = premiereCount(hold.premiere);
+  return number <= k ? hold.until : addDays(hold.until, 7 * (number - k));
+}
+function premiereCount(v) { return Number.isInteger(v) && v >= 1 && v <= MAX_PREMIERE_EPISODES ? v : 1; }
+// A weekly hold's stored shape: weekly, and premiere only above 1.
+function weeklyShape(h) { return { weekly: true, ...(premiereCount(h.premiere) > 1 ? { premiere: premiereCount(h.premiere) } : {}) }; }
 export function activeHolds(holds, now) {
   const today = ctDay(now), out = {};
   for (const [id, h] of Object.entries(holds || {})) {
     if (!h || !Number.isInteger(h.season) || typeof h.until !== 'string') continue;
-    if (h.weekly === true) { if (addDays(h.until, 7 * WEEKLY_HOLD_WEEKS) > today) out[id] = { season: h.season, until: h.until, weekly: true }; }
+    if (h.weekly === true) { if (addDays(h.until, 7 * WEEKLY_HOLD_WEEKS) > today) out[id] = { season: h.season, until: h.until, ...weeklyShape(h) }; }
     else if (h.until > today) out[id] = { season: h.season, until: h.until };
   }
   return out;
@@ -179,7 +188,7 @@ export function holdProgress(p, hold, now = Date.now()) {
 export function placeHeld(row, p, hold, now) {
   const r = { ...row };
   delete r.hold;
-  const h = hold ? { season: hold.season, until: hold.until, ...(hold.weekly ? { weekly: true } : {}) } : null;
+  const h = hold ? { season: hold.season, until: hold.until, ...(hold.weekly ? weeklyShape(hold) : {}) } : null;
   const hp = holdProgress(p, h, now);
   if (h && (!h.weekly || !p)) r.hold = h;
   else if (h && hp.usNext) r.hold = { ...h, next: { number: hp.usNext.number, day: hp.usNext.day } };
@@ -800,13 +809,13 @@ export async function rateShow({ kv, fetchFn, clientId, tmdbToken, show, rating,
 }
 
 // ---- Setting a hold ------------------------------------------------------------
-// { show, season, until, weekly } sets or replaces a show's hold (until: a
+// { show, season, until, weekly, premiere } sets or replaces a show's hold (until: a
 // CT day, YYYY-MM-DD, at most MAX_HOLD_DAYS ahead: after today for a season
 // hold, within the last WEEKLY_HOLD_WEEKS for a weekly one's premiere);
 // until: null clears it.
 // Nothing goes to Trakt: the hold is ours (HOLDS_KEY), and the model is
 // rebuilt, since placing the show needs its progress read.
-export function validateHold({ show, season, until, weekly }, now) {
+export function validateHold({ show, season, until, weekly, premiere }, now) {
   if (!(Number.isInteger(show) && show > 0)) return 'show must be a Trakt id.';
   if (until === null) return null;
   if (!(Number.isInteger(season) && season >= 1 && season <= 200)) return 'season must be a whole number from 1.';
@@ -815,16 +824,20 @@ export function validateHold({ show, season, until, weekly }, now) {
   if (isNaN(t) || new Date(t).toISOString().slice(0, 10) !== until) return 'that US date doesn\'t exist.';
   const today = ctDay(now);
   if (weekly !== undefined && typeof weekly !== 'boolean') return 'weekly must be true or false.';
+  if (premiere !== undefined && premiere !== null) {
+    if (!weekly) return 'episodes at premiere needs a weekly run.';
+    if (!(Number.isInteger(premiere) && premiere >= 1 && premiere <= MAX_PREMIERE_EPISODES)) return `episodes at premiere must be a whole number from 1 to ${MAX_PREMIERE_EPISODES}.`;
+  }
   if (weekly) { if (addDays(until, 7 * WEEKLY_HOLD_WEEKS) <= today) return 'the US premiere must be within the last year.'; }
   else if (until <= today) return 'the US date must be after today (for a US run already started, tick weekly).';
   if (t - Date.parse(`${today}T12:00:00Z`) > MAX_HOLD_DAYS * DAY_MS) return 'the US date is too far ahead.';
   return null;
 }
-export async function setHold({ kv, fetchFn, clientId, tmdbToken, show, season, until, weekly, now = Date.now() }) {
-  const bad = validateHold({ show, season, until, weekly }, now);
+export async function setHold({ kv, fetchFn, clientId, tmdbToken, show, season, until, weekly, premiere, now = Date.now() }) {
+  const bad = validateHold({ show, season, until, weekly, premiere }, now);
   if (bad) throw Object.assign(new Error(`Not saved — ${bad}`), { status: 400 });
   const holds = activeHolds((await kv.get(HOLDS_KEY)) || {}, now); // expired ones go
-  if (until === null) delete holds[show]; else holds[show] = { season, until, ...(weekly ? { weekly: true } : {}) };
+  if (until === null) delete holds[show]; else holds[show] = { season, until, ...(weekly ? weeklyShape({ premiere }) : {}) };
   await kv.set(HOLDS_KEY, holds);
   await kv.del(SHOWS_CACHE_KEY).catch(() => {});
   return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), hold: holds[show] || null };

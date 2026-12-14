@@ -2022,8 +2022,9 @@ var MyTV = (function () {
 	// and can be changed or cleared. Ticking "weekly" makes the date the US
 	// premiere of a run one episode a week (it may be past): each episode waits
 	// for its own US day, shown as "US: S01E05 Dec 19 · weekly from Nov 21",
-	// and Airing soon lists those days ("US release", no time). Saving rebuilds
-	// the model (a few seconds).
+	// and Airing soon lists those days ("US release", no time). "At premiere"
+	// (weekly only) is how many episodes the premiere drops at once. Saving
+	// rebuilds the model (a few seconds).
 	let holdEdit = null;            // the row whose editor is open: { id, where }
 	function holdLines(row, where, season) {
 		const out = [];
@@ -2044,19 +2045,22 @@ var MyTV = (function () {
 		const dateIn = el('input', { type: 'date', value: (row.hold && row.hold.until) || '', 'aria-label': 'US date' });
 		const weeklyIn = el('input', { type: 'checkbox', 'aria-label': 'One episode a week from this date' });
 		weeklyIn.checked = wasWeekly;
+		const premiereIn = el('input', { type: 'number', min: '1', max: '10', step: '1', value: String((row.hold && row.hold.premiere) || 1), 'aria-label': 'Episodes at the US premiere' });
+		const premiereLabel = el('label', {}, [premiereIn, document.createTextNode('at premiere')]);
 		const dateText = document.createTextNode('');
 		// A season hold's date is ahead; a weekly run's premiere may be past.
 		const syncWeekly = () => {
 			if (weeklyIn.checked) dateIn.removeAttribute('min'); else dateIn.min = tomorrow;
 			dateText.textContent = weeklyIn.checked ? 'US premiere' : 'arrives in the US';
+			premiereLabel.classList.toggle('hidden', !weeklyIn.checked);
 		};
 		weeklyIn.addEventListener('change', syncWeekly);
 		syncWeekly();
 		const busy = watchBusy !== null;
 		const save = el('button', { type: 'button', class: 'add-btn', text: 'Save' });
 		save.disabled = busy;
-		save.addEventListener('click', () => saveHold(row, Number(seasonIn.value), dateIn.value, weeklyIn.checked));
-		const kids = [el('label', {}, [document.createTextNode('Season'), seasonIn]), el('label', {}, [dateText, dateIn]), el('label', {}, [weeklyIn, document.createTextNode('one a week')]), save];
+		save.addEventListener('click', () => saveHold(row, Number(seasonIn.value), dateIn.value, weeklyIn.checked, Number(premiereIn.value)));
+		const kids = [el('label', {}, [document.createTextNode('Season'), seasonIn]), el('label', {}, [dateText, dateIn]), el('label', {}, [weeklyIn, document.createTextNode('one a week')]), premiereLabel, save];
 		if (row.hold) {
 			const clear = el('button', { type: 'button', class: 'add-btn secondary', text: 'Clear' });
 			clear.disabled = busy;
@@ -2072,11 +2076,15 @@ var MyTV = (function () {
 	// "US: Jan 15 · from S02", or a weekly run's next US episode.
 	function holdText(h, now) {
 		if (!h.weekly) return `US: ${MyTV.holdDate(h.until, now)} · from ${MyTV.epCode(h.season, 1).slice(0, 3)}`;
-		const from = `weekly from ${MyTV.holdDate(h.until, now)}`;
+		const from = `weekly from ${MyTV.holdDate(h.until, now)}${h.premiere > 1 ? ` (${h.premiere} at premiere)` : ''}`;
 		return h.next ? `US: ${MyTV.epCode(h.season, h.next.number)} ${MyTV.holdDate(h.next.day, now)} · ${from}` : `US: ${from}`;
 	}
-	async function saveHold(row, season, until, weekly) {
+	async function saveHold(row, season, until, weekly, premiere) {
 		if (watchBusy !== null) return;
+		if (weekly && !(Number.isInteger(premiere) && premiere >= 1 && premiere <= 10)) {
+			setStatus('Episodes at premiere is a whole number from 1 to 10.', 'error');
+			return;
+		}
 		if (until !== null && !(Number.isInteger(season) && season >= 1 && /^\d{4}-\d{2}-\d{2}$/.test(until))) {
 			setStatus('Pick a season and the date it arrives in the US.', 'error');
 			return;
@@ -2085,7 +2093,7 @@ var MyTV = (function () {
 		setStatus(!until ? `Clearing the US date for ${row.title}…` : weekly ? `Setting ${row.title} season ${season} weekly from ${MyTV.holdDate(until, Date.now())}…` : `Holding ${row.title} season ${season} until ${MyTV.holdDate(until, Date.now())}…`);
 		renderShows();
 		try {
-			const r = await postTrakt(until ? { action: 'hold', show: row.id, season, until, weekly: !!weekly } : { action: 'hold', show: row.id, until: null });
+			const r = await postTrakt(until ? { action: 'hold', show: row.id, season, until, weekly: !!weekly, ...(weekly ? { premiere } : {}) } : { action: 'hold', show: row.id, until: null });
 			if (!isLoggedIn()) return;
 			shows = r.model;
 			watchBusy = null;

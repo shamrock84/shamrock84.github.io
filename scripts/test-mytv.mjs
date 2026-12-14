@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE } from '../api/_lib/tvshows.mjs';
+import { sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, MAX_PREMIERE_EPISODES, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -1395,6 +1395,27 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.deepEqual(buildShowsModel({ watched: [ahead], index: indexFrom([ahead]), progress: { 6: p }, holds, now: NOW }).upcoming.map((u) => u.number), [5]);
 }
 {
+  // A double premiere: E01 and E02 both on Nov 21, then one a week from E03.
+  const hold = { season: 1, until: '2026-11-21', weekly: true, premiere: 2 };
+  assert.deepEqual([1, 2, 3, 4, 5].map((n) => usEpisodeDay(hold, n)), ['2026-11-21', '2026-11-21', '2026-11-28', '2026-12-05', '2026-12-12']);
+  assert.equal(usEpisodeDay({ ...hold, premiere: undefined }, 2), '2026-11-28', 'no premiere is one at premiere');
+  // Stored only above 1, and kept through activeHolds and placement.
+  assert.deepEqual(activeHolds({ 6: hold, 7: { ...hold, premiere: 1 } }, NOW), { 6: hold, 7: { season: 1, until: '2026-11-21', weekly: true } });
+  const uk = wshow(6, { title: 'Secret Service', aired: 5, eps: range(1, 1, 3, daysAgo(2)) });
+  const p = { aired: 5, completed: 3, seasons: [{ number: 1, aired: 5, completed: 3, episodes: [1, 2, 3, 4, 5].map((n) => ({ number: n, completed: n <= 3 })) }], next_episode: { season: 1, number: 4 } };
+  const m = buildShowsModel({ watched: [uk], index: indexFrom([uk]), progress: { 6: p }, holds: { 6: hold }, now: NOW });
+  assert.equal(m.watching[0].next.number, 4, 'E04 was out Dec 5');
+  assert.deepEqual(m.watching[0].hold, { ...hold, next: { number: 5, day: '2026-12-12' } });
+  // Validation: 1..MAX, weekly only.
+  const ok = (b) => validateHold({ show: 6, season: 1, until: '2026-11-21', weekly: true, ...b }, NOW);
+  assert.equal(ok({ premiere: 2 }), null);
+  assert.equal(ok({ premiere: MAX_PREMIERE_EPISODES }), null);
+  assert.ok(ok({ premiere: 0 }));
+  assert.ok(ok({ premiere: MAX_PREMIERE_EPISODES + 1 }));
+  assert.ok(ok({ premiere: 1.5 }));
+  assert.match(validateHold({ show: 6, season: 1, until: '2027-01-15', premiere: 2 }, NOW), /weekly/);
+}
+{
   // Weekly validation: a past premiere is fine, within a year.
   assert.equal(validateHold({ show: 6, season: 1, until: '2026-11-21', weekly: true }, NOW), null);
   assert.equal(validateHold({ show: 6, season: 1, until: '2027-01-15', weekly: true }, NOW), null, 'a future premiere too');
@@ -1432,6 +1453,10 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   const w = await setHold({ ...t.ctx, show: 1, season: 1, until: '2026-11-21', weekly: true });
   assert.deepEqual(await t.kv.get(HOLDS_KEY), { 1: { season: 1, until: '2026-11-21', weekly: true } });
   assert.equal(w.hold.weekly, true);
+  await setHold({ ...t.ctx, show: 1, season: 1, until: '2026-11-21', weekly: true, premiere: 2 });
+  assert.deepEqual(await t.kv.get(HOLDS_KEY), { 1: { season: 1, until: '2026-11-21', weekly: true, premiere: 2 } });
+  await setHold({ ...t.ctx, show: 1, season: 1, until: '2026-11-21', weekly: true, premiere: 1 });
+  assert.deepEqual(await t.kv.get(HOLDS_KEY), { 1: { season: 1, until: '2026-11-21', weekly: true } }, '1 is not stored');
 }
 
 {
