@@ -31,7 +31,7 @@
 
 		The Shows tab is public: one `action: 'shows'` call answers the whole
 		model (the only tvtrakt action api/fam.js answers logged out, and then
-		from its cache only), built
+		never a forced rebuild), built
 		server-side and cached ten minutes (api/_lib/tvshows.mjs, whose header
 		has the rules: what counts as Watching, Stalled, Caught up, Finished;
 		why bulk-add days are left out of History; posters from TMDB). The header's refresh

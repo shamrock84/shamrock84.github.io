@@ -417,9 +417,10 @@ async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
 
 // myTV → Trakt (api/_lib/trakt.mjs). POST only; the store holds the link (no
 // store, no Trakt). Login-gated like the Hardcover calls, except `shows`, the
-// Shows tab's read: myTV is public, so anyone gets the model, but only from
-// the cache unless logged in (a logged-out `refresh` is ignored), and every
-// other action (writes, search, the link, raw `get`) still needs the login.
+// Shows tab's read: myTV is public, so anyone gets the model. Logged out it
+// can't force a rebuild (`refresh` is ignored): the ten-minute cache answers,
+// and only an expired one is rebuilt. Every other action (writes, search, the
+// link, raw `get`) still needs the login.
 const TV_PUBLIC_ACTIONS = ['shows'];
 const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'anticipated-ignore', 'start-show', 'drop-show', 'restore-show', 'rate', 'hold', 'watchlist-clear-started', 'dropped-restore-watched', 'history-add', 'watchlist-add', 'drop'];
 async function handleTvTrakt(req, res, fetchFn) {
