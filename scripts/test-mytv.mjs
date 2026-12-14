@@ -1279,6 +1279,9 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.match(html, /const reviewRows = \(m\) => reviewView === 'rated' \? MyTV\.topRated\(m\) : m\.finished;/);
   assert.match(html, /review: reviewRows,/, 'the rating bar follows the view');
   assert.match(html, /if \(target === 'h-review'\) setReviewView\('finished'\);/);
+  // The last view survives a reload; only 'rated' is honoured from storage.
+  assert.match(html, /if \(localStorage\.getItem\(REVIEW_KEY\) === 'rated'\) reviewView = 'rated';/);
+  assert.match(html, /reviewView = view;\n\t\ttry \{ localStorage\.setItem\(REVIEW_KEY, view\);/);
   assert.ok(!html.includes('review-pager') && !/PAGE_SIZE = \{[^}]*(finished|review)/.test(html), 'no pager for Review');
   assert.equal(T.ctDate(new Date(Date.UTC(2027, 0, 1, 3)).toISOString()), '12/31/26', 'the tile date is the CT date');
   const books = readFileSync(new URL('../mybooks.html', import.meta.url), 'utf8');

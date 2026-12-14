@@ -2443,13 +2443,17 @@ var MyTV = (function () {
 	}
 	const STRIPS = ['review', 'anticipated', 'popular'];
 	// Review is one card over two lists, switched by its toggle: Finished
-	// (the model's `finished`) or Top rated (MyTV.topRated). Not kept across
-	// reloads; it opens on Finished. Switching closes an open rating bar.
+	// (the model's `finished`) or Top rated (MyTV.topRated). The last view is
+	// kept in this browser (REVIEW_KEY, like the tab); anything else stored
+	// opens on Finished. Switching closes an open rating bar.
+	const REVIEW_KEY = 'tvReviewView';
 	let reviewView = 'finished';
+	try { if (localStorage.getItem(REVIEW_KEY) === 'rated') reviewView = 'rated'; } catch (e) { /* opens on Finished */ }
 	const reviewRows = (m) => reviewView === 'rated' ? MyTV.topRated(m) : m.finished;
 	function setReviewView(view) {
 		if (view === reviewView) return;
 		reviewView = view;
+		try { localStorage.setItem(REVIEW_KEY, view); } catch (e) { /* the view still switches */ }
 		if (rating && rating.strip === 'review') rating = null;
 		if (shows) renderShows();
 	}
