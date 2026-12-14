@@ -433,8 +433,9 @@
 		.tab-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 		.tab-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 		/* Review's Finished / Top rated switch: two small pills, the tabs' look,
-		   between the heading and the count (setReviewView). */
-		.review-toggle { display: inline-flex; gap: 0.3rem; margin-right: auto; }
+		   at the right of the head, the count just before it (setReviewView). */
+		#review-note { margin-left: auto; }
+		.review-toggle { display: inline-flex; gap: 0.3rem; }
 		.review-btn {
 			border: 1px solid var(--border); background: var(--card-bg); color: var(--muted);
 			padding: 0.2rem 0.7rem; border-radius: 999px; font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer;
@@ -626,11 +627,11 @@
 			<section class="card" aria-labelledby="h-review">
 				<div class="card-head">
 					<h2 class="card-heading" id="h-review">Review</h2>
+					<span class="card-note" id="review-note"></span>
 					<div class="review-toggle" role="group" aria-label="Show in Review">
 						<button type="button" class="review-btn active" data-review="finished" aria-pressed="true">Finished</button>
 						<button type="button" class="review-btn" data-review="rated" aria-pressed="false">Top rated</button>
 					</div>
-					<span class="card-note" id="review-note"></span>
 				</div>
 				<div class="strip-wrap">
 					<button type="button" class="strip-btn" data-strip="review" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
