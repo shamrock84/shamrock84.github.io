@@ -442,6 +442,8 @@
 		}
 		.view-btn:hover:not(.active) { color: var(--accent); border-color: var(--accent); }
 		.view-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; cursor: default; }
+		/* A sort toggle's chosen button flips its order (↓/↑, cardReverse). */
+		.view-btn.active.reversible { cursor: pointer; }
 		.view-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 		.status-bar { position: sticky; bottom: 0; background: var(--bg); padding: 0.2rem 0; }
@@ -856,11 +858,14 @@ var MyTV = (function () {
 			return b.rating - a.rating || (b.lastWatched || '').localeCompare(a.lastWatched || '') || a.title.localeCompare(b.title);
 		});
 	}
-	// Did not finish: best rating first, unrated last; ties keep the server's
-	// order (last watched first). A copy: the model's list is left as is.
-	function byRating(rows) {
+	// Did not finish: best rating first (worstFirst: worst first), unrated
+	// last either way; ties keep the server's order (last watched first). A
+	// copy: the model's list is left as is.
+	function byRating(rows, worstFirst) {
 		return (rows || []).map(function (r, i) { return { r: r, i: i }; }).sort(function (a, b) {
-			return (b.r.rating || 0) - (a.r.rating || 0) || a.i - b.i;
+			var x = a.r.rating || 0, y = b.r.rating || 0;
+			if (!x !== !y) return x ? -1 : 1;
+			return (worstFirst ? x - y : y - x) || a.i - b.i;
 		}).map(function (x) { return x.r; });
 	}
 	function timeAgo(iso, now) {
@@ -2463,27 +2468,42 @@ var MyTV = (function () {
 	// card's last view is kept in this browser (its `key`, like the tab);
 	// with nothing (or anything else) stored it opens on `start`, else its
 	// first view. Switching closes that card's open rating bar and returns a
-	// paged card to its first page.
+	// paged card to its first page. A card with `orders` sorts rather than
+	// switches lists: clicking its chosen button again reverses that order
+	// (cardReverse, kept under `${key}:reverse`; ↓ as named, ↑ reversed,
+	// `orders` naming each in the button's title); a new view starts unreversed.
 	const CARD_VIEWS = {
 		review: { key: 'tvReviewView', views: ['finished', 'rated'] },
 		discover: { key: 'tvDiscoverView', views: ['anticipated', 'popular'] },
-		dropped: { key: 'tvDroppedView', views: ['recent', 'rating'], start: 'rating' },
+		dropped: { key: 'tvDroppedView', views: ['recent', 'rating'], start: 'rating', orders: { recent: ['Most recent first', 'Oldest first'], rating: ['Best first', 'Worst first'] } },
 	};
-	const cardView = {};
-	for (const [card, { key, views, start }] of Object.entries(CARD_VIEWS)) {
+	const cardView = {}, cardReverse = {};
+	for (const [card, { key, views, start, orders }] of Object.entries(CARD_VIEWS)) {
 		cardView[card] = start || views[0];
-		try { const saved = localStorage.getItem(key); if (views.includes(saved)) cardView[card] = saved; } catch (e) { /* opens on the first view */ }
+		cardReverse[card] = false;
+		try {
+			const saved = localStorage.getItem(key); if (views.includes(saved)) cardView[card] = saved;
+			if (orders) cardReverse[card] = localStorage.getItem(`${key}:reverse`) === '1';
+		} catch (e) { /* opens on the first view */ }
 	}
 	const reviewRows = (m) => cardView.review === 'rated' ? MyTV.topRated(m) : m.finished;
 	function setCardView(card, view) {
-		if (view === cardView[card] || !CARD_VIEWS[card].views.includes(view)) return;
+		const def = CARD_VIEWS[card];
+		if (!def.views.includes(view) || (view === cardView[card] && !def.orders)) return;
+		cardReverse[card] = view === cardView[card] ? !cardReverse[card] : false;
 		cardView[card] = view;
-		try { localStorage.setItem(CARD_VIEWS[card].key, view); } catch (e) { /* the view still switches */ }
+		try {
+			localStorage.setItem(def.key, view);
+			if (def.orders) localStorage.setItem(`${def.key}:reverse`, cardReverse[card] ? '1' : '0');
+		} catch (e) { /* the view still switches */ }
 		if (rating && rating.strip === card) rating = null;
 		if (card in showsPage) showsPage[card] = 0;
 		if (shows) renderShows();
 	}
-	document.querySelectorAll('.view-btn').forEach((btn) => btn.addEventListener('click', () => setCardView(btn.getAttribute('data-card'), btn.getAttribute('data-view'))));
+	document.querySelectorAll('.view-btn').forEach((btn) => {
+		btn.dataset.label = btn.textContent;
+		btn.addEventListener('click', () => setCardView(btn.getAttribute('data-card'), btn.getAttribute('data-view')));
+	});
 	// Every card with a rating bar, and the rows it holds.
 	const RATE_HOME = {
 		review: reviewRows,
@@ -2809,9 +2829,18 @@ var MyTV = (function () {
 		// is every show you've rated, from any card, highest first
 		// (MyTV.topRated), same tiles. The toggles pick which (cardView).
 		document.querySelectorAll('.view-btn').forEach((btn) => {
-			const on = btn.getAttribute('data-view') === cardView[btn.getAttribute('data-card')];
+			const card = btn.getAttribute('data-card'), view = btn.getAttribute('data-view');
+			const on = view === cardView[card];
 			btn.classList.toggle('active', on);
 			btn.setAttribute('aria-pressed', String(on));
+			const orders = CARD_VIEWS[card].orders;
+			if (!orders) return;
+			// A sort toggle: the chosen button says which way (↓ as named, ↑
+			// reversed), and its title what a click does.
+			const rev = on && cardReverse[card];
+			btn.classList.toggle('reversible', on);
+			btn.textContent = on ? `${btn.dataset.label} ${rev ? '↑' : '↓'}` : btn.dataset.label;
+			btn.title = on ? `${orders[view][rev ? 1 : 0]}. Click for ${orders[view][rev ? 0 : 1].toLowerCase()}.` : orders[view][0];
 		});
 		fillStrip('review', reviewRows(shows), cardView.review === 'rated' ? 'No rated shows yet. Rate one from its stars.' : 'No finished shows yet.');
 		// Discover: Trakt's public Anticipated or Popular chart in its order
@@ -2832,7 +2861,10 @@ var MyTV = (function () {
 
 		// Did not finish, by its toggle: Recent is the server's order (last
 		// watched first); Rating is best first, unrated last (MyTV.byRating).
-		fillPaged('dropped', cardView.dropped === 'recent' ? shows.dropped : MyTV.byRating(shows.dropped), (r) => plainRow(r, now, '', restoreButton(r), [starsLine(r, 'dropped', true)]));
+		// Reversed (the chosen button clicked again): oldest first, or worst
+		// first with unrated still last.
+		const droppedRows = cardView.dropped === 'recent' ? (cardReverse.dropped ? [...shows.dropped].reverse() : shows.dropped) : MyTV.byRating(shows.dropped, cardReverse.dropped);
+		fillPaged('dropped', droppedRows, (r) => plainRow(r, now, '', restoreButton(r), [starsLine(r, 'dropped', true)]));
 		emptyNote(document.getElementById('dropped'), 'No shows you didn\'t finish.');
 		document.getElementById('dropped-note').textContent = shows.dropped.length ? MyTV.plural(shows.dropped.length, 'show') : '';
 	}
