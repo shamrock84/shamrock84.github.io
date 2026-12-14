@@ -849,6 +849,13 @@ var MyTV = (function () {
 			return b.rating - a.rating || (b.lastWatched || '').localeCompare(a.lastWatched || '') || a.title.localeCompare(b.title);
 		});
 	}
+	// Did not finish: best rating first, unrated last; ties keep the server's
+	// order (last watched first). A copy: the model's list is left as is.
+	function byRating(rows) {
+		return (rows || []).map(function (r, i) { return { r: r, i: i }; }).sort(function (a, b) {
+			return (b.r.rating || 0) - (a.r.rating || 0) || a.i - b.i;
+		}).map(function (x) { return x.r; });
+	}
 	function timeAgo(iso, now) {
 		var t = Date.parse(iso);
 		if (!iso || isNaN(t)) return '';
@@ -962,7 +969,7 @@ var MyTV = (function () {
 	}
 
 	return { parseCsv: parseCsv, watchedKeys: watchedKeys, planImport: planImport, chunks: chunks, backupFrom: backupFrom, BACKUP_FILES: BACKUP_FILES, hasMorePages: hasMorePages, pagedPath: pagedPath, notFoundNames: notFoundNames,
-		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, ctDate: ctDate, flag: flag, countryName: countryName, abroad: abroad, holdDate: holdDate, stars: stars, topRated: topRated, chartRows: chartRows, TIME_ZONE: TIME_ZONE };
+		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, ctDate: ctDate, flag: flag, countryName: countryName, abroad: abroad, holdDate: holdDate, stars: stars, topRated: topRated, byRating: byRating, chartRows: chartRows, TIME_ZONE: TIME_ZONE };
 })();
 </script>
 
@@ -2811,7 +2818,8 @@ var MyTV = (function () {
 		emptyNote(document.getElementById('watchlist'), 'Nothing you want to watch yet.');
 		document.getElementById('watchlist-note').textContent = shows.watchlist.length ? MyTV.plural(shows.watchlist.length, 'show') : '';
 
-		fillPaged('dropped', shows.dropped, (r) => plainRow(r, now, '', restoreButton(r), [starsLine(r, 'dropped', true)]));
+		// Did not finish: best rating first, unrated last (MyTV.byRating).
+		fillPaged('dropped', MyTV.byRating(shows.dropped), (r) => plainRow(r, now, '', restoreButton(r), [starsLine(r, 'dropped', true)]));
 		emptyNote(document.getElementById('dropped'), 'No shows you didn\'t finish.');
 		document.getElementById('dropped-note').textContent = shows.dropped.length ? MyTV.plural(shows.dropped.length, 'show') : '';
 	}
