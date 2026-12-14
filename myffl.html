@@ -10847,9 +10847,13 @@
 				if (state !== 'pre' && state !== 'in') continue;
 				// The live player carries its own provider's designation (the sync's
 				// roster join only knows players I roster), and one with points on
-				// the board is playing whatever a stale report says.
-				const own = p.injuryStatus && !p.points ? p.injuryStatus : null;
-				const joined = designations ? designations.get(normalizeName(p.name) || p.name) : null;
+				// the board is playing whatever a stale report says — his own feed's
+				// or another league's: three MFL leagues still said SUSP for Josh
+				// Jacobs while he scored in the SNF game (Dec 13, 2026), which
+				// dropped him and named only a bench player in the summary.
+				const scoring = !!p.points;
+				const own = p.injuryStatus && !scoring ? p.injuryStatus : null;
+				const joined = designations && !scoring ? designations.get(normalizeName(p.name) || p.name) : null;
 				const status = joined && own ? (injurySeverityRank(joined) >= injurySeverityRank(own) ? joined : own) : joined || own;
 				if (status && mondayIsOutDesignation(status)) continue;
 				out.push(status ? { ...p, injury: status } : p);

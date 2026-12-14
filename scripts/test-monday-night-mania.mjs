@@ -397,6 +397,15 @@ const games = { MIA: st('pre'), NYJ: st('in'), KC: st('post') };
 	const rr = ctx.computeMondayNightMania([elsewhere, other], games).live.find((x) => x.league.id === '5');
 	assert.equal(rr.myLeft.length, 0);
 	assert.deepEqual(plain(rr.oppLeft.map((x) => x.name)), ['Opp Guy']);
+	// ...unless he already has points: then he is playing, whatever another
+	// league's stale feed says (MFL's SUSP on Josh Jacobs mid-SNF).
+	const scored = lg('7', '100.00', '90.00', [pl('a', 'Done Guy', 'KC', 20)], [pl('j', 'Josh Jacobs', 'NYJ', 11.3)]);
+	scored.players = [];
+	const susp = lg('8', '1.00', '1.00', [], []);
+	susp.players = [rp('Josh Jacobs', 'SUSP')];
+	const sj = ctx.computeMondayNightMania([scored, susp], games).live.find((x) => x.league.id === '7');
+	assert.deepEqual(plain(sj.oppLeft.map((x) => x.name)), ['Josh Jacobs'], 'points on the board beat another league\'s SUSP');
+	assert.equal(sj.oppLeft[0].injury, undefined, 'and no stale badge either');
 	const d = lg('4', '90.00', '100.00', [pl('a', 'DJ Moore', 'MIA', null)], [pl('c', 'Opp Guy', 'NYJ', 5)]);
 	d.players = [rp('DJ Moore', 'D')];
 	assert.equal(ctx.computeMondayNightMania([d], games).live[0].myLeft.length, 1);
