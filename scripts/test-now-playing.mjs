@@ -379,7 +379,10 @@ function league(id, franchiseId, myPlayers, opponentPlayers = [], type = 'dynast
 		for (const tm of l.scoring.teams) { delete tm.players; tm.minutesRemaining = 0; }
 		return l;
 	};
-	const TUESDAY_NOW = new Date(2026, 10, 24, 18, 0, 0);
+	// A Tuesday years before any fixture game above, which sit days either
+	// side of the real clock: a fixed 2026 date collided with OLD (t - 20
+	// days) on Dec 14, 2026, read as "a game today" and showed Loading.
+	const TUESDAY_NOW = new Date(2020, 10, 24, 18, 0, 0);
 	const text = fullText(ctx.renderNowPlayingCard([mk('a', 11), mk('b', 11), mk('c', 12)], TUESDAY_NOW));
 	assert.match(text, /Week 12 byes: MIN/, 'footnote on page load, from the schedules');
 	vm.runInContext('gameStatesAttempted = true;', ctx);
