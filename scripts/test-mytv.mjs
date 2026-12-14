@@ -1179,7 +1179,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.ok(actions.includes("'restore-show'"));
   for (const raw of ['undrop', 'history-remove', 'watchlist-remove']) assert.ok(!actions.includes(`'${raw}'`), `${raw} is not callable raw`);
   // The page: Restore on Dropped rows, stop only on Watching rows, no Start button (tried and removed).
-  assert.ok(html.includes("fillPaged('dropped', MyTV.byRating(shows.dropped), (r) => plainRow(r, now, '', restoreButton(r), [starsLine(r, 'dropped', true)]));"));
+  assert.ok(html.includes("fillPaged('dropped', cardView.dropped === 'recent' ? shows.dropped : MyTV.byRating(shows.dropped), (r) => plainRow(r, now, '', restoreButton(r), [starsLine(r, 'dropped', true)]));"));
   assert.ok(/fillPaged\('watchlist', shows\.watchlist, \(r\) => plainRow\(r, now, .*, startButton\(r\)\)\);/.test(html), 'Start on Want to watch rows');
   assert.ok(actions.includes("'start-show'"));
   assert.equal((html.match(/[ (]stopButton\(\w+\)[\],)]/g) || []).length, 1, 'the stop button is on Watching only');
@@ -1279,7 +1279,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   // first is the default), so a renamed view can't leave a dead button.
   const toggles = {};
   for (const m of html.matchAll(/data-card="(\w+)" data-view="(\w+)"/g)) (toggles[m[1]] ||= []).push(m[2]);
-  assert.deepEqual(toggles, { review: ['finished', 'rated'], discover: ['anticipated', 'popular'] }, 'Review: Finished, Top rated; Discover: Anticipated, Popular');
+  assert.deepEqual(toggles, { review: ['finished', 'rated'], dropped: ['recent', 'rating'], discover: ['anticipated', 'popular'] }, 'Review: Finished, Top rated; Did not finish: Recent, Rating; Discover: Anticipated, Popular');
   assert.ok(html.includes("review: { key: 'tvReviewView', views: ['finished', 'rated'] },"));
   assert.ok(html.includes("discover: { key: 'tvDiscoverView', views: ['anticipated', 'popular'] },"));
   assert.match(html, /const reviewRows = \(m\) => cardView\.review === 'rated' \? MyTV\.topRated\(m\) : m\.finished;/);
@@ -1712,7 +1712,11 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.deepEqual([...T.byRating(dnf).map((r) => r.id)], [5, 3, 1, 4, 2]);
   assert.deepEqual(dnf.map((r) => r.id), [1, 2, 3, 4, 5], 'a copy');
   assert.equal(T.byRating(undefined).length, 0);
-  assert.match(html, /fillPaged\('dropped', MyTV\.byRating\(shows\.dropped\),/);
+  // Its toggle: Recent (the server's order) or Rating, opening on Rating.
+  assert.match(html, /fillPaged\('dropped', cardView\.dropped === 'recent' \? shows\.dropped : MyTV\.byRating\(shows\.dropped\),/);
+  assert.ok(html.includes("dropped: { key: 'tvDroppedView', views: ['recent', 'rating'], start: 'rating' },"));
+  assert.match(html, /cardView\[card\] = start \|\| views\[0\];/);
+  assert.match(html, /if \(card in showsPage\) showsPage\[card\] = 0;/, 'a switch goes back to page 1');
   assert.match(html, /if \(inRow && !r\.rating && !isLoggedIn\(\)\) return null;/);
 }
 
