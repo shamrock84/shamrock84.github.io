@@ -5,12 +5,8 @@
 // picture takes ~15 Trakt reads plus one progress read per show in progress,
 // and each page→server hop is its own Vercel invocation. Here they run
 // server-side, a few at a time, and the answer is a compact model the page
-// only draws. It is cached in the store for CACHE_SECONDS, and after that
-// the last model built (SHOWS_LAST_KEY) is served while it is younger than
-// LAST_MAX_AGE_SECONDS (savedModel), so a page load costs one or two store
-// reads and no Trakt. cron-job.org rebuilds it hourly (api/fam.js
-// `resource=tvrefresh`); `refresh: true` (the page's refresh button) rebuilds
-// now.
+// only draws. It is cached in the store for CACHE_SECONDS (`refresh: true`
+// skips the cache), so most page loads cost one store read and no Trakt.
 //
 // What is read (all paged: Trakt pages sync lists even unasked, 100 a page,
 // probe-trakt.mjs RUN 2):
@@ -71,12 +67,6 @@ export function ctDay(t) { return ymdFormat.format(new Date(t)); }
 const ctYear = (t) => Number(ctDay(t).slice(0, 4));
 export const CALENDAR_DAYS = 16;
 export const CACHE_SECONDS = 10 * 60;
-// How old the last model may be and still be served, or patched by a write,
-// once the cache has expired. Past it the hourly rebuild has missed a run
-// (cron-job.org down, a Trakt failure), so a logged-in load rebuilds rather
-// than sit on old data with nothing but "updated X ago" to say so. Two hours
-// leaves room for one missed run.
-export const LAST_MAX_AGE_SECONDS = 2 * 60 * 60;
 export const RECENT_DAYS = 365;
 export const MAX_PROGRESS = 60;
 export const BULK_DAY = 150;
@@ -544,23 +534,10 @@ function memoKv(kv) {
   };
 }
 
-// The model to serve or patch without reading Trakt: the cache while it
-// lasts, else the last model built while younger than LAST_MAX_AGE_SECONDS,
-// else null (the caller rebuilds). Patching the last model is safe: a write
-// re-reads what it changes (the show's progress, its history id), and
-// savePatched keeps its builtAt, so it still ages out.
-export async function savedModel(kv, now) {
-  const cached = await kv.get(SHOWS_CACHE_KEY);
-  if (cached && cached.builtAt) return cached;
-  const last = await kv.get(SHOWS_LAST_KEY).catch(() => null);
-  if (last && last.builtAt && now - Date.parse(last.builtAt) < LAST_MAX_AGE_SECONDS * 1000) return last;
-  return null;
-}
-
 export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = false, now = Date.now() }) {
   if (!refresh) {
-    const saved = await savedModel(kv, now);
-    if (saved) return { ...saved, cached: true };
+    const cached = await kv.get(SHOWS_CACHE_KEY);
+    if (cached && cached.builtAt) return { ...cached, cached: true };
   }
   const ctx = { kv: memoKv(kv), fetchFn, clientId, now };
   // Settle the token first, alone: the reads below run side by side, and an
@@ -633,10 +610,8 @@ export async function publicShows({ kv }) {
 // ---- The watched button and its Undo --------------------------------------
 // markWatched records one episode as watched now, then patches the cached
 // model in place (the show's row and card, the totals, History) so the page
-// moves on to the next episode without the full read loadShows does. The
-// model is the cache or, once that expires, the last model built (savedModel);
-// with neither (or the last one too old) it rebuilds from Trakt after the
-// write instead.
+// moves on to the next episode without the full read loadShows does. With no
+// cached model (expired) it rebuilds from Trakt after the write instead.
 //
 // NEVER retried: an unanswered history-add may still have been recorded, and
 // a second one is a second play. A write that fails says so and leaves the
@@ -728,7 +703,7 @@ export async function markWatched({ kv, fetchFn, clientId, tmdbToken, show, seas
   const added = (answer.body && answer.body.added && answer.body.added.episodes) || 0;
   if (!added) throw Object.assign(new Error(`Trakt didn't add ${epName(season, number)} (it may not exist on Trakt).`), { status: 422 });
   // The write changed Trakt: whatever happens next, the old cache is wrong.
-  const cached = await savedModel(kv, now);
+  const cached = await kv.get(SHOWS_CACHE_KEY);
   await kv.del(SHOWS_CACHE_KEY).catch(() => {});
   // A show on the watchlist leaves it once started (the page sends `unlist`
   // for any ✓ on a listed show, search's ✓ S01E01 included). Best effort:
@@ -782,7 +757,7 @@ export async function unmarkWatched({ kv, fetchFn, clientId, tmdbToken, show, se
   const ctx = { kv: memoKv(kv), fetchFn, clientId, now, retryMs };
   const answer = await traktWrite({ ...ctx, action: 'history-remove', body: { ids: [historyId] } });
   const deleted = (answer.body && answer.body.deleted && answer.body.deleted.episodes) || 0;
-  const cached = await savedModel(kv, now);
+  const cached = await kv.get(SHOWS_CACHE_KEY);
   await kv.del(SHOWS_CACHE_KEY).catch(() => {});
   if (!deleted) throw Object.assign(new Error('Trakt had no such play to remove (already undone?). Refresh to see where things stand.'), { status: 409 });
   // If a load indexed the play meanwhile, take it out, or the index's total
@@ -826,8 +801,8 @@ export async function unmarkWatched({ kv, fetchFn, clientId, tmdbToken, show, se
 // ---- Ratings ---------------------------------------------------------------------
 // A show's rating is Trakt's whole number 1–10, shown as 0.5–5 stars; 0 clears
 // it (/sync/ratings/remove). Re-rating is the same add: Trakt keeps the
-// latest. The saved model is patched (the rating on every row of the show),
-// keeping its expiry (savedModel, savePatched); with none it is rebuilt.
+// latest. The cached model is patched (the rating on every row of the show),
+// keeping its expiry; with no cache it is rebuilt.
 export async function rateShow({ kv, fetchFn, clientId, tmdbToken, show, rating, now = Date.now() }) {
   if (!(Number.isInteger(show) && show > 0)) throw Object.assign(new Error('Nothing was sent to Trakt — show must be a Trakt id.'), { status: 400 });
   if (!(Number.isInteger(rating) && rating >= 0 && rating <= 10)) throw Object.assign(new Error('Nothing was sent to Trakt — rating must be 0 (clear) to 10.'), { status: 400 });
@@ -838,7 +813,7 @@ export async function rateShow({ kv, fetchFn, clientId, tmdbToken, show, rating,
   const b = answer.body || {};
   const nf = (b.not_found && b.not_found.shows) || [];
   if (rating && nf.length) throw Object.assign(new Error('Trakt didn\'t rate it (it may not know that show).'), { status: 422 });
-  const cached = await savedModel(kv, now);
+  const cached = await kv.get(SHOWS_CACHE_KEY);
   if (!cached || !cached.builtAt) {
     await kv.del(SHOWS_CACHE_KEY).catch(() => {});
     return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), rating };
@@ -906,7 +881,7 @@ const CHARTS = ['anticipated', 'popular'];
 export const ANTICIPATED_SKIP_GENRES = ['anime'];
 export async function ignoreAnticipated({ kv, fetchFn, clientId, tmdbToken, show, ignore = true, now = Date.now() }) {
   if (!(Number.isInteger(show) && show > 0)) throw Object.assign(new Error('Not saved — show must be a Trakt id.'), { status: 400 });
-  const cached = await savedModel(kv, now).catch(() => null);
+  const cached = await kv.get(SHOWS_CACHE_KEY).catch(() => null);
   const rows = cached ? CHARTS.flatMap((k) => (Array.isArray(cached[k]) ? cached[k] : [])) : [];
   // Read strictly: a failed read must not save a list holding only this show.
   const ignored = (await kv.get(ANTICIPATED_IGNORED_KEY)) || {};
@@ -970,7 +945,7 @@ export const STARTED_KEY = 'tv:started';
 export async function startShow({ kv, fetchFn, clientId, tmdbToken, show, now = Date.now() }) {
   validShow(show);
   const ctx = { kv: memoKv(kv), fetchFn, clientId, now };
-  const cached = await savedModel(kv, now);
+  const cached = await kv.get(SHOWS_CACHE_KEY);
   let listed = cached && cached.builtAt ? (cached.watchlist || []).find((r) => r.id === show) : null;
   if (!listed) {
     const r = await traktGet({ ...ctx, path: `/shows/${show}?extended=full,images` });
@@ -1012,14 +987,14 @@ export async function dropShow({ kv, fetchFn, clientId, tmdbToken, show, now = D
   const ctx = { kv: memoKv(kv), fetchFn, clientId, now };
   const answer = await traktWrite({ ...ctx, action: 'drop', body: { shows: [{ ids: { trakt: show } }] } });
   if (!countOf(answer.body, 'added') && !countOf(answer.body, 'existing')) throw Object.assign(new Error('Trakt didn\'t move it (it may not know that show).'), { status: 422 });
-  const before = await savedModel(kv, now).catch(() => null);
+  const before = await kv.get(SHOWS_CACHE_KEY).catch(() => null);
   const known = before && before.builtAt ? findRow(before, show) : null;
   await notePendingHidden(kv, show, true, known && known.row, now);
   // A started show stops being started (or Restore would put it back in Watching
   // rather than Want to watch).
   const started = await kv.get(STARTED_KEY).catch(() => null);
   if (started && started[show]) { delete started[show]; await kv.set(STARTED_KEY, started).catch(() => {}); }
-  const cached = await savedModel(kv, now);
+  const cached = await kv.get(SHOWS_CACHE_KEY);
   const found = cached && cached.builtAt ? findRow(cached, show) : null;
   if (!found) {
     await kv.del(SHOWS_CACHE_KEY).catch(() => {});
@@ -1043,7 +1018,7 @@ export async function dropShow({ kv, fetchFn, clientId, tmdbToken, show, now = D
 export async function restoreShow({ kv, fetchFn, clientId, tmdbToken, show, now = Date.now() }) {
   validShow(show);
   const ctx = { kv: memoKv(kv), fetchFn, clientId, now };
-  const cached = await savedModel(kv, now);
+  const cached = await kv.get(SHOWS_CACHE_KEY);
   const found = cached && cached.builtAt ? findRow(cached, show) : null;
   await traktWrite({ ...ctx, action: 'undrop', body: { shows: [{ ids: { trakt: show } }] } });
   await notePendingHidden(kv, show, false, null, now);
@@ -1219,7 +1194,7 @@ export async function addToWatchlist({ kv, fetchFn, clientId, tmdbToken, show, n
   const added = (b.added && b.added.shows) || 0;
   const existing = (b.existing && b.existing.shows) || 0;
   if (!added && !existing) throw Object.assign(new Error('Trakt didn\'t add it (it may not know that show).'), { status: 422 });
-  const cached = await savedModel(kv, now);
+  const cached = await kv.get(SHOWS_CACHE_KEY);
   if (!cached || !cached.builtAt) {
     await kv.del(SHOWS_CACHE_KEY).catch(() => {});
     return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), added: !!added };
