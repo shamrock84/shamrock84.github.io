@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE } from '../api/_lib/tvshows.mjs';
+import { sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -1344,6 +1344,66 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.equal(holdProgress(null, holds[5]), null);
 }
 {
+  // A weekly US run (Secret Service-like): all 5 aired in the UK, the US
+  // premiere Nov 21 (past), one a week, so E04 is Dec 12 and E05 Dec 19.
+  // NOW is 2026-12-10 CT: E01–E03 are out in the US, E04 and E05 wait.
+  const uk = wshow(6, { title: 'Secret Service', aired: 5, eps: range(1, 1, 3, daysAgo(2)) });
+  uk.show.country = 'gb';
+  const eps = (done) => [1, 2, 3, 4, 5].map((n) => ({ number: n, completed: n <= done }));
+  const p = { aired: 5, completed: 3, seasons: [{ number: 1, aired: 5, completed: 3, episodes: eps(3) }], next_episode: { season: 1, number: 4, title: 'Four' } };
+  const hold = { season: 1, until: '2026-11-21', weekly: true };
+  assert.equal(usEpisodeDay(hold, 1), '2026-11-21');
+  assert.equal(usEpisodeDay(hold, 5), '2026-12-19');
+  const holds = { 6: hold };
+  const m = buildShowsModel({ watched: [uk], index: indexFrom([uk]), progress: { 6: p }, holds, now: NOW });
+  assert.equal(m.watching.length, 0, 'E04 is not out in the US: no ✓');
+  assert.equal(m.caughtUp.length, 1);
+  assert.equal(m.caughtUp[0].aired, 3);
+  assert.equal(m.caughtUp[0].watched, 3);
+  assert.deepEqual({ ...m.caughtUp[0].hold }, { season: 1, until: '2026-11-21', weekly: true, next: { number: 4, day: '2026-12-12' } });
+  // Airing soon: the US days in the window, as usDay rows (none from the UK calendar).
+  assert.deepEqual(m.upcoming.map((u) => [u.number, u.usDay]), [[4, '2026-12-12'], [5, '2026-12-19']]);
+  assert.equal(m.upcoming[0].firstAired, '2026-12-12T18:00:00.000Z');
+  assert.deepEqual(m.upcoming[0].hold, hold, 'the row carries its hold');
+  assert.equal(ctDay(m.upcoming[0].firstAired), '2026-12-12', 'sorts on its own CT day');
+  // On Dec 12 (CT) E04 is out: Watching with its ✓; E05 still waits.
+  const dec12 = Date.parse('2026-12-12T12:00:00Z');
+  const m12 = buildShowsModel({ watched: [uk], index: indexFrom([uk]), progress: { 6: p }, holds, now: dec12 });
+  assert.equal(m12.watching[0].next.number, 4);
+  assert.equal(m12.watching[0].aired, 4);
+  assert.equal(m12.watching[0].hold.next.number, 5);
+  // Once every episode is out in the US the hold drops off the row; an ended show is Finished.
+  const done = structuredClone(uk); done.show.status = 'ended';
+  const pAll = { ...p, completed: 5, seasons: [{ number: 1, aired: 5, completed: 5, episodes: eps(5) }], next_episode: null };
+  const mEnd = buildShowsModel({ watched: [done], index: indexFrom([done]), progress: { 6: pAll }, holds, now: Date.parse('2026-12-20T12:00:00Z') });
+  assert.equal(mEnd.finished.length, 1);
+  assert.equal(mEnd.finished[0].hold, undefined);
+  assert.deepEqual(Object.keys(activeHolds(holds, Date.parse('2026-12-20T12:00:00Z'))), ['6'], 'kept in store for a year');
+  assert.deepEqual(Object.keys(activeHolds(holds, Date.parse('2027-11-21T12:00:00Z'))), [], 'gone a year after the premiere');
+  // A later season waits while the weekly one runs; a UK calendar airing ahead of its US day is not "soon".
+  const p2 = { aired: 7, completed: 3, seasons: [{ number: 1, aired: 5, completed: 3, episodes: eps(3) }, { number: 2, aired: 2, completed: 0 }], next_episode: { season: 1, number: 4 } };
+  const hp = holdProgress(p2, hold, NOW);
+  assert.equal(hp.aired, 3);
+  assert.equal(hp.next_episode, null);
+  const cal = [{ first_aired: '2026-12-11T21:00:00.000Z', episode: { season: 2, number: 3 }, show: uk.show }];
+  assert.ok(!buildShowsModel({ watched: [uk], index: indexFrom([uk]), progress: { 6: p2 }, calendar: cal, holds, now: NOW }).upcoming.some((u) => u.season === 2));
+  // Without the episode list: episodes 1..aired, the completed ones the earliest.
+  const bare = { aired: 5, completed: 3, seasons: [{ number: 1, aired: 5, completed: 3 }], next_episode: { season: 1, number: 4 } };
+  assert.deepEqual([holdProgress(bare, hold, NOW).aired, holdProgress(bare, hold, NOW).completed], [3, 3]);
+  // A watched-early US episode is not in Airing soon.
+  const ahead = wshow(6, { title: 'Secret Service', aired: 5, eps: range(1, 1, 4, daysAgo(2)) }); ahead.show.country = 'gb';
+  assert.deepEqual(buildShowsModel({ watched: [ahead], index: indexFrom([ahead]), progress: { 6: p }, holds, now: NOW }).upcoming.map((u) => u.number), [5]);
+}
+{
+  // Weekly validation: a past premiere is fine, within a year.
+  assert.equal(validateHold({ show: 6, season: 1, until: '2026-11-21', weekly: true }, NOW), null);
+  assert.equal(validateHold({ show: 6, season: 1, until: '2027-01-15', weekly: true }, NOW), null, 'a future premiere too');
+  assert.match(validateHold({ show: 6, season: 1, until: '2026-11-21' }, NOW), /tick weekly/, 'a past date without weekly says what to do');
+  assert.ok(validateHold({ show: 6, season: 1, until: '2025-11-01', weekly: true }, NOW), 'over a year ago');
+  assert.ok(validateHold({ show: 6, season: 1, until: '2026-11-21', weekly: 'yes' }, NOW));
+  assert.equal(WEEKLY_HOLD_WEEKS, 52);
+}
+{
   // Validation.
   const ok = (b) => validateHold(b, NOW);
   assert.equal(ok({ show: 5, season: 2, until: '2027-01-15' }), null);
@@ -1369,6 +1429,9 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   await setHold({ ...t.ctx, show: 1, until: null });
   assert.deepEqual(await t.kv.get(HOLDS_KEY), {});
   await assert.rejects(setHold({ ...t.ctx, show: 1, season: 2, until: '2020-01-01' }), /Not saved/);
+  const w = await setHold({ ...t.ctx, show: 1, season: 1, until: '2026-11-21', weekly: true });
+  assert.deepEqual(await t.kv.get(HOLDS_KEY), { 1: { season: 1, until: '2026-11-21', weekly: true } });
+  assert.equal(w.hold.weekly, true);
 }
 
 {

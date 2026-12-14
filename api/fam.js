@@ -56,8 +56,9 @@
 // { action: 'rate', show, rating } a show's stars (Trakt's 1–10; 0 clears).
 // { action: 'anticipated-ignore', show, ignore? } is the Anticipated card's −
 // (ignore: false is its Undo); stored here, nothing goes to Trakt.
-// { action: 'hold', show, season, until } holds a non-US show's season until
-// its US date (until: null clears); stored here, nothing goes to Trakt.
+// { action: 'hold', show, season, until, weekly? } holds a non-US show's season
+// until its US date, or (weekly) one episode a week from its US premiere
+// (until: null clears); stored here, nothing goes to Trakt.
 // { action: 'dropped-restore-watched', dryRun? } un-drops every dropped show
 // with every aired episode watched (scripts/restore-watched-dropped.mjs);
 // it only lists them unless dryRun is false.
@@ -469,7 +470,7 @@ async function handleTvTrakt(req, res, fetchFn) {
     // A show's star rating, 1–10 on Trakt's scale, 0 to clear (tvshows.mjs rateShow).
     else if (action === 'rate') res.status(200).json(await rateShow({ ...ctx, show: req.body.show, rating: req.body.rating }));
     // A non-US show's US date (tvshows.mjs setHold); rebuilds the model.
-    else if (action === 'hold') res.status(200).json(await setHold({ ...ctx, show: req.body.show, season: req.body.season, until: req.body.until === null ? null : req.body.until }));
+    else if (action === 'hold') res.status(200).json(await setHold({ ...ctx, show: req.body.show, season: req.body.season, until: req.body.until === null ? null : req.body.until, weekly: req.body.weekly }));
     // Want to watch's Start: to Watching without a play (tvshows.mjs startShow).
     else if (action === 'start-show') res.status(200).json(await startShow({ ...ctx, show: req.body.show }));
     // Watching's stop button: to Did not finish (tvshows.mjs dropShow).

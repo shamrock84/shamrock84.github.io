@@ -113,24 +113,77 @@ function brief(show) {
 // later one count as not aired: no ✓, no Airing soon, the show waits under
 // Caught up (never Finished) with "US: <date>". From that day on the hold is
 // ignored (and dropped on the next save), so the whole season counts as aired.
+//
+// A weekly hold, { season, until, weekly: true }, is a US run one episode a
+// week: `until` is the US premiere (it may be past), and episode n of that
+// season reaches the US on until + 7(n−1) days (usEpisodeDay). Until its day
+// an episode counts as not aired, and so does every later season; Airing soon
+// lists the season's US days instead of its home ones. It stops mattering
+// once every known episode's US day has come (placeHeld then drops it from
+// the row), and is kept WEEKLY_HOLD_WEEKS from the premiere in case the home
+// broadcast adds episodes later. A US premiere of two episodes at once is not
+// modelled: the second counts a week late.
 export const HOLDS_KEY = 'tv:holds';
 export const MAX_HOLD_DAYS = 3 * 366;
+export const WEEKLY_HOLD_WEEKS = 52;
+function addDays(ymd, n) { return new Date(Date.parse(`${ymd}T12:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10); }
+export function usEpisodeDay(hold, number) { return addDays(hold.until, 7 * (number - 1)); }
 export function activeHolds(holds, now) {
   const today = ctDay(now), out = {};
   for (const [id, h] of Object.entries(holds || {})) {
-    if (h && Number.isInteger(h.season) && typeof h.until === 'string' && h.until > today) out[id] = { season: h.season, until: h.until };
+    if (!h || !Number.isInteger(h.season) || typeof h.until !== 'string') continue;
+    if (h.weekly === true) { if (addDays(h.until, 7 * WEEKLY_HOLD_WEEKS) > today) out[id] = { season: h.season, until: h.until, weekly: true }; }
+    else if (h.until > today) out[id] = { season: h.season, until: h.until };
   }
   return out;
 }
-// A progress read with the held seasons taken out: they count as not aired,
-// and a next episode in them is no next episode.
-export function holdProgress(p, hold) {
+// A progress read with the held episodes taken out: they count as not aired,
+// and a next episode among them is no next episode. A weekly hold's answer
+// also carries usNext, the first episode still waiting and its US day; with
+// none waiting the read comes back unchanged.
+export function holdProgress(p, hold, now = Date.now()) {
   if (!p || !hold) return p;
   // A progress read's seasons (the watched list has none; this one does).
-  const held = (Array.isArray(p.seasons) ? p.seasons : []).filter((x) => x && x.number >= hold.season);
-  const sum = (k) => held.reduce((n, x) => n + (Number(x[k]) || 0), 0);
-  const ne = p.next_episode && p.next_episode.season >= hold.season ? null : p.next_episode;
-  return { ...p, aired: Math.max(0, (Number(p.aired) || 0) - sum('aired')), completed: Math.max(0, (Number(p.completed) || 0) - sum('completed')), next_episode: ne };
+  const seasons = (Array.isArray(p.seasons) ? p.seasons : []).filter((x) => x && Number.isInteger(x.number));
+  const later = seasons.filter((x) => x.number > hold.season);
+  const sum = (list, k) => list.reduce((n, x) => n + (Number(x[k]) || 0), 0);
+  const total = (k) => Number(p[k]) || 0;
+  if (!hold.weekly) {
+    const held = seasons.filter((x) => x.number >= hold.season);
+    const ne = p.next_episode && p.next_episode.season >= hold.season ? null : p.next_episode;
+    return { ...p, aired: Math.max(0, total('aired') - sum(held, 'aired')), completed: Math.max(0, total('completed') - sum(held, 'completed')), next_episode: ne };
+  }
+  const today = ctDay(now);
+  const s = seasons.find((x) => x.number === hold.season);
+  if (!s) return p;
+  // Its aired episodes; Trakt lists each with `completed`. Without the list,
+  // episodes 1..aired, and the completed ones taken to be the earliest.
+  const listed = Array.isArray(s.episodes) && s.episodes.length;
+  const eps = listed ? s.episodes.filter((e) => e && Number.isInteger(e.number)) : Array.from({ length: Number(s.aired) || 0 }, (_, i) => ({ number: i + 1 }));
+  const waiting = eps.filter((e) => usEpisodeDay(hold, e.number) > today).sort((a, b) => a.number - b.number);
+  if (!waiting.length) return p;
+  const waitingDone = listed ? waiting.filter((e) => e.completed).length : Math.max(0, (Number(s.completed) || 0) - (eps.length - waiting.length));
+  const ne = p.next_episode;
+  const nextHeld = ne && (ne.season > hold.season || (ne.season === hold.season && usEpisodeDay(hold, ne.number) > today));
+  return {
+    ...p,
+    aired: Math.max(0, total('aired') - waiting.length - sum(later, 'aired')),
+    completed: Math.max(0, total('completed') - waitingDone - sum(later, 'completed')),
+    next_episode: nextHeld ? null : ne,
+    usNext: { season: hold.season, number: waiting[0].number, day: usEpisodeDay(hold, waiting[0].number) },
+  };
+}
+// Place a show under its hold (if any): the row carries the hold while it
+// still holds something back (a weekly one's with `next`, the next US
+// episode), and is placed from the held progress read.
+export function placeHeld(row, p, hold, now) {
+  const r = { ...row };
+  delete r.hold;
+  const h = hold ? { season: hold.season, until: hold.until, ...(hold.weekly ? { weekly: true } : {}) } : null;
+  const hp = holdProgress(p, h, now);
+  if (h && (!h.weekly || !p)) r.hold = h;
+  else if (h && hp.usNext) r.hold = { ...h, next: { number: hp.usNext.number, day: hp.usNext.day } };
+  return placeShow(r, hp, now);
 }
 
 // ---- The history index ------------------------------------------------------
@@ -324,6 +377,7 @@ export function sortWatchlist(rows, now) {
 
 export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], anticipated = [], popular = [], ignoredAnticipated = {}, progress = {}, index = emptyIndex(), ratings = [], holds = {}, started = {}, now = Date.now() }) {
   const held = activeHolds(holds, now);
+  const heldShows = []; // weekly holds, for their US days in Airing soon
   const droppedIds = new Set(dropped.map(idOf).filter(Boolean));
   const out = { watching: [], stalled: [], caughtUp: [], finished: [], dropped: [], watchlist: [], upcoming: [], anticipated: [], popular: [], history: null, stats: null, builtAt: new Date(now).toISOString() };
   for (const item of watched) {
@@ -332,9 +386,9 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
     if (!id) continue;
     const row = { ...brief(show), watched: regularCount(index, id), aired: Number(show.aired_episodes) || 0, status: show.status || null, lastWatched: item.last_watched_at || null };
     if (droppedIds.has(id)) { out.dropped.push(row); continue; }
-    if (held[id]) row.hold = held[id];
     if (started[id]) row.startedAt = started[id].at;
-    const placed = placeShow(row, holdProgress(progress[id], held[id]), now);
+    if (held[id] && held[id].weekly) heldShows.push({ show, p: progress[id], hold: held[id] });
+    const placed = placeHeld(row, progress[id], held[id], now);
     out[placed.list].push(placed.row);
   }
   // Started shows with no play yet: Watching, next episode from their progress read.
@@ -343,8 +397,7 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
     const id = Number(key);
     if (!st || inWatched.has(id) || droppedIds.has(id)) continue;
     const row = { ...st.row, id, watched: 0, lastWatched: null, startedAt: st.at };
-    if (held[id]) row.hold = held[id];
-    const placed = placeShow(row, holdProgress(progress[id], held[id]), now);
+    const placed = placeHeld(row, progress[id], held[id], now);
     out[placed.list].push(placed.row);
   }
   // Dropped shows never watched (Archive-only) still belong on Dropped.
@@ -368,11 +421,29 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
     if (!id || droppedIds.has(id) || !c.episode) continue;
     // A held season airs abroad before its US date: not "soon" for you.
     const h = held[id];
-    if (h && c.episode.season >= h.season && ctDay(c.first_aired) < h.until) continue;
+    if (h && !h.weekly && c.episode.season >= h.season && ctDay(c.first_aired) < h.until) continue;
+    if (h && h.weekly && (c.episode.season > h.season || (c.episode.season === h.season && ctDay(c.first_aired) < usEpisodeDay(h, c.episode.number)))) continue;
     // Watched early (Airing soon's ✓, before it aired): not "soon" any more.
     const seen = index.shows && index.shows[id];
     if (seen && seen.e && seen.e[`${c.episode.season}.${c.episode.number}`] > 0) continue;
     out.upcoming.push({ ...brief(c.show), firstAired: c.first_aired, season: c.episode.season, number: c.episode.number, episodeTitle: c.episode.title || null });
+  }
+  // A weekly hold's US days instead, from its progress read (its episodes
+  // aired abroad): today through the calendar's window. No time of day,
+  // so usDay marks them; firstAired is that CT day's midday for sorting. Each
+  // carries its hold, so the row reads "US: weekly from …", not "Set US date".
+  const lastDay = ctDay(now + (CALENDAR_DAYS - 1) * DAY_MS);
+  for (const { show, p, hold } of heldShows) {
+    const s = p && Array.isArray(p.seasons) ? p.seasons.find((x) => x && x.number === hold.season) : null;
+    if (!s) continue;
+    const nums = Array.isArray(s.episodes) && s.episodes.length ? s.episodes.map((e) => e && e.number).filter(Number.isInteger) : Array.from({ length: Number(s.aired) || 0 }, (_, i) => i + 1);
+    const seen = index.shows && index.shows[show.ids.trakt];
+    for (const n of nums) {
+      const day = usEpisodeDay(hold, n);
+      if (day < ctDay(now) || day > lastDay) continue;
+      if (seen && seen.e && seen.e[`${hold.season}.${n}`] > 0) continue;
+      out.upcoming.push({ ...brief(show), firstAired: `${day}T18:00:00.000Z`, usDay: day, season: hold.season, number: n, episodeTitle: null, hold });
+    }
   }
   out.upcoming.sort((a, b) => (a.firstAired || '').localeCompare(b.firstAired || ''));
 
@@ -567,7 +638,7 @@ function countThisYear(model, now, delta) {
 // Re-place one show from a progress read (or the fallback) and keep its card sorted.
 function replace(model, found, row, p, now) {
   model[found.list].splice(found.index, 1);
-  const placed = placeShow(row, holdProgress(p, row.hold), now);
+  const placed = placeHeld(row, p, row.hold, now);
   const list = model[placed.list];
   const key = (r) => r.lastWatched || r.startedAt || '';
   const at = list.findIndex((r) => key(r) < key(placed.row));
@@ -729,11 +800,13 @@ export async function rateShow({ kv, fetchFn, clientId, tmdbToken, show, rating,
 }
 
 // ---- Setting a hold ------------------------------------------------------------
-// { show, season, until } sets or replaces a show's hold (until: a future CT
-// day, YYYY-MM-DD, at most MAX_HOLD_DAYS ahead); until: null clears it.
+// { show, season, until, weekly } sets or replaces a show's hold (until: a
+// CT day, YYYY-MM-DD, at most MAX_HOLD_DAYS ahead: after today for a season
+// hold, within the last WEEKLY_HOLD_WEEKS for a weekly one's premiere);
+// until: null clears it.
 // Nothing goes to Trakt: the hold is ours (HOLDS_KEY), and the model is
 // rebuilt, since placing the show needs its progress read.
-export function validateHold({ show, season, until }, now) {
+export function validateHold({ show, season, until, weekly }, now) {
   if (!(Number.isInteger(show) && show > 0)) return 'show must be a Trakt id.';
   if (until === null) return null;
   if (!(Number.isInteger(season) && season >= 1 && season <= 200)) return 'season must be a whole number from 1.';
@@ -741,15 +814,17 @@ export function validateHold({ show, season, until }, now) {
   const t = Date.parse(`${until}T12:00:00Z`);
   if (isNaN(t) || new Date(t).toISOString().slice(0, 10) !== until) return 'that US date doesn\'t exist.';
   const today = ctDay(now);
-  if (until <= today) return 'the US date must be after today.';
+  if (weekly !== undefined && typeof weekly !== 'boolean') return 'weekly must be true or false.';
+  if (weekly) { if (addDays(until, 7 * WEEKLY_HOLD_WEEKS) <= today) return 'the US premiere must be within the last year.'; }
+  else if (until <= today) return 'the US date must be after today (for a US run already started, tick weekly).';
   if (t - Date.parse(`${today}T12:00:00Z`) > MAX_HOLD_DAYS * DAY_MS) return 'the US date is too far ahead.';
   return null;
 }
-export async function setHold({ kv, fetchFn, clientId, tmdbToken, show, season, until, now = Date.now() }) {
-  const bad = validateHold({ show, season, until }, now);
+export async function setHold({ kv, fetchFn, clientId, tmdbToken, show, season, until, weekly, now = Date.now() }) {
+  const bad = validateHold({ show, season, until, weekly }, now);
   if (bad) throw Object.assign(new Error(`Not saved — ${bad}`), { status: 400 });
   const holds = activeHolds((await kv.get(HOLDS_KEY)) || {}, now); // expired ones go
-  if (until === null) delete holds[show]; else holds[show] = { season, until };
+  if (until === null) delete holds[show]; else holds[show] = { season, until, ...(weekly ? { weekly: true } : {}) };
   await kv.set(HOLDS_KEY, holds);
   await kv.del(SHOWS_CACHE_KEY).catch(() => {});
   return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }), hold: holds[show] || null };
@@ -861,9 +936,9 @@ export async function startShow({ kv, fetchFn, clientId, tmdbToken, show, now = 
   const found = findRow(model, show);
   if (!found) {
     const holds = activeHolds((await kv.get(HOLDS_KEY).catch(() => null)) || {}, now);
-    const fresh = { ...row, id: show, watched: 0, lastWatched: null, startedAt: at, ...(holds[show] ? { hold: holds[show] } : {}) };
+    const fresh = { ...row, id: show, watched: 0, lastWatched: null, startedAt: at };
     // Placed like any row, at the top of its card (newest start).
-    const placed = placeShow(fresh, holdProgress(p, fresh.hold), now);
+    const placed = placeHeld(fresh, p, holds[show], now);
     model[placed.list].unshift(placed.row);
   }
   restats(model, now);
