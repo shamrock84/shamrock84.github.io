@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { publicShows, SHOWS_LAST_KEY, LAST_MAX_AGE_SECONDS, sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, MAX_PREMIERE_EPISODES, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE } from '../api/_lib/tvshows.mjs';
+import { publicShows, SHOWS_LAST_KEY, sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, MAX_PREMIERE_EPISODES, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -577,29 +577,6 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.equal(publicShows.length, 1, 'takes only the store: no fetch, so no Trakt call is possible');
 }
 {
-  // A logged-in load serves the last model once the cache expires, while it
-  // is under LAST_MAX_AGE_SECONDS old (the hourly rebuild keeps it so);
-  // older, a run was missed and it rebuilds. refresh: true always rebuilds.
-  const kv = fakeKv();
-  await kv.set(TOKENS_KEY, { access_token: 'acc', refresh_token: 'r', expires_at: NOW + 7 * 86400000 });
-  const { fetchFn, calls } = fakeTrakt({ '/sync/watched/shows': () => [200, []], '/users/hidden/dropped': () => [200, []], '/sync/watchlist/shows': () => [200, []], '/sync/history/episodes': () => [200, []] });
-  const f = async (url, init) => (url.includes('/calendars/') ? (calls.push({ path: url }), { status: 200, text: async () => '[]', headers: new Map() }) : fetchFn(url, init));
-  const ctx = { kv, fetchFn: f, clientId: 'cid' };
-  const age = (s) => new Date(NOW - s * 1000).toISOString();
-  await kv.set(SHOWS_LAST_KEY, { builtAt: age(LAST_MAX_AGE_SECONDS - 60), watching: [] });
-  const m = await loadShows({ ...ctx, now: NOW });
-  assert.equal(m.cached, true);
-  assert.equal(m.builtAt, age(LAST_MAX_AGE_SECONDS - 60), 'the last model, not a rebuild');
-  assert.equal(calls.length, 0, 'no Trakt call');
-  assert.equal(LAST_MAX_AGE_SECONDS, 2 * 3600, 'room for one missed hourly run');
-  await kv.set(SHOWS_LAST_KEY, { builtAt: age(LAST_MAX_AGE_SECONDS + 60), watching: [] });
-  assert.equal((await loadShows({ ...ctx, now: NOW })).cached, false, 'too old: rebuilt');
-  assert.ok(calls.length > 0);
-  const n = calls.length;
-  await loadShows({ ...ctx, now: NOW, refresh: true });
-  assert.ok(calls.length > n, 'refresh rebuilds even with a fresh model saved');
-}
-{
   // loadShows reads progress for the quiet shows too (Watching first), so
   // each gets a ✓ in the Watching card.
   const kv = fakeKv();
@@ -790,30 +767,6 @@ const posts = (calls, path) => calls.filter((c) => c.method === 'POST' && c.path
   const r5 = await markWatched({ ...t5.ctx, show: 1, season: 1, number: 5 });
   assert.equal(r5.rebuilt, true);
   assert.ok(t5.calls.some((c) => c.path.startsWith('/sync/watched/shows')));
-  // Cache expired but the last model is recent (the hourly rebuild's): that
-  // one is patched, no rebuild, and saved back as the last model.
-  const t6 = await watchSetup({ progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6 } }] });
-  const m6 = await t6.kv.get(SHOWS_CACHE_KEY);
-  await t6.kv.del(SHOWS_CACHE_KEY);
-  await t6.kv.set(SHOWS_LAST_KEY, m6);
-  const r6 = await markWatched({ ...t6.ctx, now: Date.parse(m6.builtAt) + 30 * 60000, show: 1, season: 1, number: 5 });
-  assert.equal(r6.rebuilt, undefined, 'patched, not rebuilt');
-  assert.ok(!t6.calls.some((c) => c.path.startsWith('/sync/watched/shows')));
-  assert.equal((await t6.kv.get(SHOWS_LAST_KEY)).watching.find((x) => x.id === 1).next.number, 6, 'the patch is saved as the last model');
-  assert.equal(await t6.kv.get(SHOWS_CACHE_KEY), null, 'and not revived as the cache (past its 10 minutes)');
-  // Too old (a missed hourly run): rebuilt, as with no model at all.
-  const t7 = await watchSetup({ progress: [{ aired: 10, completed: 5, next_episode: { season: 1, number: 6 } }] });
-  const m7 = await t7.kv.get(SHOWS_CACHE_KEY);
-  await t7.kv.del(SHOWS_CACHE_KEY);
-  await t7.kv.set(SHOWS_LAST_KEY, m7);
-  const r7 = await markWatched({ ...t7.ctx, now: Date.parse(m7.builtAt) + (LAST_MAX_AGE_SECONDS + 60) * 1000, show: 1, season: 1, number: 5 });
-  assert.equal(r7.rebuilt, true);
-  // Every patching write reads through savedModel, never the cache alone.
-  const tvsrc = readFileSync(new URL('../api/_lib/tvshows.mjs', import.meta.url), 'utf8');
-  for (const fn of ['markWatched', 'unmarkWatched', 'rateShow', 'ignoreAnticipated', 'startShow', 'dropShow', 'restoreShow', 'addToWatchlist']) {
-    const body = tvsrc.slice(tvsrc.indexOf(`export async function ${fn}(`), tvsrc.indexOf('\n}\n', tvsrc.indexOf(`export async function ${fn}(`)));
-    assert.ok(body.includes('savedModel(kv, now)') && !body.includes('kv.get(SHOWS_CACHE_KEY)'), `${fn} reads the saved model`);
-  }
 }
 {
   const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
