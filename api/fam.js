@@ -107,7 +107,7 @@ import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLi
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
 import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
-import { loadShows, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, restoreWatchedDropped, ignoreAnticipated, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
+import { loadShows, publicShows, SHOWS_LAST_KEY, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, restoreWatchedDropped, ignoreAnticipated, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
@@ -418,8 +418,8 @@ async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
 // myTV → Trakt (api/_lib/trakt.mjs). POST only; the store holds the link (no
 // store, no Trakt). Login-gated like the Hardcover calls, except `shows`, the
 // Shows tab's read: myTV is public, so anyone gets the model. Logged out it
-// can't force a rebuild (`refresh` is ignored): the ten-minute cache answers,
-// and only an expired one is rebuilt. Every other action (writes, search, the
+// never reaches Trakt (no sync, forced or not): tvshows.mjs publicShows serves
+// the cache or the last model built. Every other action (writes, search, the
 // link, raw `get`) still needs the login.
 const TV_PUBLIC_ACTIONS = ['shows'];
 const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'anticipated-ignore', 'start-show', 'drop-show', 'restore-show', 'rate', 'hold', 'watchlist-clear-started', 'dropped-restore-watched', 'history-add', 'watchlist-add', 'drop'];
@@ -461,9 +461,9 @@ async function handleTvTrakt(req, res, fetchFn) {
     if (action === 'start') res.status(200).json(await startLink(ctx));
     else if (action === 'poll') res.status(200).json(await pollLink(ctx));
     else if (action === 'status') res.status(200).json(await linkStatus(ctx));
-    else if (action === 'disconnect') { await unlink(ctx); await kv.del(SHOWS_CACHE_KEY).catch(() => {}); res.status(200).json({ connected: false }); }
+    else if (action === 'disconnect') { await unlink(ctx); await kv.del(SHOWS_CACHE_KEY).catch(() => {}); await kv.del(SHOWS_LAST_KEY).catch(() => {}); res.status(200).json({ connected: false }); }
     else if (action === 'get') res.status(200).json(await traktGet({ ...ctx, path: req.body.path }));
-    else if (action === 'shows') res.status(200).json(await loadShows({ ...ctx, refresh: loggedIn && req.body.refresh === true }));
+    else if (action === 'shows') res.status(200).json(loggedIn ? await loadShows({ ...ctx, refresh: req.body.refresh === true }) : await publicShows(ctx));
     // The Shows tab's watched button and its Undo (they patch the cache themselves).
     // `unlist`: the show was on the watchlist, so it leaves it; `relist` puts it back on Undo.
     else if (action === 'watched') res.status(200).json(await markWatched({ ...ctx, show: req.body.show, season: req.body.season, number: req.body.number, unlist: req.body.unlist === true }));

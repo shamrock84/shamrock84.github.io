@@ -55,6 +55,10 @@
 import { traktGet, traktWrite, accessToken } from './trakt.mjs';
 
 export const SHOWS_CACHE_KEY = 'tv:shows:cache';
+// The last model built or patched, kept without an expiry: the public
+// (logged-out) view reads only this or the cache and never calls Trakt, so a
+// visitor can never start a sync (publicShows). Disconnect deletes it.
+export const SHOWS_LAST_KEY = 'tv:shows:last';
 // Days and years are Central Time (the manager's), as on the page (mytv.html
 // TIME_ZONE): a 10pm CT episode counts on its own day, not the UTC next one.
 export const TIME_ZONE = 'America/Chicago';
@@ -588,7 +592,19 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
   model.historyRebuilt = rebuilt;
   model.posters = await addPosters(model, { kv, fetchFn, tmdbToken });
   await kv.set(SHOWS_CACHE_KEY, model, CACHE_SECONDS).catch(() => {});
+  await kv.set(SHOWS_LAST_KEY, model).catch(() => {});
   return { ...model, cached: false };
+}
+
+// The logged-out Shows tab: the cache while it's fresh, else the last model
+// built (its builtAt says how old), never a Trakt read. 503 until a logged-in
+// load has built one.
+export async function publicShows({ kv }) {
+  const cached = await kv.get(SHOWS_CACHE_KEY).catch(() => null);
+  if (cached && cached.builtAt) return { ...cached, cached: true };
+  const last = await kv.get(SHOWS_LAST_KEY).catch(() => null);
+  if (last && last.builtAt) return { ...last, cached: true };
+  throw Object.assign(new Error('myTV has nothing to show yet. Check back soon.'), { status: 503 });
 }
 
 // ---- The watched button and its Undo --------------------------------------
@@ -627,6 +643,7 @@ async function savePatched(kv, model, now) {
   const left = Math.ceil(CACHE_SECONDS - (now - Date.parse(model.builtAt)) / 1000);
   if (left >= 1) await kv.set(SHOWS_CACHE_KEY, model, left).catch(() => {});
   else await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+  await kv.set(SHOWS_LAST_KEY, model).catch(() => {});
 }
 
 function restats(model, now) {

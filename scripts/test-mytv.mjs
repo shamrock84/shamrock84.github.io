@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, MAX_PREMIERE_EPISODES, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE } from '../api/_lib/tvshows.mjs';
+import { publicShows, SHOWS_LAST_KEY, sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, MAX_PREMIERE_EPISODES, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -553,6 +553,18 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   await loadShows({ ...ctx, refresh: true });
   assert.ok(calls.length > before, 'refresh skips the cache');
   assert.ok(await kv.get(SHOWS_CACHE_KEY));
+  assert.equal((await kv.get(SHOWS_LAST_KEY)).builtAt, (await kv.get(SHOWS_CACHE_KEY)).builtAt, 'every build also saves the last model');
+}
+{
+  // The public (logged-out) read: the cache, else the last model built, never Trakt.
+  const kv = fakeKv();
+  await assert.rejects(publicShows({ kv }), (e) => e.status === 503, 'nothing built yet');
+  const last = { builtAt: '2026-12-01T00:00:00.000Z', watching: [] };
+  await kv.set(SHOWS_LAST_KEY, last);
+  assert.equal((await publicShows({ kv })).builtAt, last.builtAt, 'an expired cache falls back to the last model');
+  await kv.set(SHOWS_CACHE_KEY, { builtAt: '2026-12-10T00:00:00.000Z' }, 600);
+  assert.equal((await publicShows({ kv })).builtAt, '2026-12-10T00:00:00.000Z', 'a fresh cache wins');
+  assert.equal(publicShows.length, 1, 'takes only the store: no fetch, so no Trakt call is possible');
 }
 {
   // loadShows reads progress for the quiet shows too (Watching first), so
@@ -625,7 +637,7 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.ok(html.includes("const actions = !isLoggedIn() ? null : undo ?"), 'Watching rows: no ✓ or stop logged out');
   assert.ok(html.includes("document.getElementById('h-search').closest('.card').classList.toggle('hidden', !isLoggedIn())"), 'Add a show: logged in only');
   const fam = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
-  assert.ok(fam.includes("const TV_PUBLIC_ACTIONS = ['shows'];") && fam.includes('refresh: loggedIn && req.body.refresh === true'), 'only shows is public, and only from the cache');
+  assert.ok(fam.includes("const TV_PUBLIC_ACTIONS = ['shows'];") && fam.includes('loggedIn ? await loadShows({ ...ctx, refresh: req.body.refresh === true }) : await publicShows(ctx)'), 'only shows is public, and never a sync');
 }
 
 // ---- The watched button and Undo (tvshows.mjs markWatched / unmarkWatched) ------
