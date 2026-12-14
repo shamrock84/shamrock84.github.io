@@ -11339,37 +11339,45 @@
 					return `${who} ${verb}${versus ? ` more than ${versus}` : ''}`;
 				};
 				// Best ball: a bench player's points only count past the
-				// starter he would replace. Alone on the scoring side, that lifts
-				// his figure by the difference (gap 13.46 over a 9.70 starter:
-				// 23.17), a real total. With several left there is no single
-				// total to name, so the combined figure stands and the sentence
-				// says how it counts, never a per-player list of bars (it read
-				// as noise): all bench on the scoring side and nobody left
-				// against them is "more than the starters they'd replace";
-				// anything else gets one generic note.
+				// starter he would replace, so his side gains (his score − that
+				// starter's). Alone on the scoring side, that lifts his figure by
+				// the difference (gap 13.46 over a 9.70 starter: 23.17), a real
+				// total. With several left there is no single total, but there is
+				// a floor: at least one starter must go and the cheapest is the
+				// lowest head start, so they need the target plus that, between
+				// them ("at least"). Each further bench player who makes the
+				// lineup pushes out a higher starter, so spreading it costs more,
+				// which is what the trailing clause says when all of them are
+				// barred bench (with a starter among them the floor is the plain
+				// target and the generic note explains the bench). Bars on the
+				// other side get the generic note; never a per-player list of
+				// bars, which read as noise.
 				const toGain = (left, target, versus) => {
-					const alone = left.length === 1;
 					const isBarred = (p) => mondayBenchHeadStart(p) > 0;
-					const barredLeft = alone ? 0 : left.filter(isBarred).length;
-					const barredVersus = versus.filter(isBarred).length;
-					const what = (target + (alone ? mondayBenchHeadStart(left[0]) : 0)).toFixed(2);
-					if (barredLeft > 0 && barredLeft === left.length && versus.length === 0) {
-						return { what, versus: "the starters they'd replace", note: '' };
+					const floor = target + Math.min(...left.map(mondayBenchHeadStart));
+					if (left.length === 1) {
+						const note = versus.some(isBarred) ? " (bench players count only past the starter they'd replace)" : '';
+						return { what: floor.toFixed(2), note };
 					}
-					const note = barredLeft + barredVersus > 0 ? " (bench players count only past the starter they'd replace)" : '';
-					return { what, versus: null, note };
+					const allBarred = left.every(isBarred);
+					const anyBarred = allBarred || left.some(isBarred) || versus.some(isBarred);
+					const what = `${anyBarred ? 'at least ' : ''}${floor.toFixed(2)}`;
+					const parts = [];
+					if (allBarred) parts.push(" — that's one of them alone; spread across several it takes more");
+					if (anyBarred && (!allBarred || versus.some(isBarred))) parts.push(" (bench players count only past the starter they'd replace)");
+					return { what, note: parts.join('') };
 				};
 				if (e.needed != null) {
 					summary.appendChild(downLabel());
 					const g = toGain(e.myLeft, e.needed, e.oppLeft);
-					summary.appendChild(document.createTextNode(` — ${mustScore(mineNames, e.myLeft.length, g.what, g.versus || theirNames)} to win${g.note}`));
+					summary.appendChild(document.createTextNode(` — ${mustScore(mineNames, e.myLeft.length, g.what, theirNames)} to win${g.note}`));
 				} else if (e.oppMustLose != null) {
 					summary.appendChild(downLabel());
 					summary.appendChild(document.createTextNode(` — ${mustScore(theirNames, e.oppLeft.length, `−${e.oppMustLose.toFixed(2)} or lower`, '')} to win`));
 				} else if (e.oppNeeded != null) {
 					summary.appendChild(upLabel());
 					const g = toGain(e.oppLeft, e.oppNeeded, e.myLeft);
-					summary.appendChild(document.createTextNode(` — ${mustScore(theirNames, e.oppLeft.length, g.what, g.versus || mineNames)} to lose${g.note}`));
+					summary.appendChild(document.createTextNode(` — ${mustScore(theirNames, e.oppLeft.length, g.what, mineNames)} to lose${g.note}`));
 				} else {
 					// Ahead with the opponent done: the framing is what it takes for
 					// me to LOSE, so the figure is myRisk itself — the first
