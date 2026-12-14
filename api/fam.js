@@ -451,7 +451,8 @@ function tvContext(res, fetchFn) {
 // header; cronAuthorized) calls GET or POST `resource=tvrefresh`, which
 // rebuilds the Shows model from Trakt (loadShows, refresh), so the public
 // view (publicShows, which never reads Trakt) is never more than an hour
-// old. Cron-only: no login token is accepted, it writes nothing to Trakt,
+// old, and a logged-in load serves that saved model too (savedModel in
+// tvshows.mjs; it rebuilds only if a run was missed). Cron-only: no login token is accepted, it writes nothing to Trakt,
 // and it answers a short summary rather than the model.
 async function handleTvRefresh(req, res, fetchFn) {
   if (!process.env.GAMETIME_CHECK_SECRET) {
