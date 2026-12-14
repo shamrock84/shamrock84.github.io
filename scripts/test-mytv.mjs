@@ -206,6 +206,16 @@ function fakeTrakt(routes) {
     // Public: only the Shows tab's read; every other action still needs the login.
     assert.equal((await call('POST', { resource: 'tvtrakt', action: 'shows' })).code, 500, 'shows is public (reaches the store check)');
     assert.equal((await call('POST', { resource: 'tvtrakt', action: 'shows' }, 'bogus')).code, 500, 'a bad token reads as logged out');
+    // The hourly refresh (cron-job.org): GAMETIME_CHECK_SECRET only, never a login token.
+    const refresh = async (method, token) => { const r = res(); await handler({ method, query: method === 'GET' ? { resource: 'tvrefresh' } : {}, body: method === 'POST' ? { resource: 'tvrefresh' } : undefined, headers: token ? { authorization: `Bearer ${token}` } : {} }, r); return r.code; };
+    delete process.env.GAMETIME_CHECK_SECRET;
+    assert.equal(await refresh('GET', 'cron-secret'), 500, 'needs GAMETIME_CHECK_SECRET');
+    process.env.GAMETIME_CHECK_SECRET = 'cron-secret';
+    assert.equal(await refresh('GET'), 401, 'no token');
+    assert.equal(await refresh('GET', good), 401, 'a login token is not the scheduler');
+    assert.equal(await refresh('GET', 'wrong'), 401);
+    assert.equal(await refresh('GET', 'cron-secret'), 500, 'the secret reaches the store check');
+    assert.equal(await refresh('POST', 'cron-secret'), 500, 'POST too');
     for (const action of ['status', 'get', 'search', 'watched', 'rate', 'hold', 'disconnect', 'start', 'history-add', 'nonsense']) {
       assert.equal((await call('POST', { resource: 'tvtrakt', action })).code, 401, `${action} stays login-gated`);
     }
@@ -638,6 +648,7 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.ok(html.includes("document.getElementById('h-search').closest('.card').classList.toggle('hidden', !isLoggedIn())"), 'Add a show: logged in only');
   const fam = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
   assert.ok(fam.includes("const TV_PUBLIC_ACTIONS = ['shows'];") && fam.includes('loggedIn ? await loadShows({ ...ctx, refresh: req.body.refresh === true }) : await publicShows(ctx)'), 'only shows is public, and never a sync');
+  assert.ok(/async function handleTvRefresh[\s\S]*?cronAuthorized\(req, process\.env\.GAMETIME_CHECK_SECRET\)[\s\S]*?loadShows\(\{ \.\.\.ctx, refresh: true \}\)/.test(fam), 'tvrefresh: the scheduler rebuilds the model');
 }
 
 // ---- The watched button and Undo (tvshows.mjs markWatched / unmarkWatched) ------
