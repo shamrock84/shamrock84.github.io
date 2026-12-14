@@ -1246,7 +1246,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
 {
 	const m = html.match(/\[\[\(s\.watching \|\| 0\) \+ shows\.stalled\.length, 'Watching', '([\w-]+)'\], \[s\.episodesThisYear, [^,]+, '([\w-]+)'\], \[s\.finished, 'Finished', '([\w-]+)'\], \[s\.watchlist, 'Want to watch', '([\w-]+)'\]\]/);
 	assert.ok(m, 'the four totals each name a target heading');
-	assert.deepEqual(m.slice(1), ['h-watching', 'h-history', 'h-finished', 'h-watchlist']);
+	assert.deepEqual(m.slice(1), ['h-watching', 'h-history', 'h-review', 'h-watchlist']);
 	for (const id of m.slice(1)) assert.ok(html.includes(`<h2 class="card-heading" id="${id}">`), `heading #${id} exists`);
 }
 
@@ -1268,11 +1268,21 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.ok(!/rel="manifest"/.test(html), 'no manifest: a standalone home-screen app would need its own login');
 }
 
-// Finished is one sideways strip (mybooks.html's, kept in step), not pages.
+// Finished and Top rated are one Review card: a sideways strip (mybooks.html's,
+// kept in step), not pages, with a toggle between the two lists. The Finished
+// total at the top switches Review to Finished as it scrolls there.
 {
-  assert.ok(html.includes('<div class="strip strip-tiles" id="finished"></div>'));
-  assert.equal((html.match(/class="strip-btn" data-strip="finished"/g) || []).length, 2, '‹ and ›');
-  assert.ok(!html.includes('finished-pager') && !/PAGE_SIZE = \{[^}]*finished/.test(html), 'no pager for Finished');
+  assert.ok(html.includes('<div class="strip strip-tiles" id="review"></div>'));
+  assert.equal((html.match(/class="strip-btn" data-strip="review"/g) || []).length, 2, '‹ and ›');
+  assert.ok(!html.includes('id="finished"') && !html.includes('id="rated"') && !html.includes('id="h-finished"') && !html.includes('id="h-rated"'), 'no separate Finished or Top Rated card');
+  assert.deepEqual([...html.matchAll(/data-review="(\w+)"/g)].map((m) => m[1]), ['finished', 'rated'], 'the toggle: Finished, then Top rated');
+  assert.match(html, /const reviewRows = \(m\) => reviewView === 'rated' \? MyTV\.topRated\(m\) : m\.finished;/);
+  assert.match(html, /review: reviewRows,/, 'the rating bar follows the view');
+  assert.match(html, /if \(target === 'h-review'\) setReviewView\('finished'\);/);
+  // The last view survives a reload; only 'rated' is honoured from storage.
+  assert.match(html, /if \(localStorage\.getItem\(REVIEW_KEY\) === 'rated'\) reviewView = 'rated';/);
+  assert.match(html, /reviewView = view;\n\t\ttry \{ localStorage\.setItem\(REVIEW_KEY, view\);/);
+  assert.ok(!html.includes('review-pager') && !/PAGE_SIZE = \{[^}]*(finished|review)/.test(html), 'no pager for Review');
   assert.equal(T.ctDate(new Date(Date.UTC(2027, 0, 1, 3)).toISOString()), '12/31/26', 'the tile date is the CT date');
   const books = readFileSync(new URL('../mybooks.html', import.meta.url), 'utf8');
   for (const rule of ['.strip-wrap { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; }', '.strip-tiles > .tile { width: 4.5rem; }', '.strip-tiles > .tile { width: 3.25rem; }', '.strip-tiles { gap: 0.6rem; }', '.strip-tiles .tile-title { font-size: 0.7rem; }']) {
@@ -1305,9 +1315,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   };
   assert.deepEqual([...T.topRated(model).map((x) => x.id)], [2, 7, 5, 3, 1, 6]);
   assert.equal(T.topRated({}).length, 0, 'an empty model');
-  assert.ok(html.includes('<div class="strip strip-tiles" id="rated"></div>'));
-  assert.equal((html.match(/class="strip-btn" data-strip="rated"/g) || []).length, 2, '‹ and ›');
-  assert.ok(html.indexOf('id="h-finished"') < html.indexOf('id="h-rated"') && html.indexOf('id="h-rated"') < html.indexOf('id="h-watchlist"'), 'Top Rated sits after Finished');
+  assert.ok(html.indexOf('id="h-upcoming"') < html.indexOf('id="h-review"') && html.indexOf('id="h-review"') < html.indexOf('id="h-watchlist"'), 'Review sits between Airing soon and Want to watch');
   // Anticipated then Popular, just above History (after Want to watch / Did not finish).
   const at = (id) => html.indexOf(`id="${id}"`);
   assert.ok(at('h-dropped') < at('h-anticipated') && at('h-anticipated') < at('h-popular') && at('h-popular') < at('h-history'), 'Anticipated, then Popular, just above History');
@@ -1682,7 +1690,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
 // each card has its own rating bar, wired through RATE_HOME, and the rows
 // carry the stars line (logged out, only when rated).
 {
-  for (const id of ['finished', 'rated', 'watching', 'dropped']) assert.ok(html.includes(`id="${id}-rate-bar"`), `${id} has a rating bar`);
+  for (const id of ['review', 'watching', 'dropped']) assert.ok(html.includes(`id="${id}-rate-bar"`), `${id} has a rating bar`);
   assert.match(html, /watching: \(m\) => \[\.\.\.m\.watching, \.\.\.m\.stalled, \.\.\.m\.caughtUp\]/);
   assert.match(html, /dropped: \(m\) => m\.dropped/);
   assert.match(html, /starsLine\(row, 'watching', true\)/, 'Watching rows');
@@ -1699,7 +1707,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.ok(!html.includes('id="stalled'), 'no stalled list or button');
   const watchingCard = html.slice(html.indexOf('aria-labelledby="h-watching"'), html.indexOf('aria-labelledby="h-upcoming"'));
   assert.ok(watchingCard.includes('id="caughtup-btn"') && watchingCard.includes('id="caughtup"'), 'Caught up sits in the Watching card');
-  const upcomingCard = html.slice(html.indexOf('aria-labelledby="h-upcoming"'), html.indexOf('aria-labelledby="h-finished"'));
+  const upcomingCard = html.slice(html.indexOf('aria-labelledby="h-upcoming"'), html.indexOf('aria-labelledby="h-review"'));
   assert.ok(!upcomingCard.includes('caughtup'), 'not in Airing soon');
 }
 
