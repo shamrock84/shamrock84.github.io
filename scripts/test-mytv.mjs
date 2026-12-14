@@ -1179,7 +1179,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.ok(actions.includes("'restore-show'"));
   for (const raw of ['undrop', 'history-remove', 'watchlist-remove']) assert.ok(!actions.includes(`'${raw}'`), `${raw} is not callable raw`);
   // The page: Restore on Dropped rows, stop only on Watching rows, no Start button (tried and removed).
-  assert.ok(html.includes("fillPaged('dropped', shows.dropped, (r) => plainRow(r, now, '', restoreButton(r), [starsLine(r, 'dropped', true)]));"));
+  assert.ok(html.includes("fillPaged('dropped', MyTV.byRating(shows.dropped), (r) => plainRow(r, now, '', restoreButton(r), [starsLine(r, 'dropped', true)]));"));
   assert.ok(/fillPaged\('watchlist', shows\.watchlist, \(r\) => plainRow\(r, now, .*, startButton\(r\)\)\);/.test(html), 'Start on Want to watch rows');
   assert.ok(actions.includes("'start-show'"));
   assert.equal((html.match(/[ (]stopButton\(\w+\)[\],)]/g) || []).length, 1, 'the stop button is on Watching only');
@@ -1706,6 +1706,13 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.match(html, /starsLine\(row, 'watching', true\)/, 'Watching rows');
   assert.match(html, /starsLine\(r, 'watching', true\), \.\.\.holdLines\(r, 'caughtup'\)/, 'Caught up rows');
   assert.match(html, /starsLine\(r, 'dropped', true\)/, 'Did not finish rows');
+  // Did not finish is drawn best rating first, unrated last, ties in the
+  // server's order (last watched first); the model's list isn't reordered.
+  const dnf = [{ id: 1, rating: 6 }, { id: 2 }, { id: 3, rating: 9 }, { id: 4, rating: 6 }, { id: 5, rating: 10 }];
+  assert.deepEqual([...T.byRating(dnf).map((r) => r.id)], [5, 3, 1, 4, 2]);
+  assert.deepEqual(dnf.map((r) => r.id), [1, 2, 3, 4, 5], 'a copy');
+  assert.equal(T.byRating(undefined).length, 0);
+  assert.match(html, /fillPaged\('dropped', MyTV\.byRating\(shows\.dropped\),/);
   assert.match(html, /if \(inRow && !r\.rating && !isLoggedIn\(\)\) return null;/);
 }
 
