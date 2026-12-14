@@ -97,7 +97,7 @@
 // functions. This is the 12th, so the cap is now spent. A next endpoint means
 // folding two of these site endpoints together first. (Count api/*.js.)
 
-import { verifyToken } from './_lib/auth.mjs';
+import { verifyToken, cronAuthorized } from './_lib/auth.mjs';
 import { applyCors } from './_lib/cors.mjs';
 import { storeGet, storeSet, storeRelease } from './_lib/store.mjs';
 import { resolveStore } from './plans.js';
@@ -423,6 +423,55 @@ async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
 // link, raw `get`) still needs the login.
 const TV_PUBLIC_ACTIONS = ['shows'];
 const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'anticipated-ignore', 'start-show', 'drop-show', 'restore-show', 'rate', 'hold', 'watchlist-clear-started', 'dropped-restore-watched', 'history-add', 'watchlist-add', 'drop'];
+// Trakt's client id and the store, or an error answer and null. Shared by
+// tvtrakt and tvrefresh.
+function tvContext(res, fetchFn) {
+  const clientId = (process.env.TRAKT_CLIENT_ID || '').trim();
+  if (!clientId) {
+    res.status(503).json({ error: 'TRAKT_CLIENT_ID is not configured on this deployment.' });
+    return null;
+  }
+  const store = resolveStore(process.env);
+  if (!store) {
+    res.status(500).json({ error: 'No store is configured on this deployment (see resolveStore in api/plans.js).' });
+    return null;
+  }
+  const kv = {
+    get: (k) => storeGet(store, k),
+    set: (k, v, ttl) => storeSet(store, k, v, ttl),
+    del: (k) => storeRelease(store, k),
+  };
+  res.setHeader('Cache-Control', 'no-store');
+  // TMDB_API_TOKEN is optional: posters for the Shows tab (tvshows.mjs addPosters).
+  return { kv, fetchFn, clientId, tmdbToken: (process.env.TMDB_API_TOKEN || '').trim() || null };
+}
+
+// myTV's hourly refresh: cron-job.org (the scheduler the roster sync and the
+// game-time checks use, with the same GAMETIME_CHECK_SECRET as a Bearer
+// header; cronAuthorized) calls GET or POST `resource=tvrefresh`, which
+// rebuilds the Shows model from Trakt (loadShows, refresh), so the public
+// view (publicShows, which never reads Trakt) is never more than an hour
+// old. Cron-only: no login token is accepted, it writes nothing to Trakt,
+// and it answers a short summary rather than the model.
+async function handleTvRefresh(req, res, fetchFn) {
+  if (!process.env.GAMETIME_CHECK_SECRET) {
+    res.status(500).json({ error: 'GAMETIME_CHECK_SECRET is not configured on this deployment.' });
+    return;
+  }
+  if (!cronAuthorized(req, process.env.GAMETIME_CHECK_SECRET)) {
+    res.status(401).json({ error: 'tvrefresh is for the scheduler: send GAMETIME_CHECK_SECRET as a Bearer header.' });
+    return;
+  }
+  const ctx = tvContext(res, fetchFn);
+  if (!ctx) return;
+  try {
+    const m = await loadShows({ ...ctx, refresh: true });
+    res.status(200).json({ ok: true, builtAt: m.builtAt, watching: m.watching.length + m.stalled.length, upcoming: m.upcoming.length, progressRead: m.progressRead });
+  } catch (err) {
+    res.status(err.status || 502).json({ error: err.status ? err.message : `Couldn't reach Trakt: ${err.message}` });
+  }
+}
+
 async function handleTvTrakt(req, res, fetchFn) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'tvtrakt is POST only.' });
@@ -435,28 +484,13 @@ async function handleTvTrakt(req, res, fetchFn) {
     else res.status(401).json({ error: 'Log in again — your session has expired or is invalid.' });
     return;
   }
-  const clientId = (process.env.TRAKT_CLIENT_ID || '').trim();
-  if (!clientId) {
-    res.status(503).json({ error: 'TRAKT_CLIENT_ID is not configured on this deployment.' });
-    return;
-  }
   if (!TV_TRAKT_ACTIONS.includes(action)) {
     res.status(400).json({ error: `Unknown action: use ${TV_TRAKT_ACTIONS.map((a) => `"${a}"`).join(', ')}.` });
     return;
   }
-  const store = resolveStore(process.env);
-  if (!store) {
-    res.status(500).json({ error: 'No store is configured on this deployment (see resolveStore in api/plans.js).' });
-    return;
-  }
-  const kv = {
-    get: (k) => storeGet(store, k),
-    set: (k, v, ttl) => storeSet(store, k, v, ttl),
-    del: (k) => storeRelease(store, k),
-  };
-  // TMDB_API_TOKEN is optional: posters for the Shows tab (tvshows.mjs addPosters).
-  const ctx = { kv, fetchFn, clientId, tmdbToken: (process.env.TMDB_API_TOKEN || '').trim() || null };
-  res.setHeader('Cache-Control', 'no-store');
+  const ctx = tvContext(res, fetchFn);
+  if (!ctx) return;
+  const { kv } = ctx;
   try {
     if (action === 'start') res.status(200).json(await startLink(ctx));
     else if (action === 'poll') res.status(200).json(await pollLink(ctx));
@@ -532,6 +566,10 @@ export default async function handler(req, res, fetchFn = fetch) {
   }
   if (resource === 'tvtrakt') {
     await handleTvTrakt(req, res, fetchFn);
+    return;
+  }
+  if (resource === 'tvrefresh') {
+    await handleTvRefresh(req, res, fetchFn);
     return;
   }
   if (Object.hasOwn(HARDCOVER_RESOURCES, resource)) {
