@@ -433,7 +433,7 @@
 		.tab-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 		.tab-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 		/* A two-view card's switch (Review: Finished / Top rated; Discover:
-		   Anticipated / Popular): small pills, the tabs' look, at the right of
+		   Anticipated / Popular; Did not finish: Recent / Rating): small pills, the tabs' look, at the right of
 		   the head with the count after it (setCardView). */
 		.view-toggle { display: inline-flex; gap: 0.3rem; margin-left: auto; }
 		.view-btn {
@@ -648,7 +648,14 @@
 					<div class="pager hidden" id="watchlist-pager"></div>
 				</section>
 				<section class="card half" aria-labelledby="h-dropped">
-					<div class="card-head"><h2 class="card-heading" id="h-dropped">Did not finish</h2><span class="card-note" id="dropped-note"></span></div>
+					<div class="card-head">
+						<h2 class="card-heading" id="h-dropped">Did not finish</h2>
+						<div class="view-toggle" role="group" aria-label="Order Did not finish">
+							<button type="button" class="view-btn" data-card="dropped" data-view="recent" aria-pressed="false">Recent</button>
+							<button type="button" class="view-btn active" data-card="dropped" data-view="rating" aria-pressed="true">Rating</button>
+						</div>
+						<span class="card-note" id="dropped-note"></span>
+					</div>
 					<div id="dropped" class="show-list"></div>
 					<div class="pager hidden" id="dropped-pager"></div>
 					<div id="dropped-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a show"></div>
@@ -2448,19 +2455,23 @@ var MyTV = (function () {
 		updateStrip(id);
 	}
 	const STRIPS = ['review', 'discover'];
-	// Two cards are one strip over two lists, switched by a toggle in the
+	// Three cards each show one of two views, switched by a toggle in the
 	// head (.view-btn, data-card/data-view): Review is Finished (the model's
 	// `finished`) or Top rated (MyTV.topRated); Discover is Trakt's
-	// Anticipated or Popular chart. Each card's last view is kept in this
-	// browser (its `key`, like the tab); anything else stored opens on its
-	// first view. Switching Review closes an open rating bar.
+	// Anticipated or Popular chart; Did not finish is ordered by Recent (the
+	// server's order, last watched first) or Rating (MyTV.byRating). Each
+	// card's last view is kept in this browser (its `key`, like the tab);
+	// with nothing (or anything else) stored it opens on `start`, else its
+	// first view. Switching closes that card's open rating bar and returns a
+	// paged card to its first page.
 	const CARD_VIEWS = {
 		review: { key: 'tvReviewView', views: ['finished', 'rated'] },
 		discover: { key: 'tvDiscoverView', views: ['anticipated', 'popular'] },
+		dropped: { key: 'tvDroppedView', views: ['recent', 'rating'], start: 'rating' },
 	};
 	const cardView = {};
-	for (const [card, { key, views }] of Object.entries(CARD_VIEWS)) {
-		cardView[card] = views[0];
+	for (const [card, { key, views, start }] of Object.entries(CARD_VIEWS)) {
+		cardView[card] = start || views[0];
 		try { const saved = localStorage.getItem(key); if (views.includes(saved)) cardView[card] = saved; } catch (e) { /* opens on the first view */ }
 	}
 	const reviewRows = (m) => cardView.review === 'rated' ? MyTV.topRated(m) : m.finished;
@@ -2469,6 +2480,7 @@ var MyTV = (function () {
 		cardView[card] = view;
 		try { localStorage.setItem(CARD_VIEWS[card].key, view); } catch (e) { /* the view still switches */ }
 		if (rating && rating.strip === card) rating = null;
+		if (card in showsPage) showsPage[card] = 0;
 		if (shows) renderShows();
 	}
 	document.querySelectorAll('.view-btn').forEach((btn) => btn.addEventListener('click', () => setCardView(btn.getAttribute('data-card'), btn.getAttribute('data-view'))));
@@ -2818,8 +2830,9 @@ var MyTV = (function () {
 		emptyNote(document.getElementById('watchlist'), 'Nothing you want to watch yet.');
 		document.getElementById('watchlist-note').textContent = shows.watchlist.length ? MyTV.plural(shows.watchlist.length, 'show') : '';
 
-		// Did not finish: best rating first, unrated last (MyTV.byRating).
-		fillPaged('dropped', MyTV.byRating(shows.dropped), (r) => plainRow(r, now, '', restoreButton(r), [starsLine(r, 'dropped', true)]));
+		// Did not finish, by its toggle: Recent is the server's order (last
+		// watched first); Rating is best first, unrated last (MyTV.byRating).
+		fillPaged('dropped', cardView.dropped === 'recent' ? shows.dropped : MyTV.byRating(shows.dropped), (r) => plainRow(r, now, '', restoreButton(r), [starsLine(r, 'dropped', true)]));
 		emptyNote(document.getElementById('dropped'), 'No shows you didn\'t finish.');
 		document.getElementById('dropped-note').textContent = shows.dropped.length ? MyTV.plural(shows.dropped.length, 'show') : '';
 	}
