@@ -18,12 +18,23 @@ name: Sync Hardcover Books
 # Fails loudly (a red run, emailed) when Hardcover can't be read, most
 # likely an expired token, and leaves the previous file in place.
 #
+# Then replays what changed onto Goodreads (scripts/sync-goodreads.mjs;
+# reasoning and limits in scripts/lib/goodreads.mjs), so friends there see
+# it. Skipped while the GOODREADS_COOKIE secret is unset. Its first run only
+# records a baseline (data/goodreads-sync.json). A signed-out cookie turns
+# the run red after the books are committed, so myBooks never waits on it.
+#
 # Commits to main, so deploy-pages.yml lists this workflow's name under
 # workflow_run. Rename one, rename both.
 on:
   schedule:
     - cron: '41 1,7,13,19 * * *'
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      goodreads_dry_run:
+        description: 'Goodreads: read and plan only, write nothing'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -72,3 +83,20 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           # Survives main moving mid-run; see the script's header.
           bash scripts/push-snapshot.sh
+
+      - name: Replay changes to Goodreads
+        id: goodreads
+        env:
+          GOODREADS_COOKIE: ${{ secrets.GOODREADS_COOKIE }}
+          HARDCOVER_TOKEN: ${{ secrets.HARDCOVER_TOKEN }}
+          GOODREADS_DRY_RUN: ${{ inputs.goodreads_dry_run && '1' || '' }}
+        run: node scripts/sync-goodreads.mjs
+
+      # Runs even when the replay failed (a signed-out cookie), so the books
+      # it did replay aren't replayed again.
+      - name: Commit Goodreads sync state if changed
+        if: ${{ !cancelled() && steps.goodreads.outcome != 'skipped' }}
+        env:
+          SNAPSHOT_FILES: data/goodreads-sync.json
+          SNAPSHOT_MESSAGE: Update Goodreads sync state
+        run: bash scripts/push-snapshot.sh

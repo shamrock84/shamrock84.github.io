@@ -1,0 +1,311 @@
+// Pins scripts/lib/goodreads.mjs and scripts/sync-goodreads.mjs: the
+// Hardcover → Goodreads write-back. Page shapes mirror what
+// probe-goodreads.mjs RUNs 1–3 saw signed in; the fake Goodreads below
+// serves book pages and records mutations, so nothing here touches the network.
+
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  desiredState, goodreadsStars, baselineState, planChanges, settled, pruneState, serializeState,
+  parseBookPage, candidatePaths, writesNeeded, goodreadsClient, GoodreadsLimit, GoodreadsAuth,
+  APPSYNC_ENDPOINT, APPSYNC_CALL_BUDGET, MAX_CANDIDATES,
+} from './lib/goodreads.mjs';
+import { HARDCOVER_ENDPOINT } from './lib/hardcover.mjs';
+import { run, MAX_TRIES } from './sync-goodreads.mjs';
+
+// A signed-in book page as RUN 1 saw it: __NEXT_DATA__ with the JWT, the
+// page's Book (with viewerShelving), and other Book entries without it.
+function page({ legacyId, shelf = null, rating = null, signedIn = true, title = `Book ${legacyId}` }) {
+  const bookKey = `Book:kca://book/amzn1.gr.book.v1.${legacyId}`;
+  const ap = {
+    'Book:kca://book/amzn1.gr.book.v1.other': { __typename: 'Book', id: 'kca://book/amzn1.gr.book.v1.other', title: 'Similar book' },
+    [bookKey]: {
+      __typename: 'Book', id: `kca://book/amzn1.gr.book.v1.${legacyId}`, legacyId: Number(legacyId), title,
+      viewerShelving: signedIn && shelf ? { __ref: `Shelving:${legacyId}` } : null,
+    },
+  };
+  if (signedIn && shelf) {
+    ap[`Shelving:${legacyId}`] = { __typename: 'Shelving', shelf: { __typename: 'Shelf', name: shelf }, review: rating ? { __ref: `Review:${legacyId}` } : null };
+    if (rating) ap[`Review:${legacyId}`] = { __typename: 'Review', rating };
+  }
+  const nd = { props: { pageProps: { apolloState: ap, jwtToken: signedIn ? `jwt-${legacyId}` : null, authContextParams: { signedIn } } } };
+  return `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify(nd)}</script></html>`;
+}
+
+// ---- desired state, stars, planning ----------------------------------------
+{
+  assert.deepEqual(desiredState({ status: 'want' }), { shelf: 'to-read', rating: null });
+  assert.deepEqual(desiredState({ status: 'reading' }), { shelf: 'currently-reading', rating: null });
+  assert.deepEqual(desiredState({ status: 'read', rating: 4.5 }), { shelf: 'read', rating: 4.5 });
+  // No Goodreads default shelf: left alone.
+  assert.equal(desiredState({ status: 'paused' }).shelf, null);
+  assert.equal(desiredState({ status: 'dnf' }).shelf, null);
+  assert.equal(goodreadsStars(3.5), 4);
+  assert.equal(goodreadsStars(0.5), 1);
+  assert.equal(goodreadsStars(null), null);
+}
+
+{
+  const books = [
+    { id: 1, title: 'A', status: 'want' },
+    { id: 2, title: 'B', status: 'read', rating: 4 },
+    { id: 3, title: 'C', status: 'reading' },
+  ];
+  const base = baselineState(books, new Date('2026-12-15T00:00:00Z'));
+  assert.equal(base.baselineAt, '2026-12-15T00:00:00.000Z');
+  // Nothing changed: nothing to replay.
+  assert.deepEqual(planChanges(books, base), []);
+
+  const later = [
+    { id: 1, title: 'A', status: 'reading' }, // started
+    { id: 2, title: 'B', status: 'read', rating: 4.5 }, // half a star more: 5 on Goodreads
+    { id: 3, title: 'C', status: 'paused' }, // no Goodreads shelf
+    { id: 4, title: 'D', status: 'read', rating: 3 }, // new to Hardcover
+  ];
+  const plan = planChanges(later, base);
+  assert.deepEqual(plan.map(c => [c.book.id, c.shelf, c.rating]), [
+    [1, 'currently-reading', null],
+    [2, null, 5],
+    [3, null, null],
+    [4, 'read', 3],
+  ]);
+  // 4 → 4.4 rounds the same on Goodreads: not a change.
+  assert.deepEqual(planChanges([{ id: 2, status: 'read', rating: 4.4 }], base), []);
+}
+
+// ---- state: settle, prune, serialize ---------------------------------------
+{
+  assert.deepEqual(settled({ shelf: null, rating: null, tries: 2 }, { shelf: 'read', rating: 4 }, 123), { shelf: 'read', rating: 4, gr: '123' });
+  // A known edition is kept when this settle didn't find one.
+  assert.deepEqual(settled({ shelf: 'to-read', rating: null, gr: '9' }, { shelf: null, rating: null }), { shelf: null, rating: null, gr: '9' });
+  const st = { version: 1, books: { 1: { shelf: 'read', rating: 5 }, 2: { shelf: 'to-read', rating: null } } };
+  assert.deepEqual(Object.keys(pruneState(st, [{ id: 2 }]).books), ['2']);
+  const text = serializeState({ version: 1, baselineAt: 'x', books: { 7: { shelf: 'read', rating: 4, gr: '1' }, 8: { shelf: null, rating: null } } });
+  assert.deepEqual(JSON.parse(text), { version: 1, baselineAt: 'x', books: { 7: { shelf: 'read', rating: 4, gr: '1' }, 8: { shelf: null, rating: null } } });
+  assert.equal(text.split('\n').length, 5, 'one line per book');
+}
+
+// ---- page parsing ------------------------------------------------------------
+{
+  const p = parseBookPage(page({ legacyId: '228665', shelf: 'read', rating: 5, title: 'The Eye of the World' }));
+  assert.deepEqual(p, { signedIn: true, jwt: 'jwt-228665', legacyId: '228665', kcaId: 'kca://book/amzn1.gr.book.v1.228665', title: 'The Eye of the World', shelf: 'read', rating: 5 });
+  const none = parseBookPage(page({ legacyId: '12978748' }));
+  assert.equal(none.shelf, null);
+  assert.equal(none.legacyId, '12978748', 'the page Book, not the similar-book entry');
+  assert.equal(parseBookPage(page({ legacyId: '1', signedIn: false })).signedIn, false);
+  assert.equal(parseBookPage('<html>WAF</html>'), null);
+}
+
+// ---- candidates and writes -----------------------------------------------------
+{
+  const ub = {
+    edition: { isbn_13: '9780000000001', book_mappings: [{ external_id: '46202170' }, { external_id: '43523593' }] },
+    book: { book_mappings: [{ external_id: '10052680' }] },
+  };
+  assert.deepEqual(candidatePaths(ub), ['/book/show/46202170', '/book/show/43523593', '/book/show/10052680'].slice(0, MAX_CANDIDATES));
+  assert.deepEqual(candidatePaths({ edition: { isbn_13: '9780000000002', book_mappings: [] }, book: { book_mappings: [] } }), ['/book/isbn/9780000000002']);
+  assert.deepEqual(candidatePaths({ edition: { book_mappings: [{ external_id: '5' }] }, book: { book_mappings: [{ external_id: '5' }] } }), ['/book/show/5'], 'deduplicated');
+  assert.deepEqual(candidatePaths(undefined), []);
+
+  const pg = { kcaId: 'kca://book/x', shelf: 'to-read', rating: null };
+  assert.deepEqual(writesNeeded({ shelf: 'read', rating: 4 }, pg).map(w => [w.kind, w.input]), [
+    ['shelf', { id: 'kca://book/x', shelfName: 'read' }],
+    ['rating', { id: 'kca://book/x', rating: 4 }],
+  ]);
+  // Already right on Goodreads: nothing sent.
+  assert.deepEqual(writesNeeded({ shelf: 'to-read', rating: null }, pg), []);
+}
+
+// ---- a fake Goodreads + Hardcover ------------------------------------------------
+function fakeWorld({ pages = {}, wafAfter = Infinity, pageStatus = {}, mutationError = null } = {}) {
+  const calls = { pages: [], mutations: [], hardcover: 0 };
+  const shelves = Object.fromEntries(Object.entries(pages).map(([id, p]) => [id, { ...p }]));
+  const fetchImpl = async (url, opts = {}) => {
+    const reply = (status, body, headers = {}) => ({ status, ok: status >= 200 && status < 300, headers: new Headers(headers), text: async () => body, json: async () => JSON.parse(body) });
+    if (url === HARDCOVER_ENDPOINT) {
+      calls.hardcover++;
+      const { variables } = JSON.parse(opts.body);
+      return reply(200, JSON.stringify({ data: { user_books: variables.ids.map(id => ({ id, edition: { book_mappings: (pages[`hc${id}`]?.candidates || []).map(external_id => ({ external_id })) }, book: { book_mappings: [] } })) } }));
+    }
+    if (url === APPSYNC_ENDPOINT) {
+      const { query, variables } = JSON.parse(opts.body);
+      calls.mutations.push({ auth: opts.headers.authorization, query: query.match(/mutation (\w+)/)[1], input: variables.input });
+      if (calls.mutations.length > wafAfter) return reply(202, '{"errors":[{"errorType":"WAFForbiddenException","message":"403 Forbidden"}]}', { 'x-amzn-waf-action': 'challenge' });
+      if (mutationError) return reply(200, JSON.stringify({ errors: [{ message: mutationError }] }));
+      const id = variables.input.id.split('.').pop();
+      if (variables.input.shelfName) shelves[id].shelf = variables.input.shelfName;
+      if (variables.input.rating) shelves[id].rating = variables.input.rating;
+      return reply(200, JSON.stringify({ data: { ok: true } }));
+    }
+    const m = url.match(/\/book\/show\/(\d+)$/);
+    calls.pages.push(m?.[1]);
+    if (pageStatus[m?.[1]]) return reply(pageStatus[m[1]], '');
+    if (!m || !shelves[m[1]]) return reply(404, 'not found');
+    return reply(200, page({ legacyId: m[1], ...shelves[m[1]] }));
+  };
+  return { fetchImpl, calls, shelves };
+}
+
+const dir = mkdtempSync(join(tmpdir(), 'goodreads-sync-'));
+const BOOKS = join(dir, 'books.json');
+const STATE = join(dir, 'goodreads-sync.json');
+const env = (over = {}) => ({ BOOKS_PATH: BOOKS, GOODREADS_STATE_PATH: STATE, GOODREADS_COOKIE: 'at-main=x; session-token=y', HARDCOVER_TOKEN: 't', ...over });
+const writeBooks = books => writeFileSync(BOOKS, JSON.stringify({ books }));
+const quiet = () => {};
+const go = (world, over) => run({ env: env(over), fetchImpl: world.fetchImpl, sleep: async () => {}, log: quiet });
+
+try {
+  // No cookie: skipped, no state, no requests.
+  {
+    writeBooks([{ id: 1, title: 'The Egg', status: 'want' }]);
+    const w = fakeWorld();
+    assert.equal(await go(w, { GOODREADS_COOKIE: '' }), 0);
+    assert.equal(existsSync(STATE), false);
+    assert.equal(w.calls.pages.length, 0);
+  }
+
+  // First run: baseline only, nothing sent to Goodreads.
+  {
+    const w = fakeWorld();
+    assert.equal(await go(w), 0);
+    assert.deepEqual(JSON.parse(readFileSync(STATE, 'utf8')).books, { 1: { shelf: 'to-read', rating: null } });
+    assert.equal(w.calls.pages.length + w.calls.mutations.length + w.calls.hardcover, 0);
+  }
+
+  // Unchanged: no requests at all.
+  {
+    const w = fakeWorld();
+    assert.equal(await go(w), 0);
+    assert.equal(w.calls.pages.length + w.calls.mutations.length + w.calls.hardcover, 0);
+  }
+
+  // The Egg read and rated in Hardcover. Its edition has two Goodreads ids;
+  // only the second is shelved, so that's the one written to and remembered.
+  {
+    writeBooks([{ id: 1, title: 'The Egg', status: 'read', rating: 4.5 }]);
+    const w = fakeWorld({ pages: { hc1: { candidates: ['111', '17563539'] }, 111: {}, 17563539: { shelf: 'to-read' } } });
+    assert.equal(await go(w), 0);
+    assert.deepEqual(w.calls.pages, ['111', '17563539']);
+    assert.deepEqual(w.calls.mutations.map(m => [m.query, m.input]), [
+      ['ShelveBook', { id: 'kca://book/amzn1.gr.book.v1.17563539', shelfName: 'read' }],
+      ['RateBook', { id: 'kca://book/amzn1.gr.book.v1.17563539', rating: 5 }],
+    ]);
+    assert.equal(w.calls.mutations[0].auth, 'jwt-17563539', "the page's own JWT");
+    assert.deepEqual(JSON.parse(readFileSync(STATE, 'utf8')).books[1], { shelf: 'read', rating: 4.5, gr: '17563539' });
+
+    // Next change goes straight to the remembered edition: one page, no Hardcover.
+    writeBooks([{ id: 1, title: 'The Egg', status: 'read', rating: 3 }]);
+    const w2 = fakeWorld({ pages: { 17563539: { shelf: 'read', rating: 5 } } });
+    assert.equal(await go(w2), 0);
+    assert.deepEqual(w2.calls.pages, ['17563539']);
+    assert.equal(w2.calls.hardcover, 0);
+    assert.deepEqual(w2.calls.mutations.map(m => [m.query, m.input.rating]), [['RateBook', 3]]);
+  }
+
+  // Already right on Goodreads (changed there by hand): settled, nothing sent.
+  {
+    writeFileSync(STATE, serializeState({ version: 1, books: { 1: { shelf: 'to-read', rating: null, gr: '5' } } }));
+    writeBooks([{ id: 1, title: 'X', status: 'reading' }]);
+    const w = fakeWorld({ pages: { 5: { shelf: 'currently-reading' } } });
+    assert.equal(await go(w), 0);
+    assert.equal(w.calls.mutations.length, 0);
+    assert.equal(JSON.parse(readFileSync(STATE, 'utf8')).books[1].shelf, 'currently-reading');
+  }
+
+  // Paused: settled with no request at all.
+  {
+    writeBooks([{ id: 1, title: 'X', status: 'paused' }]);
+    const w = fakeWorld();
+    assert.equal(await go(w), 0);
+    assert.equal(w.calls.pages.length, 0);
+    assert.deepEqual(JSON.parse(readFileSync(STATE, 'utf8')).books[1], { shelf: null, rating: null, gr: '5' });
+  }
+
+  // The API budget: three books needing two writes each. Two fit in five
+  // calls; the third waits, unsettled, for the next run.
+  {
+    const ids = [1, 2, 3];
+    writeFileSync(STATE, serializeState({ version: 1, books: Object.fromEntries(ids.map(i => [i, { shelf: 'to-read', rating: null, gr: String(i * 10) }])) }));
+    writeBooks(ids.map(i => ({ id: i, title: `B${i}`, status: 'read', rating: 4 })));
+    const w = fakeWorld({ pages: Object.fromEntries(ids.map(i => [i * 10, { shelf: 'to-read' }])) });
+    assert.equal(await go(w), 0);
+    assert.equal(w.calls.mutations.length, 4);
+    assert.ok(w.calls.mutations.length <= APPSYNC_CALL_BUDGET);
+    const st = JSON.parse(readFileSync(STATE, 'utf8')).books;
+    assert.equal(st[1].shelf, 'read');
+    assert.equal(st[2].shelf, 'read');
+    assert.equal(st[3].shelf, 'to-read', 'still planned');
+    // Next run finishes it.
+    const w2 = fakeWorld({ pages: { 30: { shelf: 'to-read' } } });
+    assert.equal(await go(w2), 0);
+    assert.equal(JSON.parse(readFileSync(STATE, 'utf8')).books[3].shelf, 'read');
+  }
+
+  // The WAF refuses mid-book: the run stops quietly, the book stays
+  // planned, and the next run sends only what still differs.
+  {
+    writeFileSync(STATE, serializeState({ version: 1, books: { 1: { shelf: 'to-read', rating: null, gr: '10' } } }));
+    writeBooks([{ id: 1, title: 'B', status: 'read', rating: 4 }]);
+    const w = fakeWorld({ pages: { 10: { shelf: 'to-read' } }, wafAfter: 1 });
+    assert.equal(await go(w), 0);
+    assert.equal(JSON.parse(readFileSync(STATE, 'utf8')).books[1].shelf, 'to-read');
+    const w2 = fakeWorld({ pages: { 10: { ...w.shelves[10] } } });
+    assert.equal(await go(w2), 0);
+    assert.deepEqual(w2.calls.mutations.map(m => m.query), ['RateBook'], 'the shelf already went through');
+  }
+
+  // Signed out: the run fails (red), and no write is attempted.
+  {
+    writeFileSync(STATE, serializeState({ version: 1, books: { 1: { shelf: 'to-read', rating: null, gr: '10' } } }));
+    writeBooks([{ id: 1, title: 'B', status: 'reading' }]);
+    const w = fakeWorld({ pages: { 10: { signedIn: false } } });
+    assert.equal(await go(w), 1);
+    assert.equal(w.calls.mutations.length, 0);
+  }
+
+  // A page challenged by the WAF (202): stops, not a failure.
+  {
+    const w = fakeWorld({ pages: { 10: {} }, pageStatus: { 10: 202 } });
+    assert.equal(await go(w), 0);
+    assert.equal(JSON.parse(readFileSync(STATE, 'utf8')).books[1].shelf, 'to-read');
+  }
+
+  // A book whose write keeps failing is given up on after MAX_TRIES runs.
+  {
+    writeFileSync(STATE, serializeState({ version: 1, books: { 1: { shelf: 'to-read', rating: null, gr: '10' } } }));
+    for (let i = 1; i <= MAX_TRIES; i++) {
+      const w = fakeWorld({ pages: { 10: { shelf: 'to-read' } }, mutationError: 'Validation error' });
+      assert.equal(await go(w), 0);
+      const rec = JSON.parse(readFileSync(STATE, 'utf8')).books[1];
+      if (i < MAX_TRIES) assert.equal(rec.tries, i);
+      else assert.deepEqual(rec, { shelf: 'currently-reading', rating: null, gr: '10' });
+    }
+  }
+
+  // Dry run: reads and plans, writes nothing, saves nothing.
+  {
+    writeFileSync(STATE, serializeState({ version: 1, books: { 1: { shelf: 'to-read', rating: null, gr: '10' } } }));
+    const before = readFileSync(STATE, 'utf8');
+    const w = fakeWorld({ pages: { 10: { shelf: 'to-read' } } });
+    assert.equal(await go(w, { GOODREADS_DRY_RUN: '1' }), 0);
+    assert.equal(w.calls.pages.length, 1);
+    assert.equal(w.calls.mutations.length, 0);
+    assert.equal(readFileSync(STATE, 'utf8'), before);
+  }
+
+  // The client's budgets, on their own.
+  {
+    const w = fakeWorld({ pages: { 1: {} } });
+    const c = goodreadsClient('a=b', { fetchImpl: w.fetchImpl, sleep: async () => {}, pageBudget: 1 });
+    await c.page('/book/show/1');
+    await assert.rejects(c.page('/book/show/1'), GoodreadsLimit);
+    const signedOut = fakeWorld({ pages: { 2: { signedIn: false } } });
+    await assert.rejects(goodreadsClient('a=b', { fetchImpl: signedOut.fetchImpl, sleep: async () => {} }).page('/book/show/2'), GoodreadsAuth);
+  }
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}
+
+console.log('goodreads sync ok');
