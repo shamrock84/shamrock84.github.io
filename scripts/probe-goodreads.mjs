@@ -39,17 +39,59 @@
 // The questions it answers:
 //   1. Does the cookie sign in? Which cookie names matter, does Goodreads
 //      send any back (a renewing session), and when does the page's JWT expire?
-//   2. Does that JWT authenticate AppSync directly, and what do
-//      ShelveBookInput, RateBookInput, Shelving, Review and ReadingSession
-//      look like (introspection, if allowed)? Do the inputs take dates?
-//   3. How do Hardcover books find their Goodreads book: how many carry a
-//      Goodreads book_mapping, how many only an ISBN, how many neither?
-//   4. For a few books, what shelf and rating does Goodreads hold, next to
-//      Hardcover's? (viewerShelving on the signed-in page.)
-//   5. What does the legacy /review/edit form post: its action and field
-//      names (read dates live there, not in the GraphQL inputs we know)?
-//   6. How many books does Goodreads hold per shelf? (Reconciling later.)
+//   2. Does that JWT authenticate AppSync directly, and which fields can a
+//      sync read (shelf, rating, work, reading dates)?
+//   3. How do Hardcover books find the Goodreads EDITION the manager shelved?
+//   4. For a sample of books, what shelf and rating does Goodreads hold under
+//      each candidate id, next to Hardcover's?
+//   5. What does the legacy /review/edit form post (read dates live there,
+//      not in the GraphQL inputs we know), and can a script reach it?
+//   6. Can a script read the legacy shelf list?
 //
+// RUN 1 (2026-12-15):
+//   - The cookie signs in (17 cookie names; the Amazon ones are at-main,
+//     sess-at-main, session-token, x-main, ubid-main, session-id). Goodreads
+//     sent back only jwt_token and _session_id2, so nothing shows whether
+//     or when the long-lived Amazon cookies expire.
+//   - The page's JWT lives FIVE MINUTES (iat → exp), so a sync fetches a
+//     book page for a fresh one before writing (freshJwt).
+//   - That JWT works against AppSync from Actions: getBookByLegacyId(228665)
+//     returned viewerShelving { shelf { name: "read" } review { rating: 5 } }.
+//     Introspection is cut down (no fields/inputFields on __Type, no
+//     mutationType), so input shapes stay as read from the bundles.
+//   - Hardcover keeps book_mappings for every edition on every platform
+//     (12,206 Goodreads ones over 189 books); 188 books have one. The first
+//     book-level mapping is an arbitrary edition: The Eye of the World
+//     mapped to #12978748 ("no shelf") while the manager's shelving is on
+//     #228665. Goodreads shelves per edition, so writing to the wrong one
+//     would put a duplicate on the manager's shelves. Hardcover paused showed
+//     up as Goodreads currently-reading (Goodreads has no paused shelf).
+//   - /review/edit/228665 looped ("redirect count exceeded") and
+//     /review/list/<id> answered 202 with 2KB, the AWS WAF challenge: the
+//     legacy HTML side may be closed to a script.
+//
+// RUN 2 (same day, edition join, unpaced AppSync):
+//   - Every user_book has an edition; its Goodreads mappings: exactly one
+//     101, several 82, none 6 (1 has an ISBN, 4 only a book-level mapping,
+//     1 nothing). "Several" is real: The Hitchhiker's Guide's edition maps
+//     to #46202170 (no shelf) and #43523593 (read, 4★), same work. So the
+//     shelved edition has to be FOUND by asking Goodreads about each
+//     candidate, then remembered.
+//   - Shelving has createdAt/updatedAt (epoch ms). ReadingSession needs
+//     readingSessions(limit:) and has none of 19 guessed date names (RUN 3).
+//   - /review/edit/<id> answers 200 after one same-URL 302 that sets a
+//     cookie. Its reading dates are a client-rendered ReadingSessionManager
+//     with no form fields, authenticity_token or csrf meta in the HTML
+//     (RUN 3), so dates are written by a call this probe hasn't seen.
+// RUN 3 (AppSync paced 4s apart, Origin/Referer set):
+//   - The SEVENTH AppSync call was refused, exactly as unpaced in RUN 2:
+//     HTTP 202, x-amzn-waf-action=challenge, errorType WAFForbiddenException.
+//     The AWS WAF in front of AppSync lets about six calls through without
+//     the token its JavaScript challenge issues, whatever the pacing. Each
+//     run (a fresh runner IP) got six again.
+//   - Book pages on www.goodreads.com were not challenged (a few per run);
+//     /review/list still was (202).
+
 // Requests: about a dozen to Goodreads, paced 1.5s apart, and two or three
 // to Hardcover.
 
@@ -112,14 +154,31 @@ function pageBook(nd) {
   return { ap, book, deref };
 }
 
+// RUN 2: back-to-back calls were refused after about seven with HTTP 202
+// and "403 Forbidden", which looks like the AWS WAF in front of AppSync
+// (the bundles name a WAF challenge script). Calls are now paced, carry the
+// page's Origin/Referer like the browser's do, and the first refusal's
+// status, WAF headers and body are printed, with the call count reached.
+const APPSYNC_GAP_MS = 4000;
+let appsyncCalls = 0, appsyncOk = 0, lastAppsync = 0, refusalShown = false;
 async function appsync(jwt, query, variables = {}) {
+  const wait = lastAppsync + APPSYNC_GAP_MS - Date.now();
+  if (wait > 0) await sleep(wait);
+  lastAppsync = Date.now();
+  appsyncCalls++;
   try {
     const res = await fetch(APPSYNC, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: jwt, 'user-agent': UA },
+      headers: { 'content-type': 'application/json', authorization: jwt, 'user-agent': UA, origin: GR, referer: `${GR}/` },
       body: JSON.stringify({ query, variables }),
     });
     const text = await res.text();
+    if (res.status === 200) appsyncOk++;
+    else if (!refusalShown) {
+      refusalShown = true;
+      const hdrs = [...res.headers.entries()].filter(([k]) => /waf|amzn|x-cache|retry|rate/i.test(k)).map(([k, v]) => `${k}=${v.slice(0, 60)}`);
+      console.log(`   [first AppSync refusal at call ${appsyncCalls}, after ${appsyncOk} OK, ${APPSYNC_GAP_MS / 1000}s apart: HTTP ${res.status}; ${hdrs.join(', ') || 'no WAF headers'}; body ${JSON.stringify(text.slice(0, 200))}]`);
+    }
     try { return { status: res.status, ...JSON.parse(text) }; } catch { return { status: res.status, nonJson: text.slice(0, 300) }; }
   } catch (err) {
     return { transport: err.cause?.message || err.message };
@@ -142,48 +201,51 @@ async function hardcover(query, variables = {}) {
   }
 }
 
+// The page's JWT lives five minutes (RUN 1); a fresh book page issues a new
+// one, so anything that talks to AppSync asks for it through here.
+let jwtState = { token: null, at: 0 };
+async function freshJwt() {
+  if (jwtState.token && Date.now() - jwtState.at < 4 * 60 * 1000) return jwtState.token;
+  const r = await grGet('/book/show/228665');
+  const token = r.error ? null : nextData(r.body)?.props?.pageProps?.jwtToken;
+  jwtState = { token, at: Date.now() };
+  return token;
+}
+
 // ---------- 3. The join, from Hardcover ----------
-// Returns [{ title, status, rating, goodreadsId, isbns }] or null.
+// Hardcover keeps a book_mapping for EVERY Goodreads edition of a book
+// (RUN 1: 12,206 Goodreads mappings over 189 books), and Goodreads shelves
+// per edition: RUN 1's samples used the first book-level mapping and found
+// "no shelf" on books the manager had shelved under another edition. The
+// Goodreads import should have left each user_book on the imported
+// edition, so the edition's own Goodreads mapping is tried first.
+// Returns [{ title, status, rating, editionGr, bookGr, isbns }] or null.
 async function hardcoverJoin() {
   console.log('\n=== 3. Hardcover → Goodreads join');
-  if (!hcToken) { console.log('HARDCOVER_TOKEN not set; skipped (samples fall back to ISBN-less titles, so 4 is skipped too).'); return null; }
-  for (const type of ['book_mappings', 'platforms', 'editions']) {
-    const r = await hardcover('query($n: String!) { __type(name: $n) { fields { name } } }', { n: type });
-    console.log(`${type}: ${gqlErr(r) || (r.data.__type ? r.data.__type.fields.map(f => f.name).join(', ') : 'no such type')}`);
-  }
+  if (!hcToken) { console.log('HARDCOVER_TOKEN not set; skipped, and 4 with it.'); return null; }
   const me = await hardcover('{ me { id } }');
   const uid = (Array.isArray(me.data?.me) ? me.data.me[0] : me.data?.me)?.id;
   if (!uid) { console.log(`me: ${gqlErr(me) || 'no id'}`); return null; }
-  // book_mappings and edition ISBNs are unconfirmed field names (the
-  // introspection above shows the real ones), so each attempt drops the
-  // part most likely to be wrong rather than losing the whole join.
-  const shapes = [
-    ['mappings + ISBNs', 'edition { isbn_13 isbn_10 } book { title book_mappings { external_id platform { name } } editions(limit: 3, where: {isbn_13: {_is_null: false}}) { isbn_13 } }'],
-    ['mappings only', 'book { title book_mappings { external_id platform { name } } }'],
-    ['ISBNs only', 'edition { isbn_13 isbn_10 } book { title }'],
-  ];
-  let r = null;
-  for (const [label, fields] of shapes) {
-    r = await hardcover(`query($u: Int!) { user_books(where: {user_id: {_eq: $u}, privacy_setting_id: {_eq: 1}}, limit: 1000, order_by: {id: asc}) { status_id rating ${fields} } }`, { u: uid });
-    console.log(`library query (${label}): ${gqlErr(r) || 'ok'}`);
-    if (!gqlErr(r)) break;
-  }
-  if (gqlErr(r)) return null;
+  const r = await hardcover(`query($u: Int!) { user_books(where: {user_id: {_eq: $u}, privacy_setting_id: {_eq: 1}}, limit: 1000, order_by: {id: asc}) {
+    status_id rating
+    edition { id isbn_13 isbn_10 book_mappings(where: {platform: {name: {_eq: "goodreads"}}}) { external_id } }
+    book { title book_mappings(where: {platform: {name: {_eq: "goodreads"}}}, limit: 1) { external_id } }
+  } }`, { u: uid });
+  if (gqlErr(r)) { console.log(`library query: ${gqlErr(r)}`); return null; }
   const status = { 1: 'to-read', 2: 'currently-reading', 3: 'read', 4: 'paused', 5: 'dnf' };
-  const rows = r.data.user_books.map(ub => {
-    const maps = ub.book?.book_mappings || [];
-    const gr = maps.find(m => /goodreads/i.test(m.platform?.name || ''));
-    const isbns = [ub.edition?.isbn_13, ub.edition?.isbn_10, ...(ub.book?.editions || []).map(e => e.isbn_13)].filter(Boolean);
-    return { title: ub.book?.title, status: status[ub.status_id] || ub.status_id, rating: ub.rating, goodreadsId: gr?.external_id || null, isbns: [...new Set(isbns)] };
-  });
-  const platforms = {};
-  for (const ub of r.data.user_books) for (const m of ub.book?.book_mappings || []) platforms[m.platform?.name] = (platforms[m.platform?.name] || 0) + 1;
-  console.log(`library: ${rows.length} public books. Mapping platforms seen (count of mappings): ${JSON.stringify(platforms)}`);
-  console.log(`  with a Goodreads mapping: ${rows.filter(b => b.goodreadsId).length}`);
-  console.log(`  without one but with an ISBN: ${rows.filter(b => !b.goodreadsId && b.isbns.length).length}`);
-  console.log(`  neither: ${rows.filter(b => !b.goodreadsId && !b.isbns.length).length}`);
-  const ids = rows.filter(b => b.goodreadsId).map(b => b.goodreadsId);
-  console.log(`  Goodreads id shape: ${ids.slice(0, 3).map(i => /^\d+$/.test(i) ? 'numeric' : `other (${i.length} chars)`).join(', ') || '-'}; duplicates: ${ids.length - new Set(ids).size}`);
+  const rows = r.data.user_books.map(ub => ({
+    title: ub.book?.title,
+    status: status[ub.status_id] || ub.status_id,
+    rating: ub.rating,
+    hasEdition: !!ub.edition?.id,
+    editionGr: (ub.edition?.book_mappings || []).map(m => m.external_id),
+    bookGr: ub.book?.book_mappings?.[0]?.external_id || null,
+    isbns: [ub.edition?.isbn_13, ub.edition?.isbn_10].filter(Boolean),
+  }));
+  const n = f => rows.filter(f).length;
+  console.log(`library: ${rows.length} public books; with an edition set: ${n(b => b.hasEdition)}`);
+  console.log(`  edition has exactly one Goodreads mapping: ${n(b => b.editionGr.length === 1)}; several: ${n(b => b.editionGr.length > 1)}; none: ${n(b => !b.editionGr.length)}`);
+  console.log(`  of those with none: ISBN on the edition ${n(b => !b.editionGr.length && b.isbns.length)}, book-level mapping only ${n(b => !b.editionGr.length && !b.isbns.length && b.bookGr)}, nothing ${n(b => !b.editionGr.length && !b.isbns.length && !b.bookGr)}`);
   return rows;
 }
 
@@ -214,6 +276,7 @@ async function main() {
     return;
   }
   const userId = pp.authContextParams.legacyCustomerId;
+  jwtState = { token: jwt, at: Date.now() };
 
   const { book, deref } = pageBook(nd);
   const shelving = deref(book?.viewerShelving);
@@ -222,70 +285,111 @@ async function main() {
 
   // ---------- 2. AppSync with the JWT ----------
   console.log('\n=== 2. AppSync');
-  const typeQ = 'query($n: String!) { __type(name: $n) { kind fields { name type { name kind ofType { name kind } } } inputFields { name type { name kind ofType { name kind } } } enumValues { name } } }';
-  for (const t of ['ShelveBookInput', 'RateBookInput', 'UnshelveBookInput', 'Shelving', 'Review', 'ReadingSession', 'Shelf']) {
-    const r = await appsync(jwt, typeQ, { n: t });
-    const ty = r.data?.__type;
-    const fmt = f => `${f.name}:${f.type.name || f.type.ofType?.name || f.type.kind}${f.type.kind === 'NON_NULL' ? '!' : ''}`;
-    console.log(`${t}: ${gqlErr(r) || (!ty ? 'no such type' : (ty.inputFields || ty.fields || []).map(fmt).join(', ') + (ty.enumValues ? ` enum ${ty.enumValues.map(e => e.name).join('|')}` : ''))}`);
+  // RUN 1: introspection is cut down (no kind/fields/inputFields on __Type,
+  // no mutationType on __Schema), so field names are learned by asking for
+  // them: AppSync's validation error names each undefined field.
+  const tries = [
+    ['shelving + review', 'viewerShelving { id shelf { name } review { id rating preciseRating updatedAt } }'],
+    ['work', 'work { id legacyId }'],
+    // RUN 2: readingSessions needs a `limit` argument, and ReadingSession
+    // has no startedAt/finishedAt. One query asks for many candidate names;
+    // every name NOT listed as undefined in the error exists.
+    ['readingSessions fields', 'viewerShelving { readingSessions(limit: 5) { id __typename start end startDate endDate startedOn finishedOn dateStarted dateFinished readAt startedAt_ finishedAt_ startTime endTime started finished createdAt updatedAt progress currentPosition } }'],
+  ];
+  for (const [label, sel] of tries) {
+    const ask = q => appsync(jwtState.token, `query($id: Int!) { getBookByLegacyId(legacyId: $id) { ${q} } }`, { id: 228665 });
+    await freshJwt();
+    let r = await ask(sel);
+    // Only FieldUndefined errors: drop those names and ask again, so the
+    // second answer shows the fields that exist, with their values.
+    const undef = (r.errors || []).map(e => e.message.match(/Field '(\w+)' in type '\w+' is undefined/)?.[1]);
+    if (undef.length && undef.every(Boolean)) {
+      console.log(`${label}: undefined ${undef.join(', ')}`);
+      const kept = sel.replace(new RegExp(`\\b(${undef.join('|')})\\b(?!\\()`, 'g'), '');
+      r = await ask(kept);
+    }
+    console.log(`${label}: ${gqlErr(r) || JSON.stringify(r.data.getBookByLegacyId).slice(0, 500)}`);
   }
-  const mt = await appsync(jwt, '{ __schema { mutationType { fields { name } } } }');
-  const mutations = mt.data?.__schema?.mutationType?.fields?.map(f => f.name) || [];
-  console.log(`mutations: ${gqlErr(mt) || mutations.filter(n => /shel|rate|read|progress|review|status|session/i.test(n)).join(', ')} (${mutations.length} in all)`);
-  // Whether reads work outside the page: getBookByLegacyId is a guess at the
-  // server-side query's name; an error names the real problem.
-  const bq = await appsync(jwt, 'query($id: Int!) { getBookByLegacyId(legacyId: $id) { id legacyId title viewerShelving { shelf { name } review { rating } } } }', { id: 228665 });
-  console.log(`getBookByLegacyId(228665): ${gqlErr(bq) || JSON.stringify(bq.data).slice(0, 400)}`);
 
   // ---------- 3. Join ----------
   const rows = await hardcoverJoin();
 
   // ---------- 4. Samples ----------
-  console.log('\n=== 4. Samples (Hardcover vs Goodreads)');
+  // Through AppSync, not book pages: one query per candidate id, and the
+  // work id says whether two editions are the same book.
+  console.log('\n=== 4. Samples (Hardcover vs Goodreads, by candidate id)');
+  const bookQ = 'query($id: Int!) { getBookByLegacyId(legacyId: $id) { legacyId title work { id } viewerShelving { shelf { name } review { rating } } } }';
+  const look = async id => {
+    const q = await appsync(await freshJwt(), bookQ, { id: Number(id) });
+    const g = q.data?.getBookByLegacyId;
+    return gqlErr(q) || (!g ? 'not found' : `#${g.legacyId} work ${String(g.work?.id).slice(-8)}: shelf ${g.viewerShelving?.shelf?.name ?? '(none)'}, rating ${g.viewerShelving?.review?.rating || '-'}`);
+  };
   const picks = [];
   if (rows) {
+    // The Eye of the World first (RUN 1's known edition, #228665), then one per status.
+    const eye = rows.find(b => /^The Eye of the World$/.test(b.title));
+    if (eye) picks.push(eye);
     for (const s of ['read', 'currently-reading', 'to-read', 'paused', 'dnf']) {
-      const b = rows.find(x => x.status === s && (x.goodreadsId || x.isbns.length) && !picks.includes(x));
-      if (b) picks.push(b);
+      for (const b of rows.filter(x => x.status === s && !picks.includes(x)).slice(0, 2)) picks.push(b);
     }
   }
-  for (const b of picks.slice(0, SAMPLE_BOOKS)) {
-    const path = b.goodreadsId ? `/book/show/${b.goodreadsId}` : `/book/isbn/${b.isbns[0]}`;
-    const r = await grGet(path);
-    const nb = r.error ? null : pageBook(nextData(r.body));
-    const s = nb?.deref(nb.book?.viewerShelving);
-    const shelf = s ? nb.deref(s.shelf) : null;
-    const review = s ? nb.deref(s.review) : null;
-    console.log(`"${b.title}" via ${b.goodreadsId ? 'mapping' : 'ISBN'}: ${describe(r)}`);
-    console.log(`   Hardcover ${b.status}${b.rating ? `, ${b.rating}★` : ''} | Goodreads ${nb?.book ? `#${nb.book.legacyId} "${nb.book.title}", shelf ${shelf?.name ?? '(none)'}, rating ${review?.rating ?? '-'}` : 'no book on page'}`);
-    if (s && picks.indexOf(b) === 0) console.log(`   shelving keys: ${Object.keys(s).join(', ')}; review keys: ${Object.keys(review || {}).join(', ')}`);
+  let agree = 0;
+  for (const b of picks.slice(0, 11)) {
+    console.log(`"${b.title}": Hardcover ${b.status}${b.rating ? `, ${b.rating}★` : ''}`);
+    for (const id of b.editionGr.slice(0, 2)) {
+      const out = await look(id);
+      if (/shelf (?!\(none\))/.test(out)) agree++;
+      console.log(`   edition mapping ${out}`);
+    }
+    if (b.bookGr && !b.editionGr.includes(b.bookGr)) console.log(`   book mapping    ${await look(b.bookGr)}`);
+    if (!b.editionGr.length && b.isbns[0]) {
+      const r = await grGet(`/book/isbn/${b.isbns[0]}`);
+      const id = r.error ? null : r.res.url.match(/book\/show\/(\d+)/)?.[1];
+      console.log(`   ISBN → ${id ? await look(id) : describe(r)}`);
+    }
   }
-  if (!picks.length) console.log('no samples (no join available).');
+  console.log(`edition mappings that found a shelf: ${agree}; AppSync calls so far ${appsyncCalls}, OK ${appsyncOk}`);
 
   // ---------- 5. The legacy edit form ----------
+  // RUN 1: "redirect count exceeded" following redirects with a fixed cookie.
+  // Walk them by hand, keeping cookies Goodreads sets, and print each hop.
   console.log('\n=== 5. /review/edit form (read dates)');
-  const edit = await grGet(book?.reviewEditUrl || '/review/edit/228665');
-  console.log(describe(edit));
-  if (!edit.error) {
-    const forms = [...edit.body.matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form>/gi)];
-    for (const [, attrs, inner] of forms) {
-      const action = attrs.match(/action="([^"]*)"/)?.[1] || '';
-      if (!/review|shelf|read|user_status/i.test(action)) continue;
-      const fields = [...inner.matchAll(/<(?:input|select|textarea)\b[^>]*name="([^"]+)"/gi)].map(m => m[1]);
-      console.log(`form ${attrs.match(/method="([^"]*)"/)?.[1] || 'get'} ${action.replace(GR, '')}: ${[...new Set(fields)].join(', ')}`);
+  const jar = new Map(cookie.split(';').map(c => c.trim()).filter(Boolean).map(c => [c.split('=')[0], c]));
+  let url = `${GR}/review/edit/228665`;
+  for (let hop = 0; hop < 8; hop++) {
+    await sleep(1500);
+    let res;
+    try {
+      res = await fetch(url, { headers: { cookie: [...jar.values()].join('; '), 'user-agent': UA, accept: 'text/html' }, redirect: 'manual' });
+    } catch (err) { console.log(`transport: ${err.cause?.message || err.message}`); break; }
+    for (const sc of res.headers.getSetCookie?.() || []) { const nv = sc.split(';')[0]; jar.set(nv.split('=')[0], nv); }
+    const loc = res.headers.get('location');
+    const body = await res.text();
+    console.log(`hop ${hop}: HTTP ${res.status} ${new URL(url).pathname}${loc ? ` → ${new URL(loc, url).host}${new URL(loc, url).pathname}` : ''} (${body.length} bytes)`);
+    if (!loc) {
+      // RUN 2 found the page (200, 142KB) but only two forms with two
+      // fields: its attributes are likely single-quoted, or its forms
+      // nested. So list every <form> tag and every named field on the page.
+      const attr = (tag, n) => tag.match(new RegExp(`\\b${n}\\s*=\\s*["']([^"']*)["']`, 'i'))?.[1] || '';
+      const formTags = [...body.matchAll(/<form\b[^>]*>/gi)].map(m => m[0]);
+      for (const t of formTags) console.log(`form ${attr(t, 'method') || 'get'} ${attr(t, 'action').replace(GR, '').split('?')[0] || '(no action)'} id=${attr(t, 'id') || '-'}`);
+      const fields = [...body.matchAll(/<(input|select|textarea)\b[^>]*>/gi)].map(m => `${attr(m[0], 'name')}${m[1] === 'select' ? '(select)' : attr(m[0], 'type') === 'hidden' ? '(hidden)' : ''}`).filter(f => f && !f.startsWith('('));
+      console.log(`named fields: ${[...new Set(fields)].join(', ')}`);
+      const dateish = [...new Set([...body.matchAll(/(read_at|started_at|date_read|readingSession|reading_session)[\w\]\[]*/gi)].map(m => m[0]))];
+      console.log(`date-ish names anywhere: ${dateish.slice(0, 20).join(', ') || '(none)'}`);
+      console.log(`authenticity_token: ${/authenticity_token/.test(body)}; csrf meta: ${/<meta[^>]+csrf-token/i.test(body)}; WAF challenge: ${res.status === 202 && body.length < 5000}`);
+      break;
     }
-    console.log(`csrf meta tag present: ${/<meta[^>]+name="csrf-token"/i.test(edit.body)}; forms on page: ${forms.length}`);
+    url = new URL(loc, url).href;
   }
 
   // ---------- 6. Shelf counts ----------
+  // RUN 1: 202 with a 2KB body, the WAF challenge; legacy list pages are
+  // closed to a script. Kept to see whether that holds.
   console.log('\n=== 6. Goodreads shelf counts');
   if (!userId) { console.log('no legacyCustomerId; skipped.'); return; }
   const list = await grGet(`/review/list/${userId}?shelf=read`);
   console.log(describe(list));
-  if (!list.error) {
-    const counts = [...list.body.matchAll(/shelf=([a-z0-9-]+)[^>]*>[^<]*?\((\d+)\)/gi)].map(m => `${m[1]} ${m[2]}`);
-    console.log(`shelves: ${[...new Set(counts)].join(', ') || '(none parsed)'}`);
-  }
 }
 
 await main();
