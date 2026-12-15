@@ -69,6 +69,28 @@
 //   - /review/edit/228665 looped ("redirect count exceeded") and
 //     /review/list/<id> answered 202 with 2KB, the AWS WAF challenge: the
 //     legacy HTML side may be closed to a script.
+//
+// RUN 2 (same day, edition join, unpaced AppSync):
+//   - Every user_book has an edition; its Goodreads mappings: exactly one
+//     101, several 82, none 6 (1 has an ISBN, 4 only a book-level mapping,
+//     1 nothing). "Several" is real: The Hitchhiker's Guide's edition maps
+//     to #46202170 (no shelf) and #43523593 (read, 4★), same work. So the
+//     shelved edition has to be FOUND by asking Goodreads about each
+//     candidate, then remembered.
+//   - Shelving has createdAt/updatedAt (epoch ms). ReadingSession needs
+//     readingSessions(limit:) and has none of 19 guessed date names (RUN 3).
+//   - /review/edit/<id> answers 200 after one same-URL 302 that sets a
+//     cookie. Its reading dates are a client-rendered ReadingSessionManager
+//     with no form fields, authenticity_token or csrf meta in the HTML
+//     (RUN 3), so dates are written by a call this probe hasn't seen.
+// RUN 3 (AppSync paced 4s apart, Origin/Referer set):
+//   - The SEVENTH AppSync call was refused, exactly as unpaced in RUN 2:
+//     HTTP 202, x-amzn-waf-action=challenge, errorType WAFForbiddenException.
+//     The AWS WAF in front of AppSync lets about six calls through without
+//     the token its JavaScript challenge issues, whatever the pacing. Each
+//     run (a fresh runner IP) got six again.
+//   - Book pages on www.goodreads.com were not challenged (a few per run);
+//     /review/list still was (202).
 
 // Requests: about a dozen to Goodreads, paced 1.5s apart, and two or three
 // to Hardcover.
