@@ -132,14 +132,31 @@ function pageBook(nd) {
   return { ap, book, deref };
 }
 
+// RUN 2: back-to-back calls were refused after about seven with HTTP 202
+// and "403 Forbidden", which looks like the AWS WAF in front of AppSync
+// (the bundles name a WAF challenge script). Calls are now paced, carry the
+// page's Origin/Referer like the browser's do, and the first refusal's
+// status, WAF headers and body are printed, with the call count reached.
+const APPSYNC_GAP_MS = 4000;
+let appsyncCalls = 0, appsyncOk = 0, lastAppsync = 0, refusalShown = false;
 async function appsync(jwt, query, variables = {}) {
+  const wait = lastAppsync + APPSYNC_GAP_MS - Date.now();
+  if (wait > 0) await sleep(wait);
+  lastAppsync = Date.now();
+  appsyncCalls++;
   try {
     const res = await fetch(APPSYNC, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: jwt, 'user-agent': UA },
+      headers: { 'content-type': 'application/json', authorization: jwt, 'user-agent': UA, origin: GR, referer: `${GR}/` },
       body: JSON.stringify({ query, variables }),
     });
     const text = await res.text();
+    if (res.status === 200) appsyncOk++;
+    else if (!refusalShown) {
+      refusalShown = true;
+      const hdrs = [...res.headers.entries()].filter(([k]) => /waf|amzn|x-cache|retry|rate/i.test(k)).map(([k, v]) => `${k}=${v.slice(0, 60)}`);
+      console.log(`   [first AppSync refusal at call ${appsyncCalls}, after ${appsyncOk} OK, ${APPSYNC_GAP_MS / 1000}s apart: HTTP ${res.status}; ${hdrs.join(', ') || 'no WAF headers'}; body ${JSON.stringify(text.slice(0, 200))}]`);
+    }
     try { return { status: res.status, ...JSON.parse(text) }; } catch { return { status: res.status, nonJson: text.slice(0, 300) }; }
   } catch (err) {
     return { transport: err.cause?.message || err.message };
@@ -252,12 +269,24 @@ async function main() {
   const tries = [
     ['shelving + review', 'viewerShelving { id shelf { name } review { id rating preciseRating updatedAt } }'],
     ['work', 'work { id legacyId }'],
-    ['readingSessions (guess)', 'viewerShelving { readingSessions { id startedAt finishedAt } }'],
-    ['shelving dates (guess)', 'viewerShelving { createdAt updatedAt }'],
+    // RUN 2: readingSessions needs a `limit` argument, and ReadingSession
+    // has no startedAt/finishedAt. One query asks for many candidate names;
+    // every name NOT listed as undefined in the error exists.
+    ['readingSessions fields', 'viewerShelving { readingSessions(limit: 5) { id __typename start end startDate endDate startedOn finishedOn dateStarted dateFinished readAt startedAt_ finishedAt_ startTime endTime started finished createdAt updatedAt progress currentPosition } }'],
   ];
   for (const [label, sel] of tries) {
-    const r = await appsync(await freshJwt(), `query($id: Int!) { getBookByLegacyId(legacyId: $id) { ${sel} } }`, { id: 228665 });
-    console.log(`${label}: ${gqlErr(r) || JSON.stringify(r.data.getBookByLegacyId).slice(0, 400)}`);
+    const ask = q => appsync(jwtState.token, `query($id: Int!) { getBookByLegacyId(legacyId: $id) { ${q} } }`, { id: 228665 });
+    await freshJwt();
+    let r = await ask(sel);
+    // Only FieldUndefined errors: drop those names and ask again, so the
+    // second answer shows the fields that exist, with their values.
+    const undef = (r.errors || []).map(e => e.message.match(/Field '(\w+)' in type '\w+' is undefined/)?.[1]);
+    if (undef.length && undef.every(Boolean)) {
+      console.log(`${label}: undefined ${undef.join(', ')}`);
+      const kept = sel.replace(new RegExp(`\\b(${undef.join('|')})\\b(?!\\()`, 'g'), '');
+      r = await ask(kept);
+    }
+    console.log(`${label}: ${gqlErr(r) || JSON.stringify(r.data.getBookByLegacyId).slice(0, 500)}`);
   }
 
   // ---------- 3. Join ----------
@@ -297,7 +326,7 @@ async function main() {
       console.log(`   ISBN → ${id ? await look(id) : describe(r)}`);
     }
   }
-  console.log(`edition mappings that found a shelf: ${agree}`);
+  console.log(`edition mappings that found a shelf: ${agree}; AppSync calls so far ${appsyncCalls}, OK ${appsyncOk}`);
 
   // ---------- 5. The legacy edit form ----------
   // RUN 1: "redirect count exceeded" following redirects with a fixed cookie.
@@ -316,13 +345,17 @@ async function main() {
     const body = await res.text();
     console.log(`hop ${hop}: HTTP ${res.status} ${new URL(url).pathname}${loc ? ` → ${new URL(loc, url).host}${new URL(loc, url).pathname}` : ''} (${body.length} bytes)`);
     if (!loc) {
-      const forms = [...body.matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form>/gi)];
-      for (const [, attrs, inner] of forms) {
-        const action = attrs.match(/action="([^"]*)"/)?.[1] || '';
-        const fields = [...inner.matchAll(/<(?:input|select|textarea)\b[^>]*name="([^"]+)"/gi)].map(m => m[1]);
-        console.log(`form ${attrs.match(/method="([^"]*)"/)?.[1] || 'get'} ${action.replace(GR, '').split('?')[0]}: ${[...new Set(fields)].join(', ')}`);
-      }
-      console.log(`forms: ${forms.length}; csrf meta: ${/<meta[^>]+name="csrf-token"/i.test(body)}; WAF challenge: ${res.status === 202 && body.length < 5000}`);
+      // RUN 2 found the page (200, 142KB) but only two forms with two
+      // fields: its attributes are likely single-quoted, or its forms
+      // nested. So list every <form> tag and every named field on the page.
+      const attr = (tag, n) => tag.match(new RegExp(`\\b${n}\\s*=\\s*["']([^"']*)["']`, 'i'))?.[1] || '';
+      const formTags = [...body.matchAll(/<form\b[^>]*>/gi)].map(m => m[0]);
+      for (const t of formTags) console.log(`form ${attr(t, 'method') || 'get'} ${attr(t, 'action').replace(GR, '').split('?')[0] || '(no action)'} id=${attr(t, 'id') || '-'}`);
+      const fields = [...body.matchAll(/<(input|select|textarea)\b[^>]*>/gi)].map(m => `${attr(m[0], 'name')}${m[1] === 'select' ? '(select)' : attr(m[0], 'type') === 'hidden' ? '(hidden)' : ''}`).filter(f => f && !f.startsWith('('));
+      console.log(`named fields: ${[...new Set(fields)].join(', ')}`);
+      const dateish = [...new Set([...body.matchAll(/(read_at|started_at|date_read|readingSession|reading_session)[\w\]\[]*/gi)].map(m => m[0]))];
+      console.log(`date-ish names anywhere: ${dateish.slice(0, 20).join(', ') || '(none)'}`);
+      console.log(`authenticity_token: ${/authenticity_token/.test(body)}; csrf meta: ${/<meta[^>]+csrf-token/i.test(body)}; WAF challenge: ${res.status === 202 && body.length < 5000}`);
       break;
     }
     url = new URL(loc, url).href;
