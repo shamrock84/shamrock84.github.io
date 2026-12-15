@@ -3,7 +3,9 @@
 // along on Goodreads see them. Goodreads has no API; everything below was
 // observed by scripts/probe-goodreads.mjs (RUNs 1–3) — read its header
 // before changing a request. In short:
-//   - A saved login cookie (GOODREADS_COOKIE) signs a script in. A book page
+//   - A saved login cookie (GOODREADS_COOKIE) signs a script in; the one
+//     saved in 2026-12 expires in December 2027 (at-main; probe header),
+//     and a signed-out run fails red so a replacement is noticed. A book page
 //     (/book/show/<legacyId>) carries, in __NEXT_DATA__, a JWT for Goodreads'
 //     AppSync GraphQL API that lives FIVE MINUTES, the book's kca:// id, and
 //     the viewer's shelf and rating for that edition. Pages are read, never
