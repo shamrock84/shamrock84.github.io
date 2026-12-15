@@ -204,6 +204,28 @@ try {
     assert.deepEqual(w2.calls.mutations.map(m => [m.query, m.input.rating]), [['RateBook', 3]]);
   }
 
+  // The log names what Goodreads held before and how the edition was
+  // chosen: remembered, the shelved candidate, or the first (never shelved).
+  {
+    const lines = [];
+    const logTo = (world, over) => run({ env: env(over), fetchImpl: world.fetchImpl, sleep: async () => {}, log: l => lines.push(l) });
+    const said = re => assert.ok(lines.some(l => re.test(l)), `expected a log line matching ${re}:\n${lines.join('\n')}`);
+
+    writeBooks([{ id: 1, title: 'The Egg', status: 'reading' }]);
+    assert.equal(await logTo(fakeWorld({ pages: { 17563539: { shelf: 'read', rating: 3 } } })), 0);
+    said(/^"The Egg" → Goodreads #17563539 \(remembered edition; was read, 3★\): shelf → currently-reading$/);
+
+    writeFileSync(STATE, serializeState({ version: 1, books: { 2: { shelf: 'to-read', rating: null } } }));
+    writeBooks([{ id: 2, title: 'East of Eden', status: 'reading' }]);
+    assert.equal(await logTo(fakeWorld({ pages: { hc2: { candidates: ['9', '4406'] }, 9: {}, 4406: { shelf: 'to-read' } } })), 0);
+    said(/^"East of Eden" → Goodreads #4406 \(shelved edition; was to-read\): shelf → currently-reading$/);
+
+    writeFileSync(STATE, serializeState({ version: 1, books: {} }));
+    writeBooks([{ id: 3, title: 'New', status: 'want' }]);
+    assert.equal(await logTo(fakeWorld({ pages: { hc3: { candidates: ['7', '8'] }, 7: {}, 8: {} } }), { GOODREADS_DRY_RUN: '1' }), 0);
+    said(/^Dry run: "New" → Goodreads #7 \(first candidate edition; was unshelved\): shelf → to-read$/);
+  }
+
   // Already right on Goodreads (changed there by hand): settled, nothing sent.
   {
     writeFileSync(STATE, serializeState({ version: 1, books: { 1: { shelf: 'to-read', rating: null, gr: '5' } } }));
