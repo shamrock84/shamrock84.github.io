@@ -107,10 +107,16 @@ export async function run({ env = process.env, fetchImpl = fetch, sleep, log = c
         break;
       }
       const what = writes.map(w => (w.kind === 'shelf' ? `shelf → ${w.input.shelfName}` : `rating → ${w.input.rating}★`)).join(', ') || 'already matches';
-      if (DRY) { log(`Dry run: ${label} (Goodreads #${page.legacyId}, now ${page.shelf || 'unshelved'}${page.rating ? `, ${page.rating}★` : ''}): ${what}`); continue; }
+      // What Goodreads held before, and how this edition was chosen, so a log
+      // alone shows the write went to the edition the manager had shelved:
+      // "remembered" (gr from an earlier run), "shelved" (the candidate that
+      // had a shelf) or "first candidate" (none had one: a book new to Goodreads).
+      const how = prev.gr ? 'remembered' : page.shelf ? 'shelved' : 'first candidate';
+      const was = `was ${page.shelf || 'unshelved'}${page.rating ? `, ${page.rating}★` : ''}`;
+      if (DRY) { log(`Dry run: ${label} → Goodreads #${page.legacyId} (${how} edition; ${was}): ${what}`); continue; }
       for (const w of writes) await client.mutate(page.jwt, w.query, w.input);
       state.books[id] = settled(prev, c.want, page.legacyId);
-      log(`${label} → Goodreads #${page.legacyId}: ${what}`);
+      log(`${label} → Goodreads #${page.legacyId} (${how} edition; ${was}): ${what}`);
     } catch (err) {
       if (err instanceof GoodreadsAuth) { authFailed = true; log(`::error::${err.message}. Copy the Cookie header from a signed-in goodreads.com page into the GOODREADS_COOKIE secret.`); break; }
       if (err instanceof GoodreadsLimit) { log(`::warning::${err.message}; the remaining changes wait for the next run.`); break; }
