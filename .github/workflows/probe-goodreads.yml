@@ -1,0 +1,51 @@
+name: Probe Goodreads signed in (manual, read-only)
+
+# Deliberately workflow_dispatch ONLY — never add a schedule trigger here, the
+# same rule the other manual workflows follow.
+#
+# Shows what a Hardcover → Goodreads write-back could use: whether a saved
+# Goodreads login cookie signs in, whether the page's token authenticates
+# Goodreads' GraphQL API, how Hardcover books map to Goodreads books, and
+# what the legacy review-edit form posts. See scripts/probe-goodreads.mjs's
+# header.
+#
+# Inputs (repository secrets):
+#   GOODREADS_COOKIE: the whole Cookie header of a signed-in goodreads.com
+#     request (browser developer tools → Network → any www.goodreads.com
+#     request → Request Headers → cookie). It is a login: treat it like a
+#     password. Only cookie names are printed.
+#   HARDCOVER_TOKEN: the existing myBooks token, for the join.
+#
+# Read-only: GETs and GraphQL queries, never a mutation or a form POST.
+# The log is public, like every Actions log in this repository.
+on:
+  workflow_dispatch: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      # Blobless + sparse checkout: skips mfl/PSD and images/, which no
+      # workflow here reads. Same five directories everywhere on purpose;
+      # see sync-fantasy-rosters.yml for the reasoning and the numbers.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Probe Goodreads
+        env:
+          GOODREADS_COOKIE: ${{ secrets.GOODREADS_COOKIE }}
+          HARDCOVER_TOKEN: ${{ secrets.HARDCOVER_TOKEN }}
+        run: node scripts/probe-goodreads.mjs
