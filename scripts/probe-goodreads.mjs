@@ -91,6 +91,12 @@
 //     run (a fresh runner IP) got six again.
 //   - Book pages on www.goodreads.com were not challenged (a few per run);
 //     /review/list still was (202).
+//
+// Cookie lifetime (read by the manager in the browser, 2026-12-15): the
+// at-main cookie in the copied GOODREADS_COOKIE expires in December 2027.
+// Goodreads never re-sets it (RUN 1), so expect a new cookie by then, or
+// sooner if the session is ended (signing out in that browser, a password
+// change, "sign out everywhere", an Amazon security check).
 
 // Requests: about a dozen to Goodreads, paced 1.5s apart, and two or three
 // to Hardcover.
