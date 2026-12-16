@@ -104,7 +104,10 @@ function page({ legacyId, shelf = null, rating = null, signedIn = true, title = 
     edition: { isbn_13: '9780000000001', book_mappings: [{ external_id: '46202170' }, { external_id: '43523593' }] },
     book: { book_mappings: [{ external_id: '10052680' }] },
   };
-  assert.deepEqual(candidatePaths(ub), ['/book/show/46202170', '/book/show/43523593', '/book/show/10052680'].slice(0, MAX_CANDIDATES));
+  // Edition mappings, then book-level mappings, then the ISBN, capped.
+  assert.deepEqual(candidatePaths(ub), ['/book/show/46202170', '/book/show/43523593', '/book/show/10052680', '/book/isbn/9780000000001']);
+  const many = { edition: { book_mappings: [1, 2, 3, 4].map(n => ({ external_id: String(n) })) }, book: { book_mappings: [5, 6, 7, 8].map(n => ({ external_id: String(n) })) } };
+  assert.equal(candidatePaths(many).length, MAX_CANDIDATES);
   assert.deepEqual(candidatePaths({ edition: { isbn_13: '9780000000002', book_mappings: [] }, book: { book_mappings: [] } }), ['/book/isbn/9780000000002']);
   assert.deepEqual(candidatePaths({ edition: { book_mappings: [{ external_id: '5' }] }, book: { book_mappings: [{ external_id: '5' }] } }), ['/book/show/5'], 'deduplicated');
   assert.deepEqual(candidatePaths(undefined), []);
@@ -224,6 +227,29 @@ try {
     writeBooks([{ id: 3, title: 'New', status: 'want' }]);
     assert.equal(await logTo(fakeWorld({ pages: { hc3: { candidates: ['7', '8'] }, 7: {}, 8: {} } }), { GOODREADS_DRY_RUN: '1' }), 0);
     said(/^Dry run: "New" → Goodreads #7 \(first candidate edition; was unshelved\): shelf → to-read$/);
+  }
+
+  // Piranesi (2026-12-16): on record since the baseline, but no candidate
+  // edition is shelved, so Goodreads has it under another edition. Nothing
+  // is written (it would be a duplicate); the change settles with a warning.
+  // A book new since the baseline may still take the first candidate.
+  {
+    const lines = [];
+    writeFileSync(STATE, serializeState({ version: 1, books: { 5: { shelf: 'currently-reading', rating: null } } }));
+    writeBooks([{ id: 5, title: 'Piranesi', status: 'read', rating: 4 }, { id: 6, title: 'Brand new', status: 'want' }]);
+    const w = fakeWorld({ pages: { hc5: { candidates: ['50202953', '55421064'] }, 50202953: {}, 55421064: {}, hc6: { candidates: ['61'] }, 61: {} } });
+    assert.equal(await run({ env: env(), fetchImpl: w.fetchImpl, sleep: async () => {}, log: l => lines.push(l) }), 0);
+    assert.deepEqual(w.calls.mutations.map(m => [m.input.id.split('.').pop(), m.query]), [['61', 'ShelveBook']], 'only the new book is written');
+    assert.ok(lines.some(l => /^::warning::"Piranesi": none of the 2 Goodreads editions/.test(l)), lines.join('\n'));
+    const st = JSON.parse(readFileSync(STATE, 'utf8')).books;
+    assert.deepEqual(st[5], { shelf: 'read', rating: 4 }, 'settled, no edition remembered');
+    assert.equal(st[6].gr, '61');
+    // Given its number by hand, the next change goes straight there.
+    writeFileSync(STATE, serializeState({ version: 1, books: { 5: { shelf: 'read', rating: 4, gr: '7777' } } }));
+    writeBooks([{ id: 5, title: 'Piranesi', status: 'read', rating: 5 }]);
+    const w2 = fakeWorld({ pages: { 7777: { shelf: 'read', rating: 4 } } });
+    assert.equal(await go(w2), 0);
+    assert.deepEqual(w2.calls.mutations.map(m => [m.query, m.input.rating]), [['RateBook', 5]]);
   }
 
   // Already right on Goodreads (changed there by hand): settled, nothing sent.
