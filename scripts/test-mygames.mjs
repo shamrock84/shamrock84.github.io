@@ -66,6 +66,25 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.ok(html.includes('<script src="/analytics.js" async></script>'), 'pages with a login load analytics.js');
 }
 
+// ---- Home-screen and tab icons -----------------------------------------------------
+// Every linked file is in the repo, and the touch icon is 180×180 and opaque
+// (iOS fills transparency with black, hiding the logo). Read through git: CI's
+// sparse checkout leaves gamesicons/ out of the working tree, but git still
+// lists and serves it (blobless, fetched on demand). Same check as myTV's.
+{
+  const { execFileSync } = await import('node:child_process');
+  const git = (...args) => execFileSync('git', args, { cwd: new URL('..', import.meta.url), maxBuffer: 1 << 20 });
+  const links = [...html.matchAll(/href="\/(gamesicons\/[^"?]+)/g)].map((m) => m[1]).sort();
+  assert.deepEqual(links, ['gamesicons/apple-touch-icon.png', 'gamesicons/favicon-16x16.png', 'gamesicons/favicon-32x32.png', 'gamesicons/favicon.ico']);
+  const tracked = git('ls-files', 'gamesicons').toString().trim().split('\n');
+  for (const f of links) assert.ok(tracked.includes(f), `${f} is committed`);
+  const png = git('cat-file', 'blob', 'HEAD:gamesicons/apple-touch-icon.png');
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [180, 180]);
+  assert.equal(png[25], 2, 'colour type 2: RGB, no alpha');
+  assert.ok(html.includes('<meta name="apple-mobile-web-app-title" content="myGames">'));
+  assert.ok(!/rel="manifest"/.test(html), 'no manifest: a standalone home-screen app would need its own login');
+}
+
 // ---- The task scripts and workflows know GAMES_TASKS ------------------------------
 {
   for (const f of ['fetch-tasks', 'mark-tasks-done', 'rename-task-category']) {

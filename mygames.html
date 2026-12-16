@@ -5,7 +5,17 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>myGames</title>
 	<meta property="og:title" content="myGames"/>
+	<!-- Home-screen and tab icons, rendered from images/mygameslogo.svg (myTV's
+	     tvicons/ layout). The touch icon is opaque white: iOS fills a
+	     transparent one with black, hiding the black logo. No web manifest on
+	     purpose: iOS honours a manifest's standalone display, and a standalone
+	     home-screen app keeps its own storage, so it would need its own login. -->
+	<link rel="apple-touch-icon" href="/gamesicons/apple-touch-icon.png?v=1">
+	<meta name="apple-mobile-web-app-title" content="myGames">
 	<link rel="icon" type="image/svg+xml" href="/images/mygameslogo.svg">
+	<link rel="icon" type="image/png" sizes="32x32" href="/gamesicons/favicon-32x32.png?v=1">
+	<link rel="icon" type="image/png" sizes="16x16" href="/gamesicons/favicon-16x16.png?v=1">
+	<link rel="shortcut icon" href="/gamesicons/favicon.ico?v=1">
 	<meta name="theme-color" media="(prefers-color-scheme: light)" content="#4F2683">
 	<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#140f1e">
 	<script src="/site-switcher.js" data-site="games"></script>
@@ -26,8 +36,7 @@
 
 		Logo images/mygameslogo.svg: black on transparent, like the other sites,
 		so the dark-mode invert works; it must match site-switcher.js's SITES
-		entry (test-site-switcher.mjs). It doubles as the favicon until there
-		are PNG icons.
+		entry (test-site-switcher.mjs). gamesicons/ is rendered from it.
 	-->
 	<style>
 		/* Same palette and shell as myffl.html, vikings.html and bangers.html
