@@ -447,13 +447,24 @@ function scanText(text, found) {
   for (const m of text.matchAll(/["'`](\/[\w\/.-]*(?:user_status|progress|reading_session|readingsession)[\w\/.-]*)["'`]/gi)) found.paths.add(m[1]);
   for (const m of text.matchAll(/\b((?:update|set|create|post|save|submit|add)\w*(?:Progress|UserStatus|ReadingSession|Status)\w*)\b/g)) found.names.add(m[1]);
   for (const m of text.matchAll(/user_status\[(\w+)\]/g)) found.fields.add(`user_status[${m[1]}]`);
+  // RUN 4: the home page's CurrentlyReading component has updateReadingProgress
+  // and the scripts name /user_status.json. Show the code around each, once,
+  // so the request's method, fields and token handling can be read.
+  for (const key of ['/user_status.json', 'updateReadingProgress', 'updateProgress', '/home/load_reading_sessions']) {
+    if (found.context.has(key)) continue;
+    let at = text.indexOf(key);
+    // Skip CSS class names (updateReadingProgress__headerInput) for the
+    // function: the first occurrence not followed by "__".
+    while (at >= 0 && text.startsWith('__', at + key.length)) at = text.indexOf(key, at + 1);
+    if (at >= 0 && !/^\s*<|<html/i.test(text.slice(0, 200))) found.context.set(key, text.slice(Math.max(0, at - 500), at + 900).replace(/\s+/g, ' '));
+  }
 }
 
 async function progressProbe() {
   console.log('\n=== 7. Progress updates');
   const attr = (tag, n) => tag.match(new RegExp(`\\b${n}\\s*=\\s*["']([^"']*)["']`, 'i'))?.[1] || '';
   const scripts = new Map(); // src → first page that loaded it
-  const found = { docs: new Map(), otherOps: new Set(), paths: new Set(), names: new Set(), fields: new Set() };
+  const found = { docs: new Map(), otherOps: new Set(), paths: new Set(), names: new Set(), fields: new Set(), context: new Map() };
   for (const path of PROGRESS_PAGES) {
     const r = await getWithJar(path);
     if (r.error) { console.log(`${path}: ${r.error}`); continue; }
@@ -500,6 +511,17 @@ async function progressProbe() {
   console.log(`progress-shaped paths: ${[...found.paths].join(', ') || '(none)'}`);
   console.log(`progress-shaped function names: ${[...found.names].slice(0, 40).join(', ') || '(none)'}`);
   console.log(`user_status form fields: ${[...found.fields].join(', ') || '(none)'}`);
+  for (const [key, ctx] of found.context) console.log(`\ncode around ${key}:\n  ${ctx}`);
+  // The CurrentlyReading props on the home page: what a sync could read.
+  const home = await getWithJar('/');
+  const props = home.body?.match(/data-react-class=["']ReactComponents\.CurrentlyReading["'][^>]*data-react-props=["']([^"']+)["']/)?.[1];
+  if (props) {
+    try {
+      const json = JSON.parse(props.replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+      const shape = v => Array.isArray(v) ? [v.length ? shape(v[0]) : '[]'] : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === 'object' ? shape(x) : typeof x])) : typeof v;
+      console.log(`\nCurrentlyReading props shape: ${JSON.stringify(shape(json)).slice(0, 1500)}`);
+    } catch (e) { console.log(`CurrentlyReading props unreadable: ${e.message}`); }
+  } else console.log('\nCurrentlyReading props not found on the home page.');
 }
 
 await main();
