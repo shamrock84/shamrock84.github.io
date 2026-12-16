@@ -112,6 +112,9 @@ const SAMPLE_BOOKS = 5;
 const cookie = (process.env.GOODREADS_COOKIE || '').trim().replace(/^cookie:\s*/i, '').replace(/^["']|["']$/g, '');
 const hcToken = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
 
+// PROBE_PART=progress runs only section 7 (after the sign-in check), and
+// makes no AppSync call, so the WAF's six stay unspent.
+const PART = (process.env.PROBE_PART || 'all').trim();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let lastGr = 0;
 async function grGet(path) {
@@ -283,6 +286,7 @@ async function main() {
   }
   const userId = pp.authContextParams.legacyCustomerId;
   jwtState = { token: jwt, at: Date.now() };
+  if (PART === 'progress') { await progressProbe(); return; }
 
   const { book, deref } = pageBook(nd);
   const shelving = deref(book?.viewerShelving);
@@ -396,6 +400,106 @@ async function main() {
   if (!userId) { console.log('no legacyCustomerId; skipped.'); return; }
   const list = await grGet(`/review/list/${userId}?shelf=read`);
   console.log(describe(list));
+}
+
+// ---------- 7. Progress updates ----------
+// Hardcover progress (East of Eden at 6%, 2026-12-16) isn't replayed: no
+// call for it had been seen. The book-page bundles (RUN 1) hold only
+// shelve/rate. Goodreads shows "Update progress" on the signed-in home page
+// and for a currently-reading book, so this reads those pages (and the
+// review-edit page) signed in, lists their forms, and scans every script
+// they load for progress-shaped calls: GraphQL documents, REST paths and
+// function names. GETs only; scripts are fetched without the cookie.
+const PROGRESS_BOOK = '4406'; // East of Eden, currently-reading, gr in the state file
+const PROGRESS_PAGES = ['/', `/book/show/${PROGRESS_BOOK}`, `/review/edit/${PROGRESS_BOOK}`, '/user_status/list'];
+const MAX_SCRIPTS = 80;
+
+// Like section 5: redirects walked by hand, keeping cookies Goodreads sets
+// (a plain follow looped on /review/edit in RUN 1).
+async function getWithJar(path) {
+  const jar = new Map(cookie.split(';').map(c => c.trim()).filter(Boolean).map(c => [c.split('=')[0], c]));
+  let url = GR + path;
+  for (let hop = 0; hop < 6; hop++) {
+    const wait = lastGr + 1500 - Date.now();
+    if (wait > 0) await sleep(wait);
+    lastGr = Date.now();
+    let res;
+    try {
+      res = await fetch(url, { headers: { cookie: [...jar.values()].join('; '), 'user-agent': UA, accept: 'text/html' }, redirect: 'manual' });
+    } catch (err) { return { error: err.cause?.message || err.message }; }
+    for (const sc of res.headers.getSetCookie?.() || []) { const nv = sc.split(';')[0]; jar.set(nv.split('=')[0], nv); }
+    const loc = res.headers.get('location');
+    const body = await res.text();
+    if (!loc) return { status: res.status, url, body, hops: hop };
+    url = new URL(loc, url).href;
+  }
+  return { error: 'too many redirects' };
+}
+
+const PROGRESS_WORDS = /progress|user_status|userstatus|reading_?session|currently.?reading|percent|page_?number/i;
+function scanText(text, found) {
+  for (const m of text.matchAll(/(mutation|query)\s+(\w+)\s*\(([^)]{0,200})\)/g)) {
+    if (PROGRESS_WORDS.test(m[2]) || PROGRESS_WORDS.test(m[3])) {
+      const at = m.index;
+      found.docs.set(m[2], text.slice(at, at + 600).replace(/\s+/g, ' '));
+    } else found.otherOps.add(m[2]);
+  }
+  for (const m of text.matchAll(/["'`](\/[\w\/.-]*(?:user_status|progress|reading_session|readingsession)[\w\/.-]*)["'`]/gi)) found.paths.add(m[1]);
+  for (const m of text.matchAll(/\b((?:update|set|create|post|save|submit|add)\w*(?:Progress|UserStatus|ReadingSession|Status)\w*)\b/g)) found.names.add(m[1]);
+  for (const m of text.matchAll(/user_status\[(\w+)\]/g)) found.fields.add(`user_status[${m[1]}]`);
+}
+
+async function progressProbe() {
+  console.log('\n=== 7. Progress updates');
+  const attr = (tag, n) => tag.match(new RegExp(`\\b${n}\\s*=\\s*["']([^"']*)["']`, 'i'))?.[1] || '';
+  const scripts = new Map(); // src → first page that loaded it
+  const found = { docs: new Map(), otherOps: new Set(), paths: new Set(), names: new Set(), fields: new Set() };
+  for (const path of PROGRESS_PAGES) {
+    const r = await getWithJar(path);
+    if (r.error) { console.log(`${path}: ${r.error}`); continue; }
+    console.log(`\n${path}: HTTP ${r.status} after ${r.hops} redirect(s), ${r.body.length} bytes${r.status === 202 && r.body.length < 5000 ? ' — WAF challenge' : ''}`);
+    if (r.status !== 200) continue;
+    const forms = [...r.body.matchAll(/<form\b[^>]*>/gi)].map(m => m[0]);
+    for (const t of forms) {
+      const action = attr(t, 'action').replace(GR, '').split('?')[0];
+      if (action === '/search') continue;
+      console.log(`  form ${attr(t, 'method') || 'get'} ${action || '(no action)'} id=${attr(t, 'id') || '-'} class=${attr(t, 'class').slice(0, 40) || '-'}`);
+    }
+    const fields = [...r.body.matchAll(/<(input|select|textarea)\b[^>]*>/gi)].map(m => attr(m[0], 'name')).filter(n => n && PROGRESS_WORDS.test(n));
+    console.log(`  progress-named fields: ${[...new Set(fields)].join(', ') || '(none)'}`);
+    console.log(`  "Update progress" text: ${/update progress/i.test(r.body)}; csrf-token meta: ${/<meta[^>]+csrf-token/i.test(r.body)}; authenticity_token: ${/authenticity_token/.test(r.body)}`);
+    const components = [...new Set([...r.body.matchAll(/data-react-class=["']([^"']+)["']/g)].map(m => m[1]))];
+    if (components.length) console.log(`  react components: ${components.join(', ').slice(0, 600)}`);
+    const snippets = [...new Set([...r.body.matchAll(/.{0,60}(?:user_status|updateProgress|UpdateProgress|readingProgress|ReadingProgress).{0,60}/g)].map(m => m[0].replace(/\s+/g, ' ')))];
+    for (const sn of snippets.slice(0, 8)) console.log(`  … ${sn}`);
+    scanText(r.body, found);
+    for (const m of r.body.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/gi)) {
+      const src = new URL(m[1].replace(/&amp;/g, '&'), GR + path).href;
+      if (/doubleclick|amazon-adsystem|googletag|google-analytics|googlesyndication|quantserve|scorecardresearch|awswaf|cloudfront\.net\/.*(ads|analytics)/i.test(src)) continue;
+      if (!scripts.has(src)) scripts.set(src, path);
+    }
+  }
+  const list = [...scripts.keys()].slice(0, MAX_SCRIPTS);
+  console.log(`\nscripts: ${scripts.size} distinct (${list.length} scanned); hosts: ${[...new Set([...scripts.keys()].map(u => new URL(u).host))].join(', ')}`);
+  let bytes = 0, failed = 0;
+  for (const src of list) {
+    try {
+      const res = await fetch(src, { headers: { 'user-agent': UA } });
+      const text = await res.text();
+      if (!res.ok) { failed++; continue; }
+      bytes += text.length;
+      const before = found.docs.size + found.paths.size + found.names.size;
+      scanText(text, found);
+      if (found.docs.size + found.paths.size + found.names.size > before) console.log(`  hits in ${new URL(src).pathname.split('/').pop()} (from ${scripts.get(src)})`);
+    } catch { failed++; }
+  }
+  console.log(`scanned ${Math.round(bytes / 1024)}KB of script; ${failed} failed`);
+  console.log(`\nprogress-shaped GraphQL documents (${found.docs.size}):`);
+  for (const [name, doc] of found.docs) console.log(`  ${name}: ${doc}`);
+  console.log(`other GraphQL operations: ${[...found.otherOps].join(', ') || '(none)'}`);
+  console.log(`progress-shaped paths: ${[...found.paths].join(', ') || '(none)'}`);
+  console.log(`progress-shaped function names: ${[...found.names].slice(0, 40).join(', ') || '(none)'}`);
+  console.log(`user_status form fields: ${[...found.fields].join(', ') || '(none)'}`);
 }
 
 await main();

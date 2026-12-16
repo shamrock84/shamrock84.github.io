@@ -19,7 +19,13 @@ name: Probe Goodreads signed in (manual, read-only)
 # Read-only: GETs and GraphQL queries, never a mutation or a form POST.
 # The log is public, like every Actions log in this repository.
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      part:
+        description: 'all, or progress (section 7 only: no API calls)'
+        type: choice
+        options: [all, progress]
+        default: all
 
 jobs:
   probe:
@@ -48,4 +54,5 @@ jobs:
         env:
           GOODREADS_COOKIE: ${{ secrets.GOODREADS_COOKIE }}
           HARDCOVER_TOKEN: ${{ secrets.HARDCOVER_TOKEN }}
+          PROBE_PART: ${{ inputs.part }}
         run: node scripts/probe-goodreads.mjs
