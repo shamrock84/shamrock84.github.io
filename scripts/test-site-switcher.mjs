@@ -1,5 +1,5 @@
 // Pins the header site switcher (site-switcher.js), shared by myFFL, myVST,
-// myBangers, myFAM, myFish, myBooks and myTV. What can drift silently:
+// myBangers, myFAM, myFish, myBooks, myTV and myGames. What can drift silently:
 //  - the cycle: four sites wrap, so the first's "prev" is the last;
 //  - a page's data-site not matching a SITES key (the strip then never builds
 //    and nobody notices, because the page's own h1 stays);
@@ -24,18 +24,19 @@ const { SITES, neighbours } = context.SiteSwitcher;
 
 // The cycle.
 const keys = [...SITES].map((s) => s.key);
-assert.deepEqual(keys, ['fam', 'vst', 'ffl', 'fish', 'books', 'tv', 'bangers']);
+assert.deepEqual(keys, ['fam', 'vst', 'ffl', 'fish', 'books', 'tv', 'games', 'bangers']);
 const at = (k) => { const n = neighbours(SITES, k); return [n.prev.key, n.current.key, n.next.key]; };
 assert.deepEqual(at('fam'), ['bangers', 'fam', 'vst']);
 assert.deepEqual(at('vst'), ['fam', 'vst', 'ffl']);
 assert.deepEqual(at('ffl'), ['vst', 'ffl', 'fish']);
 assert.deepEqual(at('fish'), ['ffl', 'fish', 'books']);
 assert.deepEqual(at('books'), ['fish', 'books', 'tv']);
-assert.deepEqual(at('tv'), ['books', 'tv', 'bangers']);
-assert.deepEqual(at('bangers'), ['tv', 'bangers', 'fam']);
+assert.deepEqual(at('tv'), ['books', 'tv', 'games']);
+assert.deepEqual(at('games'), ['tv', 'games', 'bangers']);
+assert.deepEqual(at('bangers'), ['games', 'bangers', 'fam']);
 assert.equal(neighbours(SITES, 'nope'), null);
 // The desktop outer pair wraps too.
-assert.equal(neighbours(SITES, 'fam').prev2.key, 'tv');
+assert.equal(neighbours(SITES, 'fam').prev2.key, 'games');
 assert.equal(neighbours(SITES, 'fam').next2.key, 'ffl');
 assert.equal(neighbours(SITES, 'bangers').next2.key, 'vst');
 // Below five sites it would repeat a site, so it is omitted.
@@ -48,7 +49,7 @@ assert.equal(neighbours(two, 'fam').next.key, 'vst');
 
 // Every page loads the script and declares itself, and its own logo is the one
 // the switcher draws for it elsewhere.
-const pages = { ffl: 'myffl.html', vst: 'vikings.html', bangers: 'bangers.html', fam: 'index.html', fish: 'fish.html', books: 'mybooks.html', tv: 'mytv.html' };
+const pages = { ffl: 'myffl.html', vst: 'vikings.html', bangers: 'bangers.html', fam: 'index.html', fish: 'fish.html', books: 'mybooks.html', tv: 'mytv.html', games: 'mygames.html' };
 for (const site of SITES) {
 	const html = fs.readFileSync(path.join(root, pages[site.key]), 'utf8');
 	assert.ok(

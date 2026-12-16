@@ -24,16 +24,20 @@ on:
         description: "Use the Bangers page's Admin tasks instead of myFFL's (wins over the Vikings box)"
         type: boolean
         default: false
+      games:
+        description: "Use the myGames page's Admin tasks instead of myFFL's (wins over every other box)"
+        type: boolean
+        default: false
       tv:
-        description: "Use the myTV page's Admin tasks instead of myFFL's (wins over every other box)"
+        description: "Use the myTV page's Admin tasks instead of myFFL's (wins over every box but myGames)"
         type: boolean
         default: false
       books:
-        description: "Use the myBooks page's Admin tasks instead of myFFL's (wins over every box but myTV)"
+        description: "Use the myBooks page's Admin tasks instead of myFFL's (wins over every box but myGames and myTV)"
         type: boolean
         default: false
       fish:
-        description: "Use the myFish page's Admin tasks instead of myFFL's (wins over every box but myTV and myBooks)"
+        description: "Use the myFish page's Admin tasks instead of myFFL's (wins over every box but myGames, myTV and myBooks)"
         type: boolean
         default: false
       fam:
@@ -72,4 +76,5 @@ jobs:
           FISH_TASKS: ${{ github.event.inputs.fish == 'true' && '1' || '' }}
           BOOKS_TASKS: ${{ github.event.inputs.books == 'true' && '1' || '' }}
           TV_TASKS: ${{ github.event.inputs.tv == 'true' && '1' || '' }}
+          GAMES_TASKS: ${{ github.event.inputs.games == 'true' && '1' || '' }}
         run: node scripts/rename-task-category.mjs

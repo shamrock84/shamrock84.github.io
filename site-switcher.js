@@ -1,5 +1,5 @@
 // The header site switcher shared by myFFL, myVST, myBangers, myFAM (the
-// melbostads.com home page, index.html), myFish, myBooks and myTV.
+// melbostads.com home page, index.html), myFish, myBooks, myTV and myGames.
 //
 // Each page loads this from <head> with a plain (non-deferred) script tag and
 // says which site it is: <script src="/site-switcher.js" data-site="ffl">.
@@ -7,7 +7,7 @@
 // "my" + logo markup, so the existing .site-logo dark-mode rules still apply)
 // into a strip, flanked by the previous and next site's logo, faded, each with
 // an arrow. A click on an arrow or neighbour, or a horizontal swipe on the
-// strip, navigates there. Seven sites cycle: the last one's "next" is the
+// strip, navigates there. Eight sites cycle: the last one's "next" is the
 // first. It behaves the same logged in or out; it only links to public pages.
 //
 // Why it is a plain script in <head> and not deferred: the slide transition
@@ -54,6 +54,8 @@
 		{ key: 'books', name: 'myBooks', href: '/mybooks.html', img: '/images/mybookslogo.png', alt: 'Books' },
 		// Black on transparent SVG, like myFAM's.
 		{ key: 'tv', name: 'myTV', href: '/mytv.html', img: '/images/mytvlogo.svg', alt: 'TV' },
+		// Black on transparent SVG, like myTV's.
+		{ key: 'games', name: 'myGames', href: '/mygames.html', img: '/images/mygameslogo.svg', alt: 'Games' },
 		{ key: 'bangers', name: 'myBangers', href: '/bangers.html', img: '/images/bangerslogo.png', alt: 'Certified Banger' },
 	];
 

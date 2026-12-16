@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 200" role="img" aria-label="Games">
+<title>Games</title>
+<path d="M78,22H222C258,22 280,48 288,92L294,140C298,170 284,188 262,188C244,188 234,178 222,160L208,140H92L78,160C66,178 56,188 38,188C16,188 2,170 6,140L12,92C20,48 42,22 78,22Z" fill="none" stroke="#000" stroke-width="10" stroke-linejoin="round"/>
+<path d="M62,52H88M75,39V65" fill="none" stroke="#000" stroke-width="9"/>
+<circle cx="225" cy="41" r="5"/><circle cx="237" cy="52" r="5"/>
+<circle cx="213" cy="52" r="5"/><circle cx="225" cy="63" r="5"/>
+<!-- GAMES: every letter fills exactly y 86-128; the A and M run past it and are clipped flat. -->
+<clipPath id="band"><rect x="0" y="86" width="300" height="42"/></clipPath>
+<path d="M83,90H57V124H79V107H68 M95,136L109,74L123,136M100,114.6H118 M139,130V84M161,130V84M139,82L150,112.0L161,82 M206,90H180V124H206M180,107H200 M247,90H221V107H243V124H217" clip-path="url(#band)" fill="none" stroke="#000" stroke-width="8" stroke-linejoin="miter" stroke-linecap="butt"/>
+</svg>

@@ -34,6 +34,9 @@
 //
 // mytv.html (myTV) rides here as well: its Admin tab's Tasks and Quick Links
 // are `?resource=tvtasks` / `?resource=tvquicklinks`, keys `tv:*`, same gating.
+// mygames.html (myGames) too: Tasks and Quick Links are
+// `?resource=gamestasks` / `?resource=gamesquicklinks`, keys `games:*`, same
+// gating. No games data yet (the Games tab is a skeleton).
 // `resource=tvtrakt` (POST only, login-gated) is myTV's link to Trakt
 // (api/_lib/trakt.mjs; TRAKT_CLIENT_ID Vercel variable, no secret: PKCE):
 // { action: 'start' | 'poll' | 'status' | 'disconnect' } connects the account
@@ -134,13 +137,16 @@ const BOOKS_QUICKLINKS_KEY = 'books:quicklinks';
 // mytv.html (myTV): its own Tasks and Quick Links, never shared.
 const TV_TASKS_KEY = 'tv:tasks';
 const TV_QUICKLINKS_KEY = 'tv:quicklinks';
+// mygames.html (myGames): its own Tasks and Quick Links, never shared.
+const GAMES_TASKS_KEY = 'games:tasks';
+const GAMES_QUICKLINKS_KEY = 'games:quicklinks';
 
-export { TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY, FISH_TRIPS_KEY, FISH_LURES_KEY, BOOKS_TASKS_KEY, BOOKS_QUICKLINKS_KEY, TV_TASKS_KEY, TV_QUICKLINKS_KEY };
+export { TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY, FISH_TRIPS_KEY, FISH_LURES_KEY, BOOKS_TASKS_KEY, BOOKS_QUICKLINKS_KEY, TV_TASKS_KEY, TV_QUICKLINKS_KEY, GAMES_TASKS_KEY, GAMES_QUICKLINKS_KEY };
 
 // Which Tasks / Quick Links pair a resource name addresses: one entry per site
 // on this endpoint. Quick-links reads are public; task reads need the login.
-const TASK_RESOURCES = { tasks: TASKS_KEY, fishtasks: FISH_TASKS_KEY, bookstasks: BOOKS_TASKS_KEY, tvtasks: TV_TASKS_KEY };
-const QUICKLINK_RESOURCES = { quicklinks: QUICKLINKS_KEY, fishquicklinks: FISH_QUICKLINKS_KEY, booksquicklinks: BOOKS_QUICKLINKS_KEY, tvquicklinks: TV_QUICKLINKS_KEY };
+const TASK_RESOURCES = { tasks: TASKS_KEY, fishtasks: FISH_TASKS_KEY, bookstasks: BOOKS_TASKS_KEY, tvtasks: TV_TASKS_KEY, gamestasks: GAMES_TASKS_KEY };
+const QUICKLINK_RESOURCES = { quicklinks: QUICKLINKS_KEY, fishquicklinks: FISH_QUICKLINKS_KEY, booksquicklinks: BOOKS_QUICKLINKS_KEY, tvquicklinks: TV_QUICKLINKS_KEY, gamesquicklinks: GAMES_QUICKLINKS_KEY };
 
 // Public, store-less feeds share one cached path (Calendar), and Photos has its
 // own below. Module-level: resets on a cold start, which is fine.
