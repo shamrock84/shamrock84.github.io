@@ -450,6 +450,12 @@ function scanText(text, found) {
   // RUN 4: the home page's CurrentlyReading component has updateReadingProgress
   // and the scripts name /user_status.json. Show the code around each, once,
   // so the request's method, fields and token handling can be read.
+  // RUN 5: the handler is the reading-sessions store's onUpdateProgress;
+  // also every URL the legacy scripts post or put to ($j is jQuery).
+  for (const m of text.matchAll(/\$j\.(post|ajax|put|get)\(\s*["']([^"']+)["']/g)) found.calls.add(`${m[1]} ${m[2]}`);
+  for (const m of text.matchAll(/onUpdateProgress\s*:\s*function/g)) {
+    if (!found.context.has('onUpdateProgress')) found.context.set('onUpdateProgress', text.slice(m.index, m.index + 1800).replace(/\s+/g, ' '));
+  }
   for (const key of ['/user_status.json', 'updateReadingProgress', 'updateProgress', '/home/load_reading_sessions']) {
     if (found.context.has(key)) continue;
     let at = text.indexOf(key);
@@ -464,7 +470,7 @@ async function progressProbe() {
   console.log('\n=== 7. Progress updates');
   const attr = (tag, n) => tag.match(new RegExp(`\\b${n}\\s*=\\s*["']([^"']*)["']`, 'i'))?.[1] || '';
   const scripts = new Map(); // src → first page that loaded it
-  const found = { docs: new Map(), otherOps: new Set(), paths: new Set(), names: new Set(), fields: new Set(), context: new Map() };
+  const found = { docs: new Map(), otherOps: new Set(), paths: new Set(), names: new Set(), fields: new Set(), context: new Map(), calls: new Set() };
   for (const path of PROGRESS_PAGES) {
     const r = await getWithJar(path);
     if (r.error) { console.log(`${path}: ${r.error}`); continue; }
@@ -511,6 +517,7 @@ async function progressProbe() {
   console.log(`progress-shaped paths: ${[...found.paths].join(', ') || '(none)'}`);
   console.log(`progress-shaped function names: ${[...found.names].slice(0, 40).join(', ') || '(none)'}`);
   console.log(`user_status form fields: ${[...found.fields].join(', ') || '(none)'}`);
+  console.log(`legacy jQuery calls: ${[...found.calls].join(', ') || '(none)'}`);
   for (const [key, ctx] of found.context) console.log(`\ncode around ${key}:\n  ${ctx}`);
   // The CurrentlyReading props on the home page: what a sync could read.
   const home = await getWithJar('/');
