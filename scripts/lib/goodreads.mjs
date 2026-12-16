@@ -48,8 +48,11 @@ export const APPSYNC_CALL_BUDGET = 5;
 export const PAGE_BUDGET = 15;
 export const PAGE_GAP_MS = 2000;
 // Candidate Goodreads ids read per book before giving up on finding the
-// shelved edition.
-export const MAX_CANDIDATES = 3;
+// shelved edition. Was 3: Piranesi (2026-12-16) was on Goodreads under an
+// edition none of its first three candidates named, the sync took the
+// first candidate, and the manager got a second copy. Hence six, book-level
+// mappings included, and the on-record rule in sync-goodreads.mjs.
+export const MAX_CANDIDATES = 6;
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 
 // data/books.json status → Goodreads default shelf. Statuses missing here
@@ -199,12 +202,13 @@ export function goodreadsClient(cookie, { fetchImpl = fetch, sleep = ms => new P
 
 // Goodreads id candidates for each book, from Hardcover: the user_book's
 // edition mappings first (the Goodreads import left most books on the
-// imported edition), then one book-level mapping, then the edition's ISBN.
+// imported edition), then up to four book-level mappings (other editions),
+// then the edition's ISBN.
 export const CANDIDATES_QUERY = `query($ids: [Int!]) {
   user_books(where: {id: {_in: $ids}}) {
     id
     edition { isbn_13 isbn_10 book_mappings(where: {platform: {name: {_eq: "goodreads"}}}) { external_id } }
-    book { book_mappings(where: {platform: {name: {_eq: "goodreads"}}}, limit: 1) { external_id } }
+    book { book_mappings(where: {platform: {name: {_eq: "goodreads"}}}, limit: 4) { external_id } }
   }
 }`;
 
@@ -220,7 +224,8 @@ export function candidatePaths(userBook) {
 }
 
 // Finds the page of the edition the manager shelved: the first candidate
-// with a shelf, else (a book never on Goodreads) the first that loads.
+// with a shelf, else the first that loads. That fallback is only safe for a
+// book new since the baseline; sync-goodreads.mjs refuses it for any other.
 export async function findEdition(client, paths) {
   let first = null;
   for (const p of paths) {

@@ -85,6 +85,7 @@ export async function run({ env = process.env, fetchImpl = fetch, sleep, log = c
   const client = goodreadsClient(cookie, { fetchImpl, ...(sleep ? { sleep } : {}) });
   for (const c of work) {
     const id = c.book.id;
+    const onRecord = Boolean(state.books[id]); // in the baseline, or replayed since
     const prev = state.books[id] || { shelf: null, rating: null };
     const label = `"${c.book.title}"`;
     try {
@@ -98,6 +99,18 @@ export async function run({ env = process.env, fetchImpl = fetch, sleep, log = c
       const page = await findEdition(client, paths);
       if (!page) {
         log(`::warning::${label}: none of ${paths.join(', ')} loaded on Goodreads; not replayed.`);
+        state.books[id] = settled(prev, c.want);
+        continue;
+      }
+      // No candidate is shelved. For a book on record since the baseline,
+      // that means Goodreads holds it under an edition Hardcover didn't name,
+      // and writing to the first candidate would make a duplicate (Piranesi,
+      // 2026-12-16). Only a book added to Hardcover after the baseline may
+      // take the first candidate. The change is settled with a warning
+      // (retrying finds nothing new); giving the book its Goodreads number as
+      // "gr" in the state file makes the next change go there.
+      if (!page.shelf && !prev.gr && onRecord) {
+        log(`::warning::${label}: none of the ${paths.length} Goodreads editions Hardcover lists is on your shelves, so nothing was written (it would be a duplicate). If the book is on Goodreads, add "gr":"<its /book/show number>" to user_book ${id} in ${STATE}.`);
         state.books[id] = settled(prev, c.want);
         continue;
       }
