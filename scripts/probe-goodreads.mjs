@@ -111,6 +111,20 @@
 //     was challenged (202), so whether POST /user_status.json is challenged
 //     is unknown until a write is tried.
 //
+// RUN 7 (2026-12-16, PROBE_PART=progress-write, the manager's go-ahead): ONE
+// progress update, East of Eden (#4406) at 6%.
+//   - POST /user_status.json, form-encoded user_status[book_id]=4406,
+//     user_status[body]='', user_status[percent]=6, with the home page's
+//     csrf-token meta as X-CSRF-Token, X-Requested-With and the cookies the
+//     home page set: HTTP 200 JSON {updatedAt, finalPosition: 100,
+//     currentPosition: 6, positionType: "percent"}. No WAF challenge.
+//     So `percent` is the field name; `page` is presumably the other.
+//   - /home/load_reading_sessions (XHR headers): 200 JSON, 4 sessions, each
+//     {sessionId, positionType, currentPosition, finalPosition,
+//     userStatusUrl, book, …}. #4406 read "0 of 601, page" before and
+//     "6 of 100, percent, /user_status/show/1380703411" after: the update
+//     landed and is a status a friend's feed can show.
+//
 // Cookie lifetime (read by the manager in the browser, 2026-12-15): the
 // at-main cookie in the copied GOODREADS_COOKIE expires in December 2027.
 // Goodreads never re-sets it (RUN 1), so expect a new cookie by then, or
