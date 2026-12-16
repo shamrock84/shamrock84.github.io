@@ -92,6 +92,25 @@
 //   - Book pages on www.goodreads.com were not challenged (a few per run);
 //     /review/list still was (202).
 //
+// RUNs 4–6 (2026-12-16, PROBE_PART=progress: GETs only, no API calls):
+//   - Progress is NOT on the new GraphQL side (no progress-shaped operation
+//     in 58 scripts; reads include getBookForShelvedOther, which may find
+//     the shelved edition of a work, untried). It is the legacy home page's
+//     CurrentlyReading component (Reflux store, jQuery `$j.post`):
+//       onUpdateProgress: POST /user_status.json, form-encoded
+//         user_status[book_id] = the legacy book id
+//         user_status[body]    = the optional update text
+//         user_status[<positionType>] = currentPosition, positionType being
+//           the "%"/"#" toggle (presumably `percent` / `page`; unconfirmed)
+//       loadReadingSessions: GET /home/load_reading_sessions → {readingSessions,
+//         allReadingSessionsCount}, each with currentPosition/finalPosition
+//         and userStatusUrl (/user_status/show/<id>).
+//   - The signed-in home page answered 200 (not challenged) with a
+//     csrf-token meta and authenticity_token; jQuery on Rails pages normally
+//     sends the meta as X-CSRF-Token, so a script would too. /user_status/list
+//     was challenged (202), so whether POST /user_status.json is challenged
+//     is unknown until a write is tried.
+//
 // Cookie lifetime (read by the manager in the browser, 2026-12-15): the
 // at-main cookie in the copied GOODREADS_COOKIE expires in December 2027.
 // Goodreads never re-sets it (RUN 1), so expect a new cookie by then, or
