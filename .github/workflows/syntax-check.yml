@@ -13,8 +13,8 @@ name: Syntax Check
 # keeps the every-4-hours "Update MFL rosters data" commit, which only touches
 # data/rosters.json, from triggering a pointless run.
 #
-# mybooks.html and mytv.html are listed because test-mybooks.mjs and
-# test-mytv.mjs read them; without it a PR
+# mybooks.html, mytv.html and mygames.html are listed because test-mybooks.mjs,
+# test-mytv.mjs and test-mygames.mjs read them; without it a PR
 # touching only that page got no run at all.
 
 on:
@@ -27,6 +27,7 @@ on:
       - 'myffl.html'
       - 'mybooks.html'
       - 'mytv.html'
+      - 'mygames.html'
       - 'CLAUDE.md'
       - '.claude/rules/**'
       - '.github/workflows/syntax-check.yml'
@@ -40,6 +41,7 @@ on:
       - 'myffl.html'
       - 'mybooks.html'
       - 'mytv.html'
+      - 'mygames.html'
       - 'CLAUDE.md'
       - '.claude/rules/**'
       - '.github/workflows/syntax-check.yml'

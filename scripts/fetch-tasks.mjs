@@ -48,14 +48,16 @@ async function main() {
 	// FAM_TASKS=1 for index.html's Admin tab (api/fam.js).
 	// FISH_TASKS=1 for fish.html's (api/fam.js `?resource=fishtasks`), and
 	// BOOKS_TASKS=1 for mybooks.html's (api/fam.js `?resource=bookstasks`), and
-	// TV_TASKS=1 for mytv.html's (api/fam.js `?resource=tvtasks`), which wins over every other.
-	const tv = process.env.TV_TASKS === '1';
+	// TV_TASKS=1 for mytv.html's (api/fam.js `?resource=tvtasks`), and
+	// GAMES_TASKS=1 for mygames.html's (api/fam.js `?resource=gamestasks`), which wins over every other.
+	const games = process.env.GAMES_TASKS === '1';
+	const tv = !games && process.env.TV_TASKS === '1';
 	const books = !tv && process.env.BOOKS_TASKS === '1';
 	const fish = !books && process.env.FISH_TASKS === '1';
 	const fam = !books && !fish && process.env.FAM_TASKS === '1';
 	const bangers = !books && !fish && !fam && process.env.BANGERS_TASKS === '1';
-	const vikings = tv || books || fish || fam || bangers || process.env.VIKINGS_TASKS === '1';
-	const ownTasks = tv ? 'fam?resource=tvtasks' : books ? 'fam?resource=bookstasks' : fish ? 'fam?resource=fishtasks' : `${fam ? 'fam' : bangers ? 'bangers' : 'vikings'}?resource=tasks`;
+	const vikings = games || tv || books || fish || fam || bangers || process.env.VIKINGS_TASKS === '1';
+	const ownTasks = games ? 'fam?resource=gamestasks' : tv ? 'fam?resource=tvtasks' : books ? 'fam?resource=bookstasks' : fish ? 'fam?resource=fishtasks' : `${fam ? 'fam' : bangers ? 'bangers' : 'vikings'}?resource=tasks`;
 	const plansRes = await fetch(`${API_BASE}/api/${vikings ? ownTasks : 'plans'}`, {
 		headers: { Authorization: `Bearer ${loginBody.token}` },
 	});
