@@ -32,9 +32,16 @@
 //   - Shelf (Want to Read → to-read, Reading → currently-reading, Read →
 //     read) and rating. Paused and Did Not Finish have no Goodreads default
 //     shelf, so a move to either leaves Goodreads alone. Nothing is ever
-//     removed from Goodreads, and dates and progress aren't written (no
-//     call for them has been seen; shelving as read happens within hours of
-//     the change, close to the real day).
+//     removed from Goodreads, and dates aren't written (no call for them has
+//     been seen; shelving as read happens within hours of the change, close
+//     to the real day).
+//   - Progress on a book being read, as a percent, on EVERY change (the
+//     manager's choice, 2026-12-17), posted like the home page's "Update
+//     progress" (probe RUNs 4–7): POST /user_status.json, legacy Rails, so
+//     it doesn't spend the API budget; it has its own, PROGRESS_POST_BUDGET.
+//     Posted only when the book is currently-reading on Goodreads and its
+//     position there differs (read from /home/load_reading_sessions). Each
+//     post is a feed update, so one is never retried within a run.
 //
 // Pinned by scripts/test-goodreads-sync.mjs.
 
@@ -43,6 +50,9 @@ export const GOODREADS = 'https://www.goodreads.com';
 export const APPSYNC_ENDPOINT = 'https://kxbwmqov6jgg3daaamb744ycu4.appsync-api.us-east-1.amazonaws.com/graphql';
 // RUN 3: six calls got through and the seventh was refused. One is kept spare.
 export const APPSYNC_CALL_BUDGET = 5;
+// Progress posts per run. Not under the API's WAF (RUN 7 posted without a
+// challenge); a cap anyway, so a backlog can't flood the feed in one go.
+export const PROGRESS_POST_BUDGET = 5;
 // Book pages were never challenged in the probe runs (up to a dozen a run),
 // but nothing promises that; a run stops reading at this many.
 export const PAGE_BUDGET = 15;
@@ -67,8 +77,27 @@ export const RATE_MUTATION = `mutation RateBook($input: RateBookInput!) {
 }`;
 
 // What Goodreads should show for a data/books.json record.
+// `progress` is a whole percent, only while Reading: Paused books keep a
+// percent in Hardcover, but Goodreads has them on no reading shelf.
 export function desiredState(book) {
-  return { shelf: SHELF_FOR_STATUS[book.status] ?? null, rating: typeof book.rating === 'number' ? book.rating : null };
+  return {
+    shelf: SHELF_FOR_STATUS[book.status] ?? null,
+    rating: typeof book.rating === 'number' ? book.rating : null,
+    progress: book.status === 'reading' && typeof book.progressPct === 'number' ? Math.round(book.progressPct) : null,
+  };
+}
+
+// Records from before progress was tracked have no `progress`; they take
+// Hardcover's current value, so switching progress on posts nothing for
+// what was already there (East of Eden's 6% was posted by probe RUN 7).
+// Returns true when anything was filled in, so the state is saved.
+export function adoptProgress(state, books) {
+  let changed = false;
+  for (const b of books) {
+    const rec = state.books[b.id];
+    if (rec && !('progress' in rec)) { rec.progress = desiredState(b).progress; changed = true; }
+  }
+  return changed;
 }
 
 // Goodreads ratings are whole stars on the page (RUN 1: rating 5,
@@ -91,15 +120,17 @@ export function planChanges(books, state) {
   const plan = [];
   for (const b of books) {
     const want = desiredState(b);
-    const had = state.books[b.id] || { shelf: null, rating: null };
+    const had = state.books[b.id] || { shelf: null, rating: null, progress: null };
     const shelfMoved = want.shelf !== had.shelf;
     const ratingMoved = goodreadsStars(want.rating) !== goodreadsStars(had.rating);
-    if (!shelfMoved && !ratingMoved) continue;
+    const progressMoved = want.progress !== (had.progress ?? null);
+    if (!shelfMoved && !ratingMoved && !progressMoved) continue;
     plan.push({
       book: b,
       want,
       shelf: shelfMoved && want.shelf ? want.shelf : null,
       rating: ratingMoved && want.rating != null ? goodreadsStars(want.rating) : null,
+      progress: progressMoved && want.progress != null ? want.progress : null,
     });
   }
   return plan;
@@ -108,8 +139,16 @@ export function planChanges(books, state) {
 // The record to keep for a book once its change is settled: Hardcover's
 // state (so it isn't planned again) plus the Goodreads edition, once known.
 export function settled(prev, want, gr) {
-  return { shelf: want.shelf, rating: want.rating, ...(gr || prev?.gr ? { gr: String(gr || prev.gr) } : {}) };
+  return { shelf: want.shelf, rating: want.rating, progress: want.progress ?? null, ...(gr || prev?.gr ? { gr: String(gr || prev.gr) } : {}) };
 }
+
+// A book's entry in /home/load_reading_sessions (RUN 7: book.bookId, or
+// bookId, is the legacy number), and its position as a log phrase.
+export function findSession(sessions, legacyId) {
+  return (sessions || []).find(x => String(x?.book?.bookId ?? x?.bookId ?? '') === String(legacyId)) || null;
+}
+export const sessionPosition = s => (s.positionType === 'percent' ? `${s.currentPosition}%` : `page ${s.currentPosition} of ${s.finalPosition}`);
+export const progressMatches = (s, pct) => s.positionType === 'percent' && Number(s.currentPosition) === pct;
 
 // Books gone from Hardcover's public list are dropped from the state;
 // Goodreads keeps them (nothing is ever removed there).
@@ -156,21 +195,102 @@ export class GoodreadsAuth extends Error {}
 
 // Reads pages and sends mutations, within the run's budgets. `fetchImpl`
 // and `sleep` are injectable for the tests.
-export function goodreadsClient(cookie, { fetchImpl = fetch, sleep = ms => new Promise(r => setTimeout(r, ms)), pageBudget = PAGE_BUDGET, callBudget = APPSYNC_CALL_BUDGET } = {}) {
+export function goodreadsClient(cookie, { fetchImpl = fetch, sleep = ms => new Promise(r => setTimeout(r, ms)), pageBudget = PAGE_BUDGET, callBudget = APPSYNC_CALL_BUDGET, progressBudget = PROGRESS_POST_BUDGET } = {}) {
   const bare = String(cookie || '').trim().replace(/^cookie:\s*/i, '').replace(/^["']|["']$/g, '');
-  let pages = 0, calls = 0, lastPage = 0;
+  let pages = 0, calls = 0, posts = 0, lastPage = 0;
+  // The legacy side (progress) needs the session the home page sets: Rails
+  // ties the csrf token to it (probe RUN 7). Kept for the whole run.
+  let legacy = null; // { jar: Map, csrf }
+  // Every request to www.goodreads.com is spaced PAGE_GAP_MS; reads count
+  // against the page budget, progress posts only against their own.
+  const pace = async (read = true) => {
+    if (read && pages >= pageBudget) throw new GoodreadsLimit(`page budget (${pageBudget}) spent`);
+    const wait = lastPage + PAGE_GAP_MS - Date.now();
+    if (wait > 0) await sleep(wait);
+    lastPage = Date.now();
+    if (read) pages++;
+  };
+  let sessionsCache = null;
+  const absorb = (jar, res) => {
+    for (const sc of res.headers?.getSetCookie?.() || []) { const nv = sc.split(';')[0]; jar.set(nv.split('=')[0], nv); }
+  };
+  const xhr = () => ({
+    cookie: [...legacy.jar.values()].join('; '), 'user-agent': UA, accept: 'application/json, text/javascript, */*; q=0.01',
+    'x-requested-with': 'XMLHttpRequest', 'x-csrf-token': legacy.csrf, origin: GOODREADS, referer: `${GOODREADS}/`,
+  });
+  async function legacySession() {
+    if (legacy) return legacy;
+    const jar = new Map(bare.split(';').map(c => c.trim()).filter(Boolean).map(c => [c.split('=')[0], c]));
+    let url = `${GOODREADS}/`;
+    // Redirects walked by hand, keeping what Goodreads sets (a plain follow
+    // looped on /review/edit in probe RUN 1).
+    for (let hop = 0; hop < 5; hop++) {
+      await pace();
+      const res = await fetchImpl(url, { headers: { cookie: [...jar.values()].join('; '), 'user-agent': UA, accept: 'text/html' }, redirect: 'manual' });
+      absorb(jar, res);
+      const loc = res.headers?.get?.('location');
+      const body = await res.text();
+      if (loc && res.status >= 300 && res.status < 400) { url = new URL(loc, url).href; continue; }
+      if (res.status === 202) throw new GoodreadsLimit('Goodreads challenged the home page (HTTP 202, the WAF)');
+      if (res.status !== 200) throw new Error(`Goodreads home page: HTTP ${res.status}`);
+      const csrf = body.match(/<meta[^>]+name=["']csrf-token["'][^>]+content=["']([^"']+)["']/i)?.[1]
+        || body.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']csrf-token["']/i)?.[1];
+      if (!csrf) throw new Error('Goodreads home page: no csrf-token (layout changed?)');
+      legacy = { jar, csrf };
+      return legacy;
+    }
+    throw new Error('Goodreads home page: too many redirects');
+  }
   return {
     get pagesUsed() { return pages; },
     get callsLeft() { return callBudget - calls; },
     get callsUsed() { return calls; },
     get pagesLeft() { return pageBudget - pages; },
+    get postsLeft() { return progressBudget - posts; },
+    get postsUsed() { return posts; },
+    // The viewer's currently-reading sessions, with positions (RUN 7). Read
+    // once a run; `fresh` re-reads, for after a book was shelved
+    // currently-reading (it joins the list then). Posts update the cache.
+    async readingSessions({ fresh = false } = {}) {
+      if (sessionsCache && !fresh) return sessionsCache;
+      await legacySession();
+      await pace();
+      const res = await fetchImpl(`${GOODREADS}/home/load_reading_sessions`, { headers: xhr() });
+      absorb(legacy.jar, res);
+      const text = await res.text();
+      if (res.status === 202) throw new GoodreadsLimit('Goodreads challenged the reading-sessions read (HTTP 202, the WAF)');
+      if (res.status === 401 || res.status === 403) throw new GoodreadsAuth(`Goodreads refused the reading-sessions read (HTTP ${res.status})`);
+      if (res.status !== 200) throw new Error(`Goodreads reading sessions: HTTP ${res.status}`);
+      try { sessionsCache = JSON.parse(text).readingSessions || []; } catch { throw new Error('Goodreads reading sessions: not JSON (signed out?)'); }
+      return sessionsCache;
+    },
+    // One progress update; a feed post, so never retried here.
+    async postProgress(legacyId, percent) {
+      if (posts >= progressBudget) throw new GoodreadsLimit(`progress budget (${progressBudget}) spent`);
+      await legacySession();
+      await pace(false);
+      posts++;
+      const body = new URLSearchParams({ 'user_status[book_id]': String(legacyId), 'user_status[body]': '', 'user_status[percent]': String(percent) });
+      const res = await fetchImpl(`${GOODREADS}/user_status.json`, {
+        method: 'POST', redirect: 'manual',
+        headers: { ...xhr(), 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+        body: body.toString(),
+      });
+      absorb(legacy.jar, res);
+      const text = await res.text();
+      if (res.status === 202 || res.headers?.get?.('x-amzn-waf-action')) throw new GoodreadsLimit(`Goodreads challenged a progress post (HTTP ${res.status}, the WAF)`);
+      if (res.status === 401 || res.status === 403 || res.status === 422) throw new GoodreadsAuth(`Goodreads refused a progress post (HTTP ${res.status}; signed out, or a stale csrf token)`);
+      if (res.status !== 200) throw new Error(`Goodreads progress post: HTTP ${res.status}`);
+      let j;
+      try { j = JSON.parse(text); } catch { throw new Error('Goodreads progress post: not JSON'); }
+      if (Number(j.currentPosition) !== Number(percent) || j.positionType !== 'percent') throw new Error(`Goodreads progress post answered ${JSON.stringify(j).slice(0, 120)}`);
+      const cached = findSession(sessionsCache, legacyId);
+      if (cached) Object.assign(cached, { positionType: 'percent', currentPosition: j.currentPosition, finalPosition: j.finalPosition });
+      return j;
+    },
     // `path` is /book/show/<id> or /book/isbn/<isbn>; redirects are followed.
     async page(path) {
-      if (pages >= pageBudget) throw new GoodreadsLimit(`page budget (${pageBudget}) spent`);
-      const wait = lastPage + PAGE_GAP_MS - Date.now();
-      if (wait > 0) await sleep(wait);
-      lastPage = Date.now();
-      pages++;
+      await pace();
       const res = await fetchImpl(GOODREADS + path, { headers: { cookie: bare, 'user-agent': UA, accept: 'text/html' }, redirect: 'follow' });
       const body = await res.text();
       if (res.status === 202) throw new GoodreadsLimit(`Goodreads challenged a page read (HTTP 202, the WAF) at page ${pages}`);

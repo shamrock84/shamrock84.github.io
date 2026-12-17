@@ -92,6 +92,39 @@
 //   - Book pages on www.goodreads.com were not challenged (a few per run);
 //     /review/list still was (202).
 //
+// RUNs 4–6 (2026-12-16, PROBE_PART=progress: GETs only, no API calls):
+//   - Progress is NOT on the new GraphQL side (no progress-shaped operation
+//     in 58 scripts; reads include getBookForShelvedOther, which may find
+//     the shelved edition of a work, untried). It is the legacy home page's
+//     CurrentlyReading component (Reflux store, jQuery `$j.post`):
+//       onUpdateProgress: POST /user_status.json, form-encoded
+//         user_status[book_id] = the legacy book id
+//         user_status[body]    = the optional update text
+//         user_status[<positionType>] = currentPosition, positionType being
+//           the "%"/"#" toggle (presumably `percent` / `page`; unconfirmed)
+//       loadReadingSessions: GET /home/load_reading_sessions → {readingSessions,
+//         allReadingSessionsCount}, each with currentPosition/finalPosition
+//         and userStatusUrl (/user_status/show/<id>).
+//   - The signed-in home page answered 200 (not challenged) with a
+//     csrf-token meta and authenticity_token; jQuery on Rails pages normally
+//     sends the meta as X-CSRF-Token, so a script would too. /user_status/list
+//     was challenged (202), so whether POST /user_status.json is challenged
+//     is unknown until a write is tried.
+//
+// RUN 7 (2026-12-16, PROBE_PART=progress-write, the manager's go-ahead): ONE
+// progress update, East of Eden (#4406) at 6%.
+//   - POST /user_status.json, form-encoded user_status[book_id]=4406,
+//     user_status[body]='', user_status[percent]=6, with the home page's
+//     csrf-token meta as X-CSRF-Token, X-Requested-With and the cookies the
+//     home page set: HTTP 200 JSON {updatedAt, finalPosition: 100,
+//     currentPosition: 6, positionType: "percent"}. No WAF challenge.
+//     So `percent` is the field name; `page` is presumably the other.
+//   - /home/load_reading_sessions (XHR headers): 200 JSON, 4 sessions, each
+//     {sessionId, positionType, currentPosition, finalPosition,
+//     userStatusUrl, book, …}. #4406 read "0 of 601, page" before and
+//     "6 of 100, percent, /user_status/show/1380703411" after: the update
+//     landed and is a status a friend's feed can show.
+//
 // Cookie lifetime (read by the manager in the browser, 2026-12-15): the
 // at-main cookie in the copied GOODREADS_COOKIE expires in December 2027.
 // Goodreads never re-sets it (RUN 1), so expect a new cookie by then, or
@@ -112,6 +145,14 @@ const SAMPLE_BOOKS = 5;
 const cookie = (process.env.GOODREADS_COOKIE || '').trim().replace(/^cookie:\s*/i, '').replace(/^["']|["']$/g, '');
 const hcToken = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
 
+// PROBE_PART=progress runs only section 7 (after the sign-in check), and
+// makes no AppSync call, so the WAF's six stay unspent.
+const PART = (process.env.PROBE_PART || 'all').trim();
+// PROBE_PART=progress-write is the one part that WRITES: a single progress
+// update (section 8), posted to the manager's Goodreads feed like one made
+// by hand. Its book and percent come from these, and it is never retried.
+const WRITE_BOOK = (process.env.PROGRESS_BOOK || '').trim();
+const WRITE_PERCENT = (process.env.PROGRESS_PERCENT || '').trim();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let lastGr = 0;
 async function grGet(path) {
@@ -283,6 +324,8 @@ async function main() {
   }
   const userId = pp.authContextParams.legacyCustomerId;
   jwtState = { token: jwt, at: Date.now() };
+  if (PART === 'progress') { await progressProbe(); return; }
+  if (PART === 'progress-write') { await progressWrite(); return; }
 
   const { book, deref } = pageBook(nd);
   const shelving = deref(book?.viewerShelving);
@@ -396,6 +439,215 @@ async function main() {
   if (!userId) { console.log('no legacyCustomerId; skipped.'); return; }
   const list = await grGet(`/review/list/${userId}?shelf=read`);
   console.log(describe(list));
+}
+
+// ---------- 7. Progress updates ----------
+// Hardcover progress (East of Eden at 6%, 2026-12-16) isn't replayed: no
+// call for it had been seen. The book-page bundles (RUN 1) hold only
+// shelve/rate. Goodreads shows "Update progress" on the signed-in home page
+// and for a currently-reading book, so this reads those pages (and the
+// review-edit page) signed in, lists their forms, and scans every script
+// they load for progress-shaped calls: GraphQL documents, REST paths and
+// function names. GETs only; scripts are fetched without the cookie.
+const PROGRESS_BOOK = '4406'; // East of Eden, currently-reading, gr in the state file
+const PROGRESS_PAGES = ['/', `/book/show/${PROGRESS_BOOK}`, `/review/edit/${PROGRESS_BOOK}`, '/user_status/list'];
+const MAX_SCRIPTS = 80;
+
+// Like section 5: redirects walked by hand, keeping cookies Goodreads sets
+// (a plain follow looped on /review/edit in RUN 1).
+const newJar = () => new Map(cookie.split(';').map(c => c.trim()).filter(Boolean).map(c => [c.split('=')[0], c]));
+// `jar` is updated in place, so a caller can keep the session the page set
+// (section 8: Rails ties the csrf token to that session).
+async function getWithJar(path, jar = newJar()) {
+  let url = GR + path;
+  for (let hop = 0; hop < 6; hop++) {
+    const wait = lastGr + 1500 - Date.now();
+    if (wait > 0) await sleep(wait);
+    lastGr = Date.now();
+    let res;
+    try {
+      res = await fetch(url, { headers: { cookie: [...jar.values()].join('; '), 'user-agent': UA, accept: 'text/html' }, redirect: 'manual' });
+    } catch (err) { return { error: err.cause?.message || err.message }; }
+    for (const sc of res.headers.getSetCookie?.() || []) { const nv = sc.split(';')[0]; jar.set(nv.split('=')[0], nv); }
+    const loc = res.headers.get('location');
+    const body = await res.text();
+    if (!loc) return { status: res.status, url, body, hops: hop };
+    url = new URL(loc, url).href;
+  }
+  return { error: 'too many redirects' };
+}
+
+const PROGRESS_WORDS = /progress|user_status|userstatus|reading_?session|currently.?reading|percent|page_?number/i;
+function scanText(text, found) {
+  for (const m of text.matchAll(/(mutation|query)\s+(\w+)\s*\(([^)]{0,200})\)/g)) {
+    if (PROGRESS_WORDS.test(m[2]) || PROGRESS_WORDS.test(m[3])) {
+      const at = m.index;
+      found.docs.set(m[2], text.slice(at, at + 600).replace(/\s+/g, ' '));
+    } else found.otherOps.add(m[2]);
+  }
+  for (const m of text.matchAll(/["'`](\/[\w\/.-]*(?:user_status|progress|reading_session|readingsession)[\w\/.-]*)["'`]/gi)) found.paths.add(m[1]);
+  for (const m of text.matchAll(/\b((?:update|set|create|post|save|submit|add)\w*(?:Progress|UserStatus|ReadingSession|Status)\w*)\b/g)) found.names.add(m[1]);
+  for (const m of text.matchAll(/user_status\[(\w+)\]/g)) found.fields.add(`user_status[${m[1]}]`);
+  // RUN 4: the home page's CurrentlyReading component has updateReadingProgress
+  // and the scripts name /user_status.json. Show the code around each, once,
+  // so the request's method, fields and token handling can be read.
+  // RUN 5: the handler is the reading-sessions store's onUpdateProgress;
+  // also every URL the legacy scripts post or put to ($j is jQuery).
+  for (const m of text.matchAll(/\$j\.(post|ajax|put|get)\(\s*["']([^"']+)["']/g)) found.calls.add(`${m[1]} ${m[2]}`);
+  for (const m of text.matchAll(/onUpdateProgress\s*:\s*function/g)) {
+    if (!found.context.has('onUpdateProgress')) found.context.set('onUpdateProgress', text.slice(m.index, m.index + 1800).replace(/\s+/g, ' '));
+  }
+  for (const key of ['/user_status.json', 'updateReadingProgress', 'updateProgress', '/home/load_reading_sessions']) {
+    if (found.context.has(key)) continue;
+    let at = text.indexOf(key);
+    // Skip CSS class names (updateReadingProgress__headerInput) for the
+    // function: the first occurrence not followed by "__".
+    while (at >= 0 && text.startsWith('__', at + key.length)) at = text.indexOf(key, at + 1);
+    if (at >= 0 && !/^\s*<|<html/i.test(text.slice(0, 200))) found.context.set(key, text.slice(Math.max(0, at - 500), at + 900).replace(/\s+/g, ' '));
+  }
+}
+
+async function progressProbe() {
+  console.log('\n=== 7. Progress updates');
+  const attr = (tag, n) => tag.match(new RegExp(`\\b${n}\\s*=\\s*["']([^"']*)["']`, 'i'))?.[1] || '';
+  const scripts = new Map(); // src → first page that loaded it
+  const found = { docs: new Map(), otherOps: new Set(), paths: new Set(), names: new Set(), fields: new Set(), context: new Map(), calls: new Set() };
+  for (const path of PROGRESS_PAGES) {
+    const r = await getWithJar(path);
+    if (r.error) { console.log(`${path}: ${r.error}`); continue; }
+    console.log(`\n${path}: HTTP ${r.status} after ${r.hops} redirect(s), ${r.body.length} bytes${r.status === 202 && r.body.length < 5000 ? ' — WAF challenge' : ''}`);
+    if (r.status !== 200) continue;
+    const forms = [...r.body.matchAll(/<form\b[^>]*>/gi)].map(m => m[0]);
+    for (const t of forms) {
+      const action = attr(t, 'action').replace(GR, '').split('?')[0];
+      if (action === '/search') continue;
+      console.log(`  form ${attr(t, 'method') || 'get'} ${action || '(no action)'} id=${attr(t, 'id') || '-'} class=${attr(t, 'class').slice(0, 40) || '-'}`);
+    }
+    const fields = [...r.body.matchAll(/<(input|select|textarea)\b[^>]*>/gi)].map(m => attr(m[0], 'name')).filter(n => n && PROGRESS_WORDS.test(n));
+    console.log(`  progress-named fields: ${[...new Set(fields)].join(', ') || '(none)'}`);
+    console.log(`  "Update progress" text: ${/update progress/i.test(r.body)}; csrf-token meta: ${/<meta[^>]+csrf-token/i.test(r.body)}; authenticity_token: ${/authenticity_token/.test(r.body)}`);
+    const components = [...new Set([...r.body.matchAll(/data-react-class=["']([^"']+)["']/g)].map(m => m[1]))];
+    if (components.length) console.log(`  react components: ${components.join(', ').slice(0, 600)}`);
+    const snippets = [...new Set([...r.body.matchAll(/.{0,60}(?:user_status|updateProgress|UpdateProgress|readingProgress|ReadingProgress).{0,60}/g)].map(m => m[0].replace(/\s+/g, ' ')))];
+    for (const sn of snippets.slice(0, 8)) console.log(`  … ${sn}`);
+    scanText(r.body, found);
+    for (const m of r.body.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/gi)) {
+      const src = new URL(m[1].replace(/&amp;/g, '&'), GR + path).href;
+      if (/doubleclick|amazon-adsystem|googletag|google-analytics|googlesyndication|quantserve|scorecardresearch|awswaf|cloudfront\.net\/.*(ads|analytics)/i.test(src)) continue;
+      if (!scripts.has(src)) scripts.set(src, path);
+    }
+  }
+  const list = [...scripts.keys()].slice(0, MAX_SCRIPTS);
+  console.log(`\nscripts: ${scripts.size} distinct (${list.length} scanned); hosts: ${[...new Set([...scripts.keys()].map(u => new URL(u).host))].join(', ')}`);
+  let bytes = 0, failed = 0;
+  for (const src of list) {
+    try {
+      const res = await fetch(src, { headers: { 'user-agent': UA } });
+      const text = await res.text();
+      if (!res.ok) { failed++; continue; }
+      bytes += text.length;
+      const before = found.docs.size + found.paths.size + found.names.size;
+      scanText(text, found);
+      if (found.docs.size + found.paths.size + found.names.size > before) console.log(`  hits in ${new URL(src).pathname.split('/').pop()} (from ${scripts.get(src)})`);
+    } catch { failed++; }
+  }
+  console.log(`scanned ${Math.round(bytes / 1024)}KB of script; ${failed} failed`);
+  console.log(`\nprogress-shaped GraphQL documents (${found.docs.size}):`);
+  for (const [name, doc] of found.docs) console.log(`  ${name}: ${doc}`);
+  console.log(`other GraphQL operations: ${[...found.otherOps].join(', ') || '(none)'}`);
+  console.log(`progress-shaped paths: ${[...found.paths].join(', ') || '(none)'}`);
+  console.log(`progress-shaped function names: ${[...found.names].slice(0, 40).join(', ') || '(none)'}`);
+  console.log(`user_status form fields: ${[...found.fields].join(', ') || '(none)'}`);
+  console.log(`legacy jQuery calls: ${[...found.calls].join(', ') || '(none)'}`);
+  for (const [key, ctx] of found.context) console.log(`\ncode around ${key}:\n  ${ctx}`);
+  // The CurrentlyReading props on the home page: what a sync could read.
+  const home = await getWithJar('/');
+  const props = home.body?.match(/data-react-class=["']ReactComponents\.CurrentlyReading["'][^>]*data-react-props=["']([^"']+)["']/)?.[1];
+  if (props) {
+    try {
+      const json = JSON.parse(props.replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+      const shape = v => Array.isArray(v) ? [v.length ? shape(v[0]) : '[]'] : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === 'object' ? shape(x) : typeof x])) : typeof v;
+      console.log(`\nCurrentlyReading props shape: ${JSON.stringify(shape(json)).slice(0, 1500)}`);
+    } catch (e) { console.log(`CurrentlyReading props unreadable: ${e.message}`); }
+  } else console.log('\nCurrentlyReading props not found on the home page.');
+}
+
+// ---------- 8. One progress update (WRITES) ----------
+// The call section 7 found: the home page's CurrentlyReading store posts
+// POST /user_status.json, form-encoded, user_status[book_id],
+// user_status[body] and user_status[<positionType>]. This sends it once,
+// as jQuery on a Rails page would: the csrf-token meta as X-CSRF-Token,
+// X-Requested-With, the session cookies. Before and after, it reads
+// /home/load_reading_sessions for the book's position. Never retried: a
+// second post would be a second feed update.
+function xhrHeaders(jar, csrf) {
+  return {
+    cookie: [...jar.values()].join('; '), 'user-agent': UA, accept: 'application/json, text/javascript, */*; q=0.01',
+    'x-requested-with': 'XMLHttpRequest', origin: GR, referer: `${GR}/`, ...(csrf ? { 'x-csrf-token': csrf } : {}),
+  };
+}
+function absorb(jar, res) {
+  for (const sc of res.headers.getSetCookie?.() || []) { const nv = sc.split(';')[0]; jar.set(nv.split('=')[0], nv); }
+}
+const wafHeaders = res => [...res.headers.entries()].filter(([k]) => /waf|amzn|retry/i.test(k)).map(([k, v]) => `${k}=${v.slice(0, 60)}`).join(', ') || 'none';
+
+async function readSession(jar, csrf, bookId) {
+  await sleep(1500);
+  const res = await fetch(`${GR}/home/load_reading_sessions`, { headers: xhrHeaders(jar, csrf) });
+  absorb(jar, res);
+  const text = await res.text();
+  if (res.status !== 200) return `HTTP ${res.status} (WAF headers: ${wafHeaders(res)}; ${text.length} bytes)`;
+  let j;
+  try { j = JSON.parse(text); } catch { return `HTTP 200, not JSON (${text.slice(0, 120)})`; }
+  const sessions = j.readingSessions || [];
+  const keys = sessions[0] ? Object.keys(sessions[0]).join(', ') : '-';
+  const mine = sessions.find(x => String(x.book?.bookId ?? x.bookId ?? '') === bookId);
+  const pos = mine ? `currentPosition ${mine.currentPosition} of ${mine.finalPosition}, positionType ${mine.positionType ?? '-'}, userStatusUrl ${mine.userStatusUrl ?? '-'}` : 'book not among them';
+  return `${sessions.length} of ${j.allReadingSessionsCount} sessions (keys: ${keys}); #${bookId}: ${pos}`;
+}
+
+async function progressWrite() {
+  console.log('\n=== 8. One progress update (writes)');
+  if (!/^\d+$/.test(WRITE_BOOK) || !/^\d+$/.test(WRITE_PERCENT) || Number(WRITE_PERCENT) > 100) {
+    console.log(`PROGRESS_BOOK (${JSON.stringify(WRITE_BOOK)}) and PROGRESS_PERCENT (${JSON.stringify(WRITE_PERCENT)}) must be a book number and 0–100; nothing sent.`);
+    return;
+  }
+  const jar = newJar();
+  const home = await getWithJar('/', jar);
+  if (home.error || home.status !== 200) { console.log(`home page: ${home.error || `HTTP ${home.status}`}; nothing sent.`); return; }
+  const csrf = home.body.match(/<meta[^>]+name=["']csrf-token["'][^>]+content=["']([^"']+)["']/i)?.[1]
+    || home.body.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']csrf-token["']/i)?.[1];
+  console.log(`home page: HTTP 200; csrf-token meta ${csrf ? `found (${csrf.length} chars)` : 'MISSING'}`);
+  if (!csrf) { console.log('nothing sent.'); return; }
+
+  console.log(`before: ${await readSession(jar, csrf, WRITE_BOOK)}`);
+
+  await sleep(1500);
+  const form = new URLSearchParams({ 'user_status[book_id]': WRITE_BOOK, 'user_status[body]': '', 'user_status[percent]': WRITE_PERCENT });
+  let res;
+  try {
+    res = await fetch(`${GR}/user_status.json`, {
+      method: 'POST',
+      headers: { ...xhrHeaders(jar, csrf), 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+      body: form.toString(),
+      redirect: 'manual',
+    });
+  } catch (err) {
+    console.log(`POST /user_status.json: transport error (${err.cause?.message || err.message}). Not retried: it may or may not have posted.`);
+    return;
+  }
+  absorb(jar, res);
+  const text = await res.text();
+  console.log(`POST /user_status.json (book ${WRITE_BOOK}, percent ${WRITE_PERCENT}): HTTP ${res.status}; content-type ${res.headers.get('content-type')}; WAF headers: ${wafHeaders(res)}${res.headers.get('location') ? `; location ${new URL(res.headers.get('location'), GR).pathname}` : ''}`);
+  try {
+    const j = JSON.parse(text);
+    const pick = ['id', 'sessionId', 'currentPosition', 'finalPosition', 'positionType', 'percent', 'page', 'userStatusUrl', 'createdAt', 'errors', 'error'];
+    console.log(`  response keys: ${Object.keys(j).join(', ')}`);
+    console.log(`  response: ${JSON.stringify(Object.fromEntries(pick.filter(k => k in j).map(k => [k, j[k]])))}`);
+  } catch {
+    console.log(`  response (not JSON, ${text.length} bytes): ${JSON.stringify(text.slice(0, 200))}`);
+  }
+  console.log(`after: ${await readSession(jar, csrf, WRITE_BOOK)}`);
 }
 
 await main();

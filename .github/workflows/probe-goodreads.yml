@@ -16,10 +16,23 @@ name: Probe Goodreads signed in (manual, read-only)
 #     password. Only cookie names are printed.
 #   HARDCOVER_TOKEN: the existing myBooks token, for the join.
 #
-# Read-only: GETs and GraphQL queries, never a mutation or a form POST.
+# Read-only (GETs and GraphQL queries), except part progress-write, which
+# posts ONE progress update for the book and percent given, never retried.
 # The log is public, like every Actions log in this repository.
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      part:
+        description: 'all; progress (section 7, read-only); progress-write (WRITES one progress update)'
+        type: choice
+        options: [all, progress, progress-write]
+        default: all
+      book:
+        description: 'progress-write only: Goodreads book number'
+        default: ''
+      percent:
+        description: 'progress-write only: percent to post (0-100)'
+        default: ''
 
 jobs:
   probe:
@@ -48,4 +61,7 @@ jobs:
         env:
           GOODREADS_COOKIE: ${{ secrets.GOODREADS_COOKIE }}
           HARDCOVER_TOKEN: ${{ secrets.HARDCOVER_TOKEN }}
+          PROBE_PART: ${{ inputs.part }}
+          PROGRESS_BOOK: ${{ inputs.book }}
+          PROGRESS_PERCENT: ${{ inputs.percent }}
         run: node scripts/probe-goodreads.mjs
