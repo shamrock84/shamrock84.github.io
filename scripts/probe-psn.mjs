@@ -31,7 +31,34 @@
 //      played list lacks (PS3/Vita are expected to be trophy-only).
 //
 // RUN log (record what each run settled here, as probe-trakt.mjs does):
-//   (none yet)
+//   RUN 1 (2026-12-17, the manager's account): every call answered 200, and
+//     no rate-limit header came back on any of them.
+//     - Sign-in works as psn-api does it. The access token lasts 1 hour, the
+//       refresh token only 10 DAYS (refresh_token_expires_in 863999), not the
+//       two months often quoted. A refresh did NOT rotate the refresh token
+//       and reported 10 days again; whether that extends its life is untested.
+//       A sync that runs within 10 days of the last can refresh, or sign in
+//       from the NPSSO each time; how long an NPSSO lasts is still unknown.
+//     - Played games carry play time: playDuration is ISO 8601 (PT169H6M32S),
+//       present and parseable on all 331, 0 on 5. Also playCount,
+//       firstPlayedDateTime, lastPlayedDateTime, imageUrl and concept.media
+//       images on every title. Total 4,126 hours.
+//     - History goes back to PS4 launch (first played 2013-11-19); nothing
+//       older: PS3 and Vita games appear only as trophy titles, without play
+//       time. Newest first by lastPlayedDateTime, 200 a page (2 pages).
+//     - Categories: the default ps4_game,ps5_native_game read 331 (6 of them
+//       `unknown`); with NO categories param the total is 358, the most;
+//       ps4_game 234, ps5_native_game 103, pspc_game 6, unknown 6. The
+//       per-category totals don't add up to either (337 vs 331); read without
+//       the param.
+//     - One game can be several titles: 15 concepts have 2 title ids (PS4 and
+//       PS5 versions, e.g. Modern Warfare III), one has 3. Group by concept.id.
+//     - service: none_purchased / none(purchased) (bought), ps_plus, other.
+//     - Trophy titles: 381 in one page (limit 800), platforms PS5, PS4,
+//       PSVITA, PS3, PSPC and combinations. 122 names aren't in the played
+//       list: 63 PS3, the Vita ones, and PS4/PS5 games whose two names differ
+//       ("Grounded" vs "Grounded PS4® & PS5®"). Matching by name is
+//       unreliable.
 
 const AUTH_BASE = 'https://ca.account.sony.com/api/authz/v3/oauth';
 const CLIENT_ID = '09515159-7237-4370-9b40-3806e67c0891';
