@@ -1,0 +1,61 @@
+name: Probe PlayStation Network (manual, read-only)
+
+# Deliberately workflow_dispatch ONLY — never add a schedule trigger here, the
+# same rule the other manual workflows follow.
+#
+# Shows what PSN answers for the manager's account (played games and play
+# time, trophy titles, how long a login lasts): the first step toward
+# myGames importing PlayStation history. See scripts/probe-psn.mjs's header.
+# Sony's hosts are unreachable from the sandbox this repo is edited in.
+#
+# Input: PSN_NPSSO (repository secret). To get it: sign in at
+# https://www.playstation.com in a browser, then open
+# https://ca.account.sony.com/api/v1/ssocookie in the same browser and copy
+# the 64-character "npsso" value. It is as good as the password: it only ever
+# goes to Sony, and every token it yields is masked in this log. It expires
+# (how soon is one of the things this probe reports); repeat the steps then.
+#
+# The log is public (public repository): it lists game titles and play time.
+#
+# Read-only: about a dozen requests.
+on:
+  workflow_dispatch:
+    inputs:
+      categories:
+        description: 'Played-games categories, comma-separated (default ps4_game,ps5_native_game)'
+        required: false
+        default: ''
+      full:
+        description: 'Also print the first played game and first trophy title whole'
+        type: boolean
+        default: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      # Blobless + sparse checkout: skips mfl/PSD and images/, which no
+      # workflow here reads. Same five directories everywhere on purpose;
+      # see sync-fantasy-rosters.yml for the reasoning and the numbers.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Probe PSN
+        env:
+          PSN_NPSSO: ${{ secrets.PSN_NPSSO }}
+          PROBE_CATEGORIES: ${{ inputs.categories }}
+          PROBE_FULL: ${{ inputs.full }}
+        run: node scripts/probe-psn.mjs

@@ -3,6 +3,7 @@ paths:
   - "mybooks.html"
   - "mytv.html"
   - "mygames.html"
+  - "scripts/probe-psn.mjs"
   - "api/_lib/trakt.mjs"
   - "api/_lib/tvshows.mjs"
   - "scripts/probe-trakt.mjs"
@@ -75,3 +76,4 @@ paths:
 ## myGames (`test-mygames.mjs`)
 
 - **A skeleton**: myTV's cards, empty, on a static Games tab, plus the Admin tab (`?resource=gamestasks|gamesquicklinks`). No data source yet; when there is one it rides `api/fam.js` like myTV's Trakt. `GAMES_TASKS=1` wins over every other task flag.
+- **PlayStation is unofficial** (no Sony API; the PlayStation App's endpoints as psn-api calls them). Read what it answers with `probe-psn.yml` (`PSN_NPSSO` secret, as good as the password; the log is public, so mask every token) before building on it. Keep calls few: heavy use can get the account banned.
