@@ -4,6 +4,8 @@ paths:
   - "mytv.html"
   - "mygames.html"
   - "scripts/probe-psn.mjs"
+  - "api/_lib/igdb.mjs"
+  - "scripts/probe-igdb.mjs"
   - "api/_lib/trakt.mjs"
   - "api/_lib/tvshows.mjs"
   - "scripts/probe-trakt.mjs"
@@ -75,5 +77,5 @@ paths:
 
 ## myGames (`test-mygames.mjs`)
 
-- **A skeleton**: myTV's cards, empty, on a static Games tab, plus the Admin tab (`?resource=gamestasks|gamesquicklinks`). No data source yet; when there is one it rides `api/fam.js` like myTV's Trakt. `GAMES_TASKS=1` wins over every other task flag.
+- **Mostly a skeleton**: myTV's cards, empty, plus the Admin tab (`?resource=gamestasks|gamesquicklinks`). **Add a game searches IGDB** (`resource=gamesearch`, POST, login-gated; `_lib/igdb.mjs`, Vercel `TWITCH_CLIENT_ID`/`TWITCH_CLIENT_SECRET`); results add to nothing yet. IGDB is the catalogue only: the lists will be ours in Upstash. **The Twitch app token is kept** (`games:igdb:token`, a day short of its expiry), never fetched per search; a 401 renews it once. The search term is escaped into the Apicalypse query (`apicalypseString`). Real answers: `probe-igdb.yml`. `GAMES_TASKS=1` wins over every other task flag.
 - **PlayStation is unofficial** (no Sony API; the PlayStation App's endpoints as psn-api calls them). Read what it answers with `probe-psn.yml` (`PSN_NPSSO` secret, as good as the password; the log is public, so mask every token) before building on it. Keep calls few: heavy use can get the account banned.
