@@ -22,7 +22,7 @@ import handler, { TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY
 import { TASKS_KEY as VIKINGS_TASKS_KEY, QUICKLINKS_KEY as VIKINGS_QUICKLINKS_KEY } from '../api/vikings.js';
 import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KEY } from '../api/bangers.js';
 import { createToken } from '../api/_lib/auth.mjs';
-import { validateGameSearch, apicalypseString, searchQuery, gameHit, searchGames, forgetIgdbToken, IGDB_TOKEN_KEY, SEARCH_RESULTS, SEARCH_FETCH, isAddon, platformName, rankHits } from '../api/_lib/igdb.mjs';
+import { validateGameSearch, apicalypseString, searchQuery, gameHit, searchGames, forgetIgdbToken, IGDB_TOKEN_KEY, SEARCH_RESULTS, SEARCH_FETCH, isAddon, platformName, rankHits, nameQuery, NAME_FETCH } from '../api/_lib/igdb.mjs';
 
 const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
 
@@ -116,6 +116,14 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.ok(q.includes('where version_parent = null;') && q.includes(`limit ${SEARCH_FETCH};`) && SEARCH_FETCH > SEARCH_RESULTS, 'asks for more than it shows');
   assert.ok(q.includes('game_type.type'), 'the kind of entry rides along');
   assert.ok(!/where[^;]*game_type/.test(q), 'filtered after, never in where: an unfamiliar type drops nothing');
+  // The name match: contains, case-insensitive, most rated first, same escaping.
+  const n = nameQuery('zelda');
+  assert.ok(n.includes('where name ~ *"zelda"* & version_parent = null;'), n);
+  assert.ok(n.includes('sort total_rating_count desc;') && n.includes(`limit ${NAME_FETCH};`) && n.includes('game_type.type'));
+  assert.ok(!n.startsWith('search'), 'a plain query, so it may sort');
+  const evil = nameQuery('x"* | id = 1; "');
+  assert.ok(evil.includes('where name ~ *"x\\"* | id = 1; \\""* & version_parent = null;'), evil);
+  assert.equal((evil.match(/(?<!\\)"\*/g) || []).length, 1, 'the name match ends where it should');
   assert.ok(!/\bsort\b/.test(q), 'IGDB refuses sort with search');
 }
 
@@ -133,8 +141,9 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
 
 // ---- IGDB search: add-ons out, readable platforms, popular first -----------------
 {
-  for (const t of ['DLC', 'dlc_addon', 'DLC / Addon', 'Expansion', 'Bundle', 'Mod', 'Episode', 'Season', 'Fork', 'Pack', 'Update']) assert.ok(isAddon(t), `${t} is an add-on`);
-  for (const t of ['Main Game', 'main_game', 'Remake', 'Remaster', 'Expanded Game', 'Port', 'Standalone Expansion', 'standalone_expansion', null, undefined, 'Something New']) assert.ok(!isAddon(t), `${t} stays`);
+  // Probe RUN 2's real names first ("Pack / Addon" slipped past an exact-name list), then the old enum's.
+  for (const t of ['Pack / Addon', 'DLC', 'dlc_addon', 'DLC / Addon', 'Add-on', 'Expansion', 'Bundle', 'Mod', 'Episode', 'Season', 'Fork', 'Pack', 'Update']) assert.ok(isAddon(t), `${t} is an add-on`);
+  for (const t of ['Main Game', 'Remake', 'Remaster', 'Port', 'Expanded Game', 'Standalone Expansion', 'main_game', 'standalone_expansion', null, undefined, '', 'Something New']) assert.ok(!isAddon(t), `${t} stays`);
   // Probe RUN 1's cryptic ones, and a fallback for an unlisted platform.
   assert.deepEqual(['fds', 'famicom', 'NGC', 'XONE', 'Series X|S', 'WiiU', 'NDS', 'PS5'].map((abbreviation) => platformName({ abbreviation })), ['Famicom Disk System', 'Famicom', 'GameCube', 'Xbox One', 'Xbox Series X|S', 'Wii U', 'DS', 'PS5']);
   assert.equal(platformName({ abbreviation: 'Zeebo', name: 'Zeebo console' }), 'Zeebo');
@@ -150,6 +159,8 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     { name: 'Hades-Plan', ratingCount: 0 },
   ];
   assert.deepEqual(rankHits(hits, 'hades').map((h) => `${h.name}:${h.ratingCount}`), ['Hades:900', 'Hades:3', 'Hades II:400', 'Hade:0', 'Hades-Plan:0']);
+  // RUN 2: an unrated exact name ("Zelda", Game & Watch) gets no lift.
+  assert.deepEqual(rankHits([{ name: 'Zelda', ratingCount: 0 }, { name: 'The Legend of Zelda: Ocarina of Time', ratingCount: 2203 }, { name: 'The Legend of Zelda: Tears of the Kingdom', ratingCount: 2400 }], 'zelda').map((h) => h.name), ['The Legend of Zelda: Tears of the Kingdom', 'The Legend of Zelda: Ocarina of Time', 'Zelda']);
   assert.deepEqual(rankHits([{ name: 'The Legend of Zelda', ratingCount: 300 }, { name: 'Zelda II', ratingCount: 100 }, { name: 'The Legend of Zelda: Tears of the Kingdom', ratingCount: 700 }], 'zelda').map((h) => h.ratingCount), [700, 300, 100]);
   assert.deepEqual(rankHits([{ name: "Baldur's Gate III", ratingCount: 1 }], "BALDUR'S gate iii").length, 1);
   assert.ok(rankHits([{ name: 'The Last of Us', ratingCount: 5 }, { name: 'The Last of Us Part II', ratingCount: 50 }], 'the last of us')[0].ratingCount === 5, 'an exact name beats a more rated one');
@@ -168,7 +179,9 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     }
     const st = igdbStatus.length ? igdbStatus.shift() : 200;
     if (st !== 200) return new Response(JSON.stringify([{ title: 'Authorization Failure' }]), { status: st });
-    return new Response(JSON.stringify([{ id: 1, name: 'Hades', first_release_date: 1600300800 }, { id: 1, name: 'Hades' }, { id: 2, name: 'Hades II' }, { id: 9, name: 'Hades: Costume Pack', game_type: { id: 13, type: 'Pack' } }]), { status: 200 });
+    if (init.body.startsWith('search')) return new Response(JSON.stringify([{ id: 1, name: 'Hades', first_release_date: 1600300800, total_rating_count: 10 }, { id: 1, name: 'Hades' }, { id: 2, name: 'Hades II', total_rating_count: 5 }, { id: 9, name: 'Hades: Costume Pack', game_type: { id: 13, type: 'Pack / Addon' } }]), { status: 200 });
+    // The name match: one game the search missed, one it had.
+    return new Response(JSON.stringify([{ id: 3, name: 'Hades: Battle Out of Hell', total_rating_count: 7 }, { id: 2, name: 'Hades II', total_rating_count: 5 }]), { status: 200 });
   };
   const kept = new Map();
   const store = { get: async (k) => kept.get(k) ?? null, set: async (k, v, ttl) => kept.set(k, { ...v, ttl }) };
@@ -176,7 +189,8 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   forgetIgdbToken();
 
   const out = await searchGames(cfg, { query: 'hades' }, fake);
-  assert.deepEqual(out.results.map((r) => r.igdbId), [1, 2], 'duplicates and the pack dropped');
+  assert.deepEqual(out.results.map((r) => r.igdbId), [1, 3, 2], 'search and name hits merged, duplicates and the pack dropped, exact then most rated');
+  assert.deepEqual(out.sources, { search: 4, name: 2 });
   assert.equal(calls[0].url, 'https://id.twitch.tv/oauth2/token');
   assert.ok(String(calls[0].init.body).includes('grant_type=client_credentials'));
   const igdb = calls[1];
@@ -184,24 +198,27 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.equal(igdb.init.headers['Client-ID'], 'cid');
   assert.equal(igdb.init.headers.Authorization, 'Bearer tok1');
   assert.ok(igdb.init.body.startsWith('search "hades";'));
+  assert.ok(calls[2].init.body.includes('where name ~ *"hades"*'), 'then the name match');
+  assert.equal(calls[2].init.headers.Authorization, 'Bearer tok1', 'with the same token');
   const saved = kept.get(IGDB_TOKEN_KEY);
   assert.equal(saved.token, 'tok1');
   assert.equal(saved.ttl, 5000000 - 86400, 'kept a day short of Twitch\'s expiry');
 
   calls.length = 0;
   await searchGames(cfg, { query: 'hades' }, fake);
-  assert.deepEqual(calls.map((c) => c.url), ['https://api.igdb.com/v4/games'], 'a warm function reuses the token');
+  assert.deepEqual(calls.map((c) => c.url), ['https://api.igdb.com/v4/games', 'https://api.igdb.com/v4/games'], 'a warm function reuses the token');
 
   calls.length = 0;
   forgetIgdbToken(); // a cold start: the store still has it
   await searchGames(cfg, { query: 'hades' }, fake);
-  assert.deepEqual(calls.map((c) => c.url), ['https://api.igdb.com/v4/games'], 'a cold start reads the stored token');
+  assert.deepEqual(calls.map((c) => c.url), ['https://api.igdb.com/v4/games', 'https://api.igdb.com/v4/games'], 'a cold start reads the stored token');
 
   calls.length = 0;
   igdbStatus = [401];
   await searchGames(cfg, { query: 'hades' }, fake);
-  assert.deepEqual(calls.map((c) => c.url), ['https://api.igdb.com/v4/games', 'https://id.twitch.tv/oauth2/token', 'https://api.igdb.com/v4/games'], 'a 401 gets one fresh token and one retry');
+  assert.deepEqual(calls.map((c) => c.url), ['https://api.igdb.com/v4/games', 'https://id.twitch.tv/oauth2/token', 'https://api.igdb.com/v4/games', 'https://api.igdb.com/v4/games'], 'a 401 gets one fresh token and one retry; the name match then uses it');
   assert.equal(calls[2].init.headers.Authorization, `Bearer tok${tokenN}`);
+  assert.equal(calls[3].init.headers.Authorization, `Bearer tok${tokenN}`);
   assert.equal(kept.get(IGDB_TOKEN_KEY).token, `tok${tokenN}`, 'the fresh token replaces the kept one');
 
   calls.length = 0;
@@ -211,6 +228,12 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
 
   igdbStatus = [429];
   await assert.rejects(searchGames(cfg, { query: 'hades' }, fake), (e) => e.status === 429);
+
+  // The name match failing costs nothing but its hits.
+  igdbStatus = [200, 400];
+  const partial = await searchGames(cfg, { query: 'hades' }, fake);
+  assert.deepEqual(partial.results.map((r) => r.igdbId), [1, 2]);
+  assert.deepEqual(partial.sources, { search: 4, name: null });
 
   // Twitch refusing the credentials: a 503 that names the variables, never the secret.
   forgetIgdbToken();

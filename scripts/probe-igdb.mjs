@@ -28,6 +28,19 @@
 //     - Cryptic platform abbreviations: fds, famicom, SFAM, NGC, XONE, 64DD.
 //       Now named (platformName).
 //     Gaps: up to 4 of 20 hits lacked a date, and a few a cover or platforms.
+//   RUN 2 (2026-12-17, after PR #840): platform names read properly, and
+//     "hades" and "the last of us" now order well; 164-384ms a search.
+//     IGDB's real type names: "Main Game", "Pack / Addon", "Remake",
+//     "Remaster", "Port", "Expanded Game", "Standalone Expansion". Three
+//     more fixes, made after this run:
+//     - "Pack / Addon" slipped past an exact-name list (GTA VI's Vintage
+//       Vice City Pack, an Astro Bot costume). isAddon now matches words.
+//     - The exact-name lift raised an unrated 1989 Game & Watch "Zelda" to
+//       first. Now only a name with ratings is lifted.
+//     - "zelda" held neither Breath of the Wild nor Tears of the Kingdom in
+//       all 50 hits: IGDB's search favours short names. Now a second query,
+//       name contains the term, most rated first (nameQuery), merged in; it
+//       fails soft. Each line now prints the two sources' counts.
 //     Each row now also prints IGDB's game type and rating count, so the next
 //     run shows the type names isAddon compares against.
 
@@ -49,7 +62,8 @@ async function main() {
     const ms = Date.now() - started;
     if (!r.ok) { console.log(`== "${query}": HTTP ${r.status} in ${ms}ms: ${body && body.error}`); if (r.status === 503) { process.exitCode = 1; return; } continue; }
     const rows = body.search.results;
-    console.log(`\n== "${query}": HTTP ${r.status} in ${ms}ms, ${rows.length} results; no cover ${rows.filter((g) => !g.cover).length}, no date ${rows.filter((g) => !g.released).length}, no platforms ${rows.filter((g) => !g.platforms.length).length}`);
+    const src = body.search.sources || {};
+    console.log(`\n== "${query}": HTTP ${r.status} in ${ms}ms, ${rows.length} results (search ${src.search ?? '?'}, name ${src.name ?? 'failed'}); no cover ${rows.filter((g) => !g.cover).length}, no date ${rows.filter((g) => !g.released).length}, no platforms ${rows.filter((g) => !g.platforms.length).length}`);
     for (const g of rows.slice(0, process.env.PROBE_FULL === 'true' ? rows.length : 8)) {
       console.log(`   - ${g.name} (${g.released || 'no date'}) [${g.platforms.join(', ') || 'no platforms'}]${g.cover ? '' : ' NO COVER'} type ${g.gameType ?? '(none)'}, ${g.ratingCount} ratings #${g.igdbId}`);
     }

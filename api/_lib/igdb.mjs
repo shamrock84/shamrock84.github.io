@@ -74,16 +74,36 @@ export function searchQuery(query) {
   ].join(' ');
 }
 
-// Kinds of entry that aren't a game to play on their own, by the old
-// `category` enum's names (dlc_addon, expansion, bundle, mod, episode, season,
-// fork, pack, update), compared with case, spaces and punctuation stripped so
-// "DLC / Addon" and "dlc_addon" match alike. Kept: main games, remakes,
-// remasters, expanded games, ports and standalone expansions. Probe RUN 1
-// showed packs, costumes, add-on levels and a ROM hack in the results.
-const ADDON_TYPES = new Set(['dlcaddon', 'dlc', 'addon', 'expansion', 'bundle', 'mod', 'episode', 'season', 'fork', 'pack', 'update']);
+// The second request: games whose name contains the words, most rated first.
+// IGDB's search favours short names, and probe RUN 2's "zelda" held neither
+// Breath of the Wild nor Tears of the Kingdom anywhere in its 50. `~` is
+// case-insensitive and `*"…"*` matches anywhere in the name; unlike a search,
+// a plain query may sort. Same escaping, same edition filter.
+export const NAME_FETCH = 20;
+export function nameQuery(query) {
+  return [
+    'fields name, slug, url, first_release_date, cover.image_id, platforms.abbreviation, platforms.name, total_rating_count, game_type.type;',
+    `where name ~ *${apicalypseString(query)}* & version_parent = null;`,
+    'sort total_rating_count desc;',
+    `limit ${NAME_FETCH};`,
+  ].join(' ');
+}
+
+// Kinds of entry that aren't a game to play on their own. Matched by WORD,
+// so a combined name counts: probe RUN 2 showed IGDB's real names are
+// "Main Game", "Remake", "Remaster", "Port", "Expanded Game", "Standalone
+// Expansion" and "Pack / Addon" (a name an exact-match list missed, letting
+// GTA VI's Vice City pack through). Any of these words makes an add-on (the
+// old `category` enum: dlc_addon, expansion, bundle, mod, episode, season,
+// fork, pack, update), except with "standalone": a standalone expansion is
+// played on its own (Left Behind). No type at all, or none of these words,
+// stays.
+const ADDON_WORDS = new Set(['dlc', 'addon', 'expansion', 'bundle', 'mod', 'episode', 'season', 'fork', 'pack', 'update']);
 const squash = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 export function isAddon(gameType) {
-  return ADDON_TYPES.has(squash(gameType));
+  const words = String(gameType || '').toLowerCase().replace(/add-on/g, 'addon').split(/[^a-z0-9]+/).filter(Boolean);
+  if (words.includes('standalone')) return false;
+  return words.some((w) => ADDON_WORDS.has(w));
 }
 
 // IGDB's platform abbreviations are often cryptic ("fds", "NGC", "XONE");
@@ -103,15 +123,18 @@ export function platformName(p) {
   return (p.abbreviation && PLATFORM_NAMES[p.abbreviation]) || p.abbreviation || p.name || null;
 }
 
-// Search order: a name the search matches exactly first (so "hades" finds
-// Supergiant's Hades before a 1995 game of the same name only by
-// popularity), then IGDB's total_rating_count, the most rated first; ties
-// keep IGDB's relevance order. Probe RUN 1: "zelda" led with the 1986
-// original and "hades" with an obscure 1995 PC game.
+// Search order: a name the search matches exactly first, if anyone has rated
+// it, then IGDB's total_rating_count, the most rated first; ties keep the
+// order they came in (search hits, then name hits). Probe RUN 1: "zelda" led
+// with the 1986 original and "hades" with an obscure 1995 PC game. RUN 2: an
+// exact name with no ratings led too ("Zelda", a 1989 Game & Watch game), so
+// an unrated one gets no lift; "the last of us" still leads with the game
+// itself, which has ratings.
 export function rankHits(hits, query) {
   const q = squash(query);
   return hits
-    .map((h, i) => ({ h, i, exact: squash(h.name) === q ? 1 : 0, count: Number(h.ratingCount) || 0 }))
+    .map((h, i) => ({ h, i, count: Number(h.ratingCount) || 0 }))
+    .map((x) => ({ ...x, exact: x.count > 0 && squash(x.h.name) === q ? 1 : 0 }))
     .sort((a, b) => b.exact - a.exact || b.count - a.count || a.i - b.i)
     .map((x) => x.h);
 }
@@ -185,11 +208,21 @@ async function igdbPost(cfg, url, query, fetchImpl) {
 }
 
 // cfg: { clientId, clientSecret, store?: { get(key), set(key, value, ttl) } }.
+// Two requests, one after the other: IGDB's search, then the name match
+// (nameQuery), which reuses the token the first settled, so a 401's renewal
+// happens once. The name match is a bonus: if it fails, the search's own
+// hits still go back, and `sources.name` is null so the probe shows it.
 export async function searchGames(cfg, value, fetchImpl = fetch) {
   const raw = await igdbPost(cfg, IGDB_GAMES_URL, searchQuery(value.query), fetchImpl);
-  const hits = raw.map(gameHit).filter(Boolean).filter((h) => !isAddon(h.gameType));
+  let byName = null;
+  try { byName = await igdbPost(cfg, IGDB_GAMES_URL, nameQuery(value.query), fetchImpl); } catch { byName = null; }
+  const hits = [...raw, ...(byName || [])].map(gameHit).filter(Boolean).filter((h) => !isAddon(h.gameType));
   const unique = hits.filter((h, i) => hits.findIndex((x) => x.igdbId === h.igdbId) === i);
-  return { query: value.query, results: rankHits(unique, value.query).slice(0, SEARCH_RESULTS) };
+  return {
+    query: value.query,
+    results: rankHits(unique, value.query).slice(0, SEARCH_RESULTS),
+    sources: { search: raw.length, name: byName ? byName.length : null },
+  };
 }
 
 // The store as searchGames wants it, from resolveStore's { url, token }.
