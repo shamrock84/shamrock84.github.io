@@ -1,0 +1,59 @@
+name: Probe Steam (manual, read-only)
+
+# Deliberately workflow_dispatch ONLY — never add a schedule trigger here, the
+# same rule the other manual workflows follow.
+#
+# Shows what Valve's Steam Web API answers for the manager's account (library,
+# play time, recently played, wishlist) and how much of it IGDB matches by
+# Steam app id: the first step toward myGames importing Steam history. See
+# scripts/probe-steam.mjs's header. Valve's hosts are unreachable from the
+# sandbox this repo is edited in.
+#
+# Secrets: STEAM_API_KEY (steamcommunity.com/dev/apikey) and STEAM_ID (the
+# 17-digit SteamID64). The profile's "Game details" privacy must be Public.
+# Optional: TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET (the same Twitch app as
+# Vercel's) for the IGDB matching step; without them it is skipped.
+#
+# The log is public (public repository): it lists game titles and play time,
+# never the key or the Steam ID (both masked).
+#
+# Read-only: about eight Steam requests.
+on:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: 'Print longer lists and the first game whole'
+        type: boolean
+        default: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      # Blobless + sparse checkout: skips mfl/PSD and images/, which no
+      # workflow here reads. Same five directories everywhere on purpose;
+      # see sync-fantasy-rosters.yml for the reasoning and the numbers.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Probe Steam
+        env:
+          STEAM_API_KEY: ${{ secrets.STEAM_API_KEY }}
+          STEAM_ID: ${{ secrets.STEAM_ID }}
+          TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
+          TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
+          PROBE_FULL: ${{ inputs.full }}
+        run: node scripts/probe-steam.mjs
