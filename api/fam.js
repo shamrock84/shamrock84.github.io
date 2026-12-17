@@ -39,7 +39,10 @@
 // gating. `resource=gamesearch` (POST only, login-gated) is the Games tab's
 // Add a game search, on IGDB (api/_lib/igdb.mjs; TWITCH_CLIENT_ID and
 // TWITCH_CLIENT_SECRET Vercel variables): { query } → { search: { query,
-// results } }. Nothing is stored for the manager's lists yet.
+// results } }. `resource=gameslist` is the manager's own lists (Playing, Want
+// to play; api/_lib/gamelist.mjs, one Upstash hash `games:list`): GET is
+// public, POST { action: 'set', game, status } | { action: 'remove', igdbId }
+// is login-gated, and every answer is the whole list, { games }.
 // `resource=tvtrakt` (POST only, login-gated) is myTV's link to Trakt
 // (api/_lib/trakt.mjs; TRAKT_CLIENT_ID Vercel variable, no secret: PKCE):
 // { action: 'start' | 'poll' | 'status' | 'disconnect' } connects the account
@@ -105,7 +108,7 @@
 
 import { verifyToken, cronAuthorized } from './_lib/auth.mjs';
 import { applyCors } from './_lib/cors.mjs';
-import { storeGet, storeSet, storeRelease } from './_lib/store.mjs';
+import { storeGet, storeSet, storeRelease, storeHashGetAll, storeHashSet, storeHashDelete } from './_lib/store.mjs';
 import { resolveStore } from './plans.js';
 import { fetchSharedAlbum } from './_lib/sharedalbum.mjs';
 import { fetchCalendar, monthWindow } from './_lib/calendarfeed.mjs';
@@ -115,6 +118,7 @@ import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib
 import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
 import { loadShows, publicShows, SHOWS_LAST_KEY, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, restoreWatchedDropped, ignoreAnticipated, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
 import { validateGameSearch, searchGames, igdbStore } from './_lib/igdb.mjs';
+import { GAMES_LIST_KEY, validateListWrite, listEntry, listGames } from './_lib/gamelist.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
@@ -590,6 +594,49 @@ async function handleTvTrakt(req, res, fetchFn) {
 // step) reads all ~47 pages of Trakt's play history (tvshows.mjs).
 export const config = { maxDuration: 60 };
 
+// myGames' lists (api/_lib/gamelist.mjs). Public to read, like myTV's
+// shelves; a write is one HSET or HDEL on its own field, then the whole list
+// comes back so the page redraws from what is stored.
+async function handleGamesList(req, res) {
+  if (req.method === 'POST') {
+    if (!process.env.SESSION_SECRET) {
+      res.status(500).json({ error: 'SESSION_SECRET is not configured on this deployment.' });
+      return;
+    }
+    if (!bearerOk(req)) {
+      res.status(401).json({ error: 'Log in again — your session has expired or is invalid.' });
+      return;
+    }
+  }
+  const store = resolveStore(process.env);
+  if (!store) {
+    res.status(500).json({ error: 'No store is configured on this deployment (see resolveStore in api/plans.js).' });
+    return;
+  }
+  let write = null;
+  if (req.method === 'POST') {
+    const { value, error } = validateListWrite(req.body);
+    if (error) {
+      res.status(400).json({ error: `Nothing was saved — ${error}` });
+      return;
+    }
+    write = value;
+  }
+  try {
+    if (write && write.action === 'set') {
+      const [hash] = await storeHashGetAll(store, [GAMES_LIST_KEY]);
+      await storeHashSet(store, GAMES_LIST_KEY, String(write.game.igdbId), listEntry(hash[String(write.game.igdbId)], write));
+    } else if (write) {
+      await storeHashDelete(store, GAMES_LIST_KEY, String(write.igdbId));
+    }
+    const [hash] = await storeHashGetAll(store, [GAMES_LIST_KEY]);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ games: listGames(hash) });
+  } catch (err) {
+    res.status(502).json({ error: `${write ? 'Couldn\'t save' : 'Couldn\'t read'} the games list: ${err.message}` });
+  }
+}
+
 export default async function handler(req, res, fetchFn = fetch) {
   if (applyCors(req, res, { methods: 'GET, POST, OPTIONS', headers: 'Content-Type, Authorization' })) return;
   if (req.method !== 'GET' && req.method !== 'POST') {
@@ -627,6 +674,10 @@ export default async function handler(req, res, fetchFn = fetch) {
   }
   if (resource === 'gamesearch') {
     await handleGameSearch(req, res, fetchFn);
+    return;
+  }
+  if (resource === 'gameslist') {
+    await handleGamesList(req, res);
     return;
   }
   if (Object.hasOwn(HARDCOVER_RESOURCES, resource)) {

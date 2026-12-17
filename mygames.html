@@ -23,12 +23,14 @@
 		myGames: the video games the manager is playing, the way myTV
 		(mytv.html) does shows and myBooks (mybooks.html) does books.
 
-		Mostly a skeleton still. Add a game searches IGDB (logged in only;
-		api/fam.js resource=gamesearch, api/_lib/igdb.mjs), but its results
-		don't add to a list yet. The other cards, one per card myTV has
-		(Playing, Releasing soon, Review, Want to play, Did not finish,
-		Discover, History), are drawn empty. Everything rides api/fam.js like
-		myTV's Trakt calls (the 12-function cap).
+		Partly a skeleton still. Add a game searches IGDB (logged in only;
+		api/fam.js resource=gamesearch, api/_lib/igdb.mjs), and a result goes
+		on Want to play or Playing, the manager's own lists (resource=
+		gameslist, api/_lib/gamelist.mjs, Upstash games:list; public to read,
+		so the lists show logged out). The other cards, one per card myTV has
+		(Releasing soon, Review, Did not finish, Discover, History), are drawn
+		empty. Everything rides api/fam.js like myTV's Trakt calls (the
+		12-function cap).
 
 		Logged in, an Admin tab adds the Tasks and Quick Links cards the other
 		small sites have (the last script block, copied from mytv.html's
@@ -128,7 +130,7 @@
 		.empty { font-size: 0.88rem; color: var(--muted); margin: 0; }
 
 		.message { padding: 2rem 0.5rem; text-align: center; color: var(--muted); }
-		.message.error { color: var(--ir-text); }
+		.message.error, .empty.error { color: var(--ir-text); }
 
 		/* ---- Login, tabs and the Admin tab: copied from fish.html; keep in step. ----
 		   The Admin cards use the other sites' block card, not this page's flex
@@ -320,6 +322,23 @@
 		.game-title { font-weight: 600; font-size: 0.92rem; color: var(--text); text-decoration: none; }
 		a.game-title:hover { color: var(--accent); text-decoration: underline; }
 		.game-meta { font-size: 0.78rem; color: var(--muted); }
+		/* A row's buttons: on a search result, the two lists; on a list row,
+		   Start (Want to play only) and ×. */
+		.game-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35rem; align-items: center; max-width: 50%; }
+		.game-btn {
+			border: 1px solid var(--accent); background: none; color: var(--accent); border-radius: 999px;
+			padding: 0.25rem 0.65rem; font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer; white-space: nowrap;
+		}
+		.game-btn:hover:not(:disabled) { background: var(--accent); color: #fff; }
+		.game-btn:disabled { opacity: 0.5; cursor: default; }
+		.game-btn:focus-visible, .game-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+		.game-remove {
+			width: 1.7rem; height: 1.7rem; display: inline-flex; align-items: center; justify-content: center; padding: 0 0 0.1rem;
+			border: none; border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 1.2rem; line-height: 1; cursor: pointer;
+		}
+		.game-remove:hover:not(:disabled) { background: var(--chip-bg); color: var(--ir-text); }
+		.game-remove:disabled { opacity: 0.5; cursor: default; }
+		.game-on { font-size: 0.78rem; color: var(--muted); white-space: nowrap; }
 	</style>
 	<script src="/analytics.js" async></script>
 </head>
@@ -331,7 +350,7 @@
 			<span class="site-logo-prefix">my</span>
 			<img src="images/mygameslogo.svg" alt="Games" class="site-logo">
 		</h1>
-		<div class="subtitle" id="subtitle">No data source yet</div>
+		<div class="subtitle" id="subtitle">Games from IGDB</div>
 		<div class="login" id="login"></div>
 	</header>
 	<nav class="tabs hidden" id="tabs" role="tablist" aria-label="Sections"></nav>
@@ -341,15 +360,15 @@
 	     until then. -->
 	<div id="games-view" style="display: flex; flex-direction: column; gap: 1rem;">
 		<section class="stats" id="stats" aria-label="Totals">
-			<div class="stat"><span class="stat-n">—</span><span class="stat-label">Playing</span></div>
+			<div class="stat"><span class="stat-n" id="stat-playing">—</span><span class="stat-label">Playing</span></div>
 			<div class="stat"><span class="stat-n">—</span><span class="stat-label">Beaten this year</span></div>
 			<div class="stat"><span class="stat-n">—</span><span class="stat-label">Beaten</span></div>
-			<div class="stat"><span class="stat-n">—</span><span class="stat-label">Want to play</span></div>
+			<div class="stat"><span class="stat-n" id="stat-want">—</span><span class="stat-label">Want to play</span></div>
 		</section>
 
 		<!-- Add a game: an IGDB search (api/fam.js resource=gamesearch), logged
-		     in only, so the card is hidden logged out. Results don't add to a
-		     list yet: the lists come next. -->
+		     in only, so the card is hidden logged out. Each result goes on Want
+		     to play or Playing (gameslist), or says which list it is on. -->
 		<section class="card hidden" aria-labelledby="h-search" id="search-card">
 			<div class="card-head"><h2 class="card-heading" id="h-search">Add a game</h2><span class="search-head-end"><span class="card-note" id="search-note"></span><button type="button" class="search-close hidden" id="search-close" aria-label="Close search results" title="Close search results">×</button></span></div>
 			<form class="search-form" id="search-form" role="search">
@@ -364,8 +383,8 @@
 
 		<div class="row row-even">
 			<section class="card half" aria-labelledby="h-playing">
-				<div class="card-head"><h2 class="card-heading" id="h-playing">Playing</h2></div>
-				<p class="empty">Games in progress will appear here.</p>
+				<div class="card-head"><h2 class="card-heading" id="h-playing">Playing</h2><span class="card-note" id="playing-note"></span></div>
+				<div class="game-list" id="playing-list"><p class="empty">Loading…</p></div>
 			</section>
 			<section class="card half" aria-labelledby="h-upcoming">
 				<div class="card-head"><h2 class="card-heading" id="h-upcoming">Releasing soon</h2></div>
@@ -380,8 +399,8 @@
 
 		<div class="row row-even">
 			<section class="card half" aria-labelledby="h-wishlist">
-				<div class="card-head"><h2 class="card-heading" id="h-wishlist">Want to play</h2></div>
-				<p class="empty">Games you mean to start will appear here.</p>
+				<div class="card-head"><h2 class="card-heading" id="h-wishlist">Want to play</h2><span class="card-note" id="want-note"></span></div>
+				<div class="game-list" id="want-list"><p class="empty">Loading…</p></div>
 			</section>
 			<section class="card half" aria-labelledby="h-dropped">
 				<div class="card-head"><h2 class="card-heading" id="h-dropped">Did not finish</h2></div>
@@ -1174,7 +1193,7 @@
 		renderSearch();
 	}
 
-	function gameRow(g) {
+	function gameRow(g, actions) {
 		const cover = g.cover
 			? el('img', { class: 'game-cover', src: g.cover, alt: '', loading: 'lazy' })
 			: el('span', { class: 'game-cover', 'aria-hidden': 'true' });
@@ -1182,7 +1201,113 @@
 			? el('a', { class: 'game-title', href: g.url, target: '_blank', rel: 'noopener', text: g.name })
 			: el('span', { class: 'game-title', text: g.name });
 		const facts = [g.year || 'Unreleased', g.platforms.join(', ')].filter(Boolean).join(' · ');
-		return el('div', { class: 'game-row' }, [cover, el('div', { class: 'game-main' }, [title, el('span', { class: 'game-meta', text: facts })])]);
+		const kids = [cover, el('div', { class: 'game-main' }, [title, el('span', { class: 'game-meta', text: facts })])];
+		if (actions && actions.length) kids.push(el('div', { class: 'game-actions' }, actions));
+		return el('div', { class: 'game-row' }, kids);
+	}
+
+	// ---- Playing and Want to play (gameslist) -------------------------------------
+	// The lists are ours in Upstash (api/_lib/gamelist.mjs), not IGDB's: a game
+	// is stored with the details its search result had. Read without a login;
+	// every change is one POST that answers with the whole list, which the page
+	// redraws from. One write per game at a time (listBusy); a failed write
+	// changes nothing on screen and says so in the status line.
+	let games = null;
+	let gamesError = '';
+	const listBusy = new Set();
+	const LIST_LABEL = { want: 'Want to play', playing: 'Playing' };
+	const listed = (id) => (games || []).find((g) => g.igdbId === id) || null;
+
+	async function loadGames() {
+		try {
+			const res = await fetch(`${API_URL}?resource=gameslist`, { cache: 'no-store' });
+			const body = await res.json().catch(() => ({}));
+			if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+			games = Array.isArray(body.games) ? body.games : [];
+			gamesError = '';
+		} catch (err) {
+			gamesError = err.message || String(err);
+		}
+		renderLists();
+		renderSearch();
+	}
+
+	async function writeList(id, payload, done) {
+		if (!isLoggedIn() || listBusy.has(id)) return;
+		listBusy.add(id);
+		renderLists();
+		renderSearch();
+		try {
+			const res = await fetch(API_URL, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+				body: JSON.stringify({ resource: 'gameslist', ...payload }),
+			});
+			const body = await res.json().catch(() => ({}));
+			if (res.status === 401) { listBusy.delete(id); expireSession(); return; }
+			if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+			games = Array.isArray(body.games) ? body.games : games;
+			gamesError = '';
+			setStatus(done, 'ok');
+		} catch (err) {
+			setStatus(`Couldn't save: ${err.message || err}`, 'error');
+		}
+		listBusy.delete(id);
+		renderLists();
+		renderSearch();
+	}
+
+	function setListed(g, status) {
+		const { igdbId, name, released, cover, url, platforms } = g;
+		writeList(igdbId, { action: 'set', status, game: { igdbId, name, released, cover, url, platforms } }, `${name}: ${LIST_LABEL[status]}.`);
+	}
+	function removeListed(g) {
+		writeList(g.igdbId, { action: 'remove', igdbId: g.igdbId }, `${g.name}: taken off ${LIST_LABEL[g.status]}.`);
+	}
+
+	const gameBtn = (text, onClick, busy, title) => {
+		const b = el('button', { type: 'button', class: 'game-btn', text, title: title || text });
+		b.disabled = busy;
+		b.addEventListener('click', onClick);
+		return b;
+	};
+	// A search result: the lists it can go on, or the one it is on.
+	function searchActions(g) {
+		if (!games) return [];
+		const busy = listBusy.has(g.igdbId);
+		const on = listed(g.igdbId);
+		if (on && on.status === 'playing') return [el('span', { class: 'game-on', text: 'On Playing' })];
+		if (on) return [el('span', { class: 'game-on', text: 'On Want to play' }), gameBtn('Start', () => setListed(g, 'playing'), busy, 'Move to Playing')];
+		return [gameBtn('Want to play', () => setListed(g, 'want'), busy), gameBtn('Playing', () => setListed(g, 'playing'), busy)];
+	}
+	// A list row, logged in: Want to play's Start, and × on both.
+	function listActions(g) {
+		if (!isLoggedIn()) return [];
+		const busy = listBusy.has(g.igdbId);
+		const out = [];
+		if (g.status === 'want') out.push(gameBtn('Start', () => setListed(g, 'playing'), busy, 'Move to Playing'));
+		const x = el('button', { type: 'button', class: 'game-remove', text: '×', title: `Take off ${LIST_LABEL[g.status]}`, 'aria-label': `Take ${g.name} off ${LIST_LABEL[g.status]}` });
+		x.disabled = busy;
+		x.addEventListener('click', () => removeListed(g));
+		out.push(x);
+		return out;
+	}
+
+	function renderLists() {
+		const shelves = [
+			['playing', 'playing-list', 'playing-note', 'stat-playing', 'Games in progress will appear here.'],
+			['want', 'want-list', 'want-note', 'stat-want', 'Games you mean to start will appear here.'],
+		];
+		for (const [status, listId, noteId, statId, emptyText] of shelves) {
+			const box = document.getElementById(listId);
+			const rows = (games || []).filter((g) => g.status === status);
+			box.textContent = '';
+			document.getElementById(noteId).textContent = games && rows.length ? String(rows.length) : '';
+			document.getElementById(statId).textContent = games ? String(rows.length) : '—';
+			if (!games) { box.appendChild(el('p', { class: `empty${gamesError ? ' error' : ''}`, text: gamesError ? `Couldn't load the list: ${gamesError}` : 'Loading…' })); continue; }
+			if (!rows.length) { box.appendChild(el('p', { class: 'empty', text: emptyText })); continue; }
+			rows.forEach((g) => box.appendChild(gameRow(g, listActions(g))));
+		}
 	}
 
 	function renderSearch() {
@@ -1205,7 +1330,7 @@
 		if (!search.results) return;
 		if (!search.results.length) { box.appendChild(el('p', { class: 'card-note', text: `Nothing on IGDB matches “${search.query}”.` })); return; }
 		note.textContent = plural(search.results.length, 'result');
-		search.results.forEach((g) => box.appendChild(gameRow(g)));
+		search.results.forEach((g) => box.appendChild(gameRow(g, searchActions(g))));
 	}
 	// The box's ×: clears the words (not the results). The card's ×: closes the
 	// results (an answer still on its way is dropped) and empties the box.
@@ -1233,6 +1358,7 @@
 		renderTabs();
 		renderQuickLinks();
 		renderSearch();
+		renderLists();
 		const admin = document.getElementById('admin-view');
 		admin.textContent = '';
 		tasksCardEl = null;
@@ -1243,6 +1369,7 @@
 	}
 
 	renderAll();
+	loadGames();
 	// Not awaited: the bar fills in when it arrives, and a failure just leaves it hidden.
 	// If the page opened on the Admin tab, its Quick Links card was drafted from the
 	// empty list before this arrived: redraft it (unless already edited), or a Save

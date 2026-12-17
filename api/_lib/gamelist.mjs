@@ -1,0 +1,87 @@
+// myGames' own lists (mygames.html): which games the manager is Playing and
+// which they Want to play. IGDB (igdb.mjs) is only the catalogue; the lists
+// are ours, in one Upstash hash, `games:list`, one field per game keyed by
+// its IGDB id. A field per game, not one document, so every write is a single
+// HSET or HDEL and two writes can never undo each other (no read-modify-write
+// of a whole list).
+//
+// api/fam.js serves it as `resource=gameslist`: GET is public (the Games tab
+// shows the lists logged out, as myTV shows its shelves), every POST is
+// login-gated:
+//   { action: 'set', game, status }  adds a game, or moves it to `status`
+//   { action: 'remove', igdbId }     takes it off the lists
+//
+// The game's details come from the page's search result (igdb.mjs gameHit),
+// so they are validated here field by field and stored as a copy: a list
+// never asks IGDB again to draw itself. `added` is when the game first went
+// on a list and is kept through moves; `since` is when it took its current
+// status (Want to play's Start sets it, so Playing orders by when started).
+
+export const GAMES_LIST_KEY = 'games:list';
+export const LIST_STATUSES = ['want', 'playing'];
+const MAX_NAME = 200;
+const MAX_PLATFORMS = 30;
+const MAX_PLATFORM = 60;
+const COVER_RE = /^https:\/\/images\.igdb\.com\/igdb\/image\/upload\/t_[a-z0-9_]+\/[a-z0-9]+\.jpg$/i;
+
+const isIgdbId = (v) => Number.isSafeInteger(v) && v > 0;
+
+// The stored copy of a search hit, or an error. Only the fields the page
+// draws; igdb.mjs's gameType and ratingCount are search-only.
+export function validateGame(g) {
+  if (!g || typeof g !== 'object' || Array.isArray(g)) return { error: 'game must be an object.' };
+  if (!isIgdbId(g.igdbId)) return { error: 'game.igdbId must be a positive whole number.' };
+  const name = typeof g.name === 'string' ? g.name.trim() : '';
+  if (!name || name.length > MAX_NAME) return { error: `game.name must be 1–${MAX_NAME} characters.` };
+  let released = null;
+  if (g.released != null) {
+    if (typeof g.released !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(g.released) || Number.isNaN(Date.parse(g.released))) return { error: 'game.released must be YYYY-MM-DD or null.' };
+    released = g.released;
+  }
+  let cover = null;
+  if (g.cover != null) {
+    if (typeof g.cover !== 'string' || !COVER_RE.test(g.cover)) return { error: 'game.cover must be an IGDB image link or null.' };
+    cover = g.cover;
+  }
+  let url = null;
+  if (g.url != null) {
+    if (typeof g.url !== 'string' || g.url.length > 300 || !/^https:\/\/www\.igdb\.com\/[a-z0-9/_-]+$/i.test(g.url)) return { error: 'game.url must be an igdb.com link or null.' };
+    url = g.url;
+  }
+  const platforms = g.platforms == null ? [] : g.platforms;
+  if (!Array.isArray(platforms) || platforms.length > MAX_PLATFORMS || !platforms.every((p) => typeof p === 'string' && p.trim() && p.length <= MAX_PLATFORM)) {
+    return { error: `game.platforms must be up to ${MAX_PLATFORMS} names.` };
+  }
+  return { value: { igdbId: g.igdbId, name, released, year: released ? Number(released.slice(0, 4)) : null, cover, url, platforms: [...new Set(platforms.map((p) => p.trim()))] } };
+}
+
+export function validateListWrite(body) {
+  const b = body || {};
+  if (b.action === 'set') {
+    if (!LIST_STATUSES.includes(b.status)) return { error: `status must be ${LIST_STATUSES.map((s) => `"${s}"`).join(' or ')}.` };
+    const { value: game, error } = validateGame(b.game);
+    if (error) return { error };
+    return { value: { action: 'set', status: b.status, game } };
+  }
+  if (b.action === 'remove') {
+    if (!isIgdbId(b.igdbId)) return { error: 'igdbId must be a positive whole number.' };
+    return { value: { action: 'remove', igdbId: b.igdbId } };
+  }
+  return { error: 'action must be "set" or "remove".' };
+}
+
+// The entry a `set` stores, given what is stored now (or nothing). Moving to
+// the status it already has changes nothing, so a double tap keeps `since`.
+export function listEntry(existing, { status, game }, now = new Date()) {
+  const at = now.toISOString();
+  const keep = existing && typeof existing === 'object' ? existing : null;
+  const since = keep && keep.status === status && keep.since ? keep.since : at;
+  return { ...game, status, added: (keep && keep.added) || at, since };
+}
+
+// The hash as the page wants it: readable entries only, newest `since` first.
+export function listGames(hash) {
+  return Object.values(hash || {})
+    .filter((g) => g && isIgdbId(g.igdbId) && LIST_STATUSES.includes(g.status) && typeof g.name === 'string')
+    .sort((a, b) => String(b.since || '').localeCompare(String(a.since || '')) || a.name.localeCompare(b.name));
+}
