@@ -41,6 +41,14 @@
 //       all 50 hits: IGDB's search favours short names. Now a second query,
 //       name contains the term, most rated first (nameQuery), merged in; it
 //       fails soft. Each line now prints the two sources' counts.
+//   RUN 3 (2026-12-17, after PR #841): all three fixed. "zelda" leads with
+//     Breath of the Wild, Tears of the Kingdom 5th, the unrated "Zelda" gone
+//     from the top 20; no "Pack / Addon" left (GTA VI 1 result, Astro Bot 2);
+//     "Left Behind" (Standalone Expansion) kept. The name query answered
+//     every search (20, 7, 20, 0, 15; 0 for "baldur's gate 3", since IGDB
+//     names it "III"). 250-464ms a search. Left as they are: Baldur's Gate
+//     III's "The Black Hound" is DLC that IGDB types "Main Game", so no type
+//     rule catches it; "hades" fills its last 18 with unrated namesakes.
 //     Each row now also prints IGDB's game type and rating count, so the next
 //     run shows the type names isAddon compares against.
 
