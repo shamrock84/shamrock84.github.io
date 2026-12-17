@@ -13,7 +13,23 @@
 // relevant the order is, and how many hits lack a cover, a date or platforms.
 //
 // RUN log (record what each run settled here, as probe-trakt.mjs does):
-//   (none yet)
+//   RUN 1 (2026-12-17, the first deploy): the credentials work and IGDB
+//     accepted the query. 230-550ms a search; 927ms for the first, which also
+//     fetched the Twitch token. But the results needed three fixes, made
+//     after this run:
+//     - Add-ons and oddities mixed in: GTA VI's "Vintage Vice City Pack",
+//       Astro Bot's costume and add-on levels, Baldur's Gate III's "The Black
+//       Hound", a Zelda ROM hack ("MottZilla Patch"). Now filtered by
+//       game_type (igdb.mjs isAddon).
+//     - Relevance alone ordered short searches badly: "zelda" led with the
+//       1986 original and held neither Breath of the Wild nor Tears of the
+//       Kingdom in its first eight; "hades" led with a 1995 PC game. Now an
+//       exact name, then total_rating_count, from 50 fetched (rankHits).
+//     - Cryptic platform abbreviations: fds, famicom, SFAM, NGC, XONE, 64DD.
+//       Now named (platformName).
+//     Gaps: up to 4 of 20 hits lacked a date, and a few a cover or platforms.
+//     Each row now also prints IGDB's game type and rating count, so the next
+//     run shows the type names isAddon compares against.
 
 const API_BASE = process.env.MYFFL_API_BASE || 'https://shamrock84-github-io.vercel.app';
 const DEFAULT_QUERIES = ['grand theft auto vi', 'zelda', 'astro bot', 'hades', "baldur's gate 3", 'the last of us'];
@@ -35,7 +51,7 @@ async function main() {
     const rows = body.search.results;
     console.log(`\n== "${query}": HTTP ${r.status} in ${ms}ms, ${rows.length} results; no cover ${rows.filter((g) => !g.cover).length}, no date ${rows.filter((g) => !g.released).length}, no platforms ${rows.filter((g) => !g.platforms.length).length}`);
     for (const g of rows.slice(0, process.env.PROBE_FULL === 'true' ? rows.length : 8)) {
-      console.log(`   - ${g.name} (${g.released || 'no date'}) [${g.platforms.join(', ') || 'no platforms'}]${g.cover ? '' : ' NO COVER'} #${g.igdbId}`);
+      console.log(`   - ${g.name} (${g.released || 'no date'}) [${g.platforms.join(', ') || 'no platforms'}]${g.cover ? '' : ' NO COVER'} type ${g.gameType ?? '(none)'}, ${g.ratingCount} ratings #${g.igdbId}`);
     }
   }
 }

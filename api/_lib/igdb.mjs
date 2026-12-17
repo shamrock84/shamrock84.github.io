@@ -29,6 +29,11 @@ import { storeGet, storeSet } from './store.mjs';
 
 export const IGDB_TOKEN_KEY = 'games:igdb:token';
 export const SEARCH_RESULTS = 20;
+// IGDB is asked for more than the page shows: add-ons are dropped and the rest
+// re-ordered (rankHits) before the first SEARCH_RESULTS go back. Probe RUN 1:
+// a plain 20 for "zelda" held neither Breath of the Wild nor Tears of the
+// Kingdom in its first eight.
+export const SEARCH_FETCH = 50;
 const TWITCH_TOKEN_URL = 'https://id.twitch.tv/oauth2/token';
 const IGDB_GAMES_URL = 'https://api.igdb.com/v4/games';
 const COVER_BASE = 'https://images.igdb.com/igdb/image/upload/t_cover_big/';
@@ -55,14 +60,60 @@ export function apicalypseString(s) {
 
 // The search's whole query. `version_parent = null` leaves out editions
 // (Deluxe, GOTY), which IGDB keeps as versions of the main game. IGDB orders
-// a search by relevance and refuses `sort` alongside it.
+// a search by relevance and refuses `sort` alongside it, so popularity is
+// applied afterwards (rankHits). `game_type.type` is the kind of entry (main
+// game, DLC, bundle…): `game_type` replaced the deprecated `category`
+// (igdb-api-types, generated from IGDB's docs); it is filtered here, not in
+// `where`, so an unfamiliar type name drops nothing (ADDON_TYPES).
 export function searchQuery(query) {
   return [
     `search ${apicalypseString(query)};`,
-    'fields name, slug, url, first_release_date, cover.image_id, platforms.abbreviation, platforms.name, total_rating_count;',
+    'fields name, slug, url, first_release_date, cover.image_id, platforms.abbreviation, platforms.name, total_rating_count, game_type.type;',
     'where version_parent = null;',
-    `limit ${SEARCH_RESULTS};`,
+    `limit ${SEARCH_FETCH};`,
   ].join(' ');
+}
+
+// Kinds of entry that aren't a game to play on their own, by the old
+// `category` enum's names (dlc_addon, expansion, bundle, mod, episode, season,
+// fork, pack, update), compared with case, spaces and punctuation stripped so
+// "DLC / Addon" and "dlc_addon" match alike. Kept: main games, remakes,
+// remasters, expanded games, ports and standalone expansions. Probe RUN 1
+// showed packs, costumes, add-on levels and a ROM hack in the results.
+const ADDON_TYPES = new Set(['dlcaddon', 'dlc', 'addon', 'expansion', 'bundle', 'mod', 'episode', 'season', 'fork', 'pack', 'update']);
+const squash = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+export function isAddon(gameType) {
+  return ADDON_TYPES.has(squash(gameType));
+}
+
+// IGDB's platform abbreviations are often cryptic ("fds", "NGC", "XONE");
+// these read as people say them. One not listed shows IGDB's abbreviation,
+// else its full name.
+const PLATFORM_NAMES = {
+  PS5: 'PS5', PS4: 'PS4', PS3: 'PS3', PS2: 'PS2', PS1: 'PS1', PSX: 'PS1', PSP: 'PSP', Vita: 'Vita', PSV: 'Vita', PSVR: 'PS VR', PSVR2: 'PS VR2',
+  'Series X|S': 'Xbox Series X|S', XONE: 'Xbox One', X360: 'Xbox 360', XBOX: 'Xbox',
+  'Switch 2': 'Switch 2', Switch: 'Switch', WiiU: 'Wii U', Wii: 'Wii', NGC: 'GameCube', N64: 'N64', '64DD': '64DD', SNES: 'SNES', NES: 'NES',
+  famicom: 'Famicom', fds: 'Famicom Disk System', SFAM: 'Super Famicom', Satellaview: 'Satellaview',
+  GB: 'Game Boy', GBC: 'Game Boy Color', GBA: 'Game Boy Advance', NDS: 'DS', '3DS': '3DS', 'New 3DS': 'New 3DS',
+  PC: 'PC', Mac: 'Mac', Linux: 'Linux', iOS: 'iOS', Android: 'Android', Stadia: 'Stadia',
+  DC: 'Dreamcast', SAT: 'Saturn', 'Genesis/MegaDrive': 'Genesis', 'Sega32': '32X', SCD: 'Sega CD',
+};
+export function platformName(p) {
+  if (!p) return null;
+  return (p.abbreviation && PLATFORM_NAMES[p.abbreviation]) || p.abbreviation || p.name || null;
+}
+
+// Search order: a name the search matches exactly first (so "hades" finds
+// Supergiant's Hades before a 1995 game of the same name only by
+// popularity), then IGDB's total_rating_count, the most rated first; ties
+// keep IGDB's relevance order. Probe RUN 1: "zelda" led with the 1986
+// original and "hades" with an obscure 1995 PC game.
+export function rankHits(hits, query) {
+  const q = squash(query);
+  return hits
+    .map((h, i) => ({ h, i, exact: squash(h.name) === q ? 1 : 0, count: Number(h.ratingCount) || 0 }))
+    .sort((a, b) => b.exact - a.exact || b.count - a.count || a.i - b.i)
+    .map((x) => x.h);
 }
 
 // One IGDB game → what the page shows. Dates are Unix seconds; the year is
@@ -70,9 +121,7 @@ export function searchQuery(query) {
 export function gameHit(g) {
   if (!g || !Number.isInteger(g.id) || typeof g.name !== 'string') return null;
   const released = Number.isFinite(g.first_release_date) ? new Date(g.first_release_date * 1000).toISOString().slice(0, 10) : null;
-  const platforms = (Array.isArray(g.platforms) ? g.platforms : [])
-    .map((p) => (p && (p.abbreviation || p.name)) || null)
-    .filter(Boolean);
+  const platforms = (Array.isArray(g.platforms) ? g.platforms : []).map(platformName).filter(Boolean);
   return {
     igdbId: g.id,
     name: g.name,
@@ -81,6 +130,9 @@ export function gameHit(g) {
     cover: g.cover && typeof g.cover.image_id === 'string' && /^[a-z0-9]+$/i.test(g.cover.image_id) ? `${COVER_BASE}${g.cover.image_id}.jpg` : null,
     platforms: [...new Set(platforms)],
     url: typeof g.url === 'string' && g.url.startsWith('https://www.igdb.com/') ? g.url : null,
+    // For ranking and the probe; the page shows neither.
+    gameType: g.game_type && typeof g.game_type.type === 'string' ? g.game_type.type : null,
+    ratingCount: Number.isFinite(g.total_rating_count) ? g.total_rating_count : 0,
   };
 }
 
@@ -135,9 +187,9 @@ async function igdbPost(cfg, url, query, fetchImpl) {
 // cfg: { clientId, clientSecret, store?: { get(key), set(key, value, ttl) } }.
 export async function searchGames(cfg, value, fetchImpl = fetch) {
   const raw = await igdbPost(cfg, IGDB_GAMES_URL, searchQuery(value.query), fetchImpl);
-  const hits = raw.map(gameHit).filter(Boolean);
+  const hits = raw.map(gameHit).filter(Boolean).filter((h) => !isAddon(h.gameType));
   const unique = hits.filter((h, i) => hits.findIndex((x) => x.igdbId === h.igdbId) === i);
-  return { query: value.query, results: unique };
+  return { query: value.query, results: rankHits(unique, value.query).slice(0, SEARCH_RESULTS) };
 }
 
 // The store as searchGames wants it, from resolveStore's { url, token }.

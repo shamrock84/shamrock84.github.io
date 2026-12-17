@@ -22,7 +22,7 @@ import handler, { TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY
 import { TASKS_KEY as VIKINGS_TASKS_KEY, QUICKLINKS_KEY as VIKINGS_QUICKLINKS_KEY } from '../api/vikings.js';
 import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KEY } from '../api/bangers.js';
 import { createToken } from '../api/_lib/auth.mjs';
-import { validateGameSearch, apicalypseString, searchQuery, gameHit, searchGames, forgetIgdbToken, IGDB_TOKEN_KEY, SEARCH_RESULTS } from '../api/_lib/igdb.mjs';
+import { validateGameSearch, apicalypseString, searchQuery, gameHit, searchGames, forgetIgdbToken, IGDB_TOKEN_KEY, SEARCH_RESULTS, SEARCH_FETCH, isAddon, platformName, rankHits } from '../api/_lib/igdb.mjs';
 
 const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
 
@@ -113,19 +113,46 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   const q = searchQuery('x"; fields *; where id = 1; "');
   assert.ok(q.startsWith('search "x\\"; fields *; where id = 1; \\"";'), q);
   assert.equal((q.match(/(?<!\\)";/g) || []).length, 1, 'exactly one unescaped string end');
-  assert.ok(q.includes('where version_parent = null;') && q.includes(`limit ${SEARCH_RESULTS};`));
+  assert.ok(q.includes('where version_parent = null;') && q.includes(`limit ${SEARCH_FETCH};`) && SEARCH_FETCH > SEARCH_RESULTS, 'asks for more than it shows');
+  assert.ok(q.includes('game_type.type'), 'the kind of entry rides along');
+  assert.ok(!/where[^;]*game_type/.test(q), 'filtered after, never in where: an unfamiliar type drops nothing');
   assert.ok(!/\bsort\b/.test(q), 'IGDB refuses sort with search');
 }
 
 // ---- IGDB search: one hit, trimmed ----------------------------------------------
 {
   const hit = gameHit({ id: 119133, name: 'Elden Ring', url: 'https://www.igdb.com/games/elden-ring', first_release_date: 1645747200, cover: { id: 1, image_id: 'co4jni' }, platforms: [{ abbreviation: 'PS5' }, { abbreviation: 'PC' }, { name: 'Xbox Series X|S' }, { abbreviation: 'PS5' }], total_rating_count: 999 });
-  assert.deepEqual(hit, { igdbId: 119133, name: 'Elden Ring', released: '2022-02-25', year: 2022, cover: 'https://images.igdb.com/igdb/image/upload/t_cover_big/co4jni.jpg', platforms: ['PS5', 'PC', 'Xbox Series X|S'], url: 'https://www.igdb.com/games/elden-ring' });
-  assert.deepEqual(gameHit({ id: 7, name: 'Unannounced' }), { igdbId: 7, name: 'Unannounced', released: null, year: null, cover: null, platforms: [], url: null }, 'no date, cover or platforms');
+  assert.deepEqual(hit, { igdbId: 119133, name: 'Elden Ring', released: '2022-02-25', year: 2022, cover: 'https://images.igdb.com/igdb/image/upload/t_cover_big/co4jni.jpg', platforms: ['PS5', 'PC', 'Xbox Series X|S'], url: 'https://www.igdb.com/games/elden-ring', gameType: null, ratingCount: 999 });
+  assert.deepEqual(gameHit({ id: 7, name: 'Unannounced' }), { igdbId: 7, name: 'Unannounced', released: null, year: null, cover: null, platforms: [], url: null, gameType: null, ratingCount: 0 }, 'no date, cover or platforms');
+  assert.equal(gameHit({ id: 7, name: 'X', game_type: { id: 1, type: 'DLC' } }).gameType, 'DLC');
   assert.equal(gameHit({ id: 7, name: 'X', cover: { image_id: '../evil' } }).cover, null, 'an odd image id builds no URL');
   assert.equal(gameHit({ id: 7, name: 'X', url: 'javascript:alert(1)' }).url, null, 'only igdb.com links');
   assert.equal(gameHit({ name: 'no id' }), null);
   assert.equal(gameHit(null), null);
+}
+
+// ---- IGDB search: add-ons out, readable platforms, popular first -----------------
+{
+  for (const t of ['DLC', 'dlc_addon', 'DLC / Addon', 'Expansion', 'Bundle', 'Mod', 'Episode', 'Season', 'Fork', 'Pack', 'Update']) assert.ok(isAddon(t), `${t} is an add-on`);
+  for (const t of ['Main Game', 'main_game', 'Remake', 'Remaster', 'Expanded Game', 'Port', 'Standalone Expansion', 'standalone_expansion', null, undefined, 'Something New']) assert.ok(!isAddon(t), `${t} stays`);
+  // Probe RUN 1's cryptic ones, and a fallback for an unlisted platform.
+  assert.deepEqual(['fds', 'famicom', 'NGC', 'XONE', 'Series X|S', 'WiiU', 'NDS', 'PS5'].map((abbreviation) => platformName({ abbreviation })), ['Famicom Disk System', 'Famicom', 'GameCube', 'Xbox One', 'Xbox Series X|S', 'Wii U', 'DS', 'PS5']);
+  assert.equal(platformName({ abbreviation: 'Zeebo', name: 'Zeebo console' }), 'Zeebo');
+  assert.equal(platformName({ name: 'Arcade' }), 'Arcade');
+  assert.equal(platformName(null), null);
+  assert.deepEqual(gameHit({ id: 1, name: 'X', platforms: [{ abbreviation: 'NDS' }, { name: 'Nintendo DS' }, { abbreviation: 'NDS' }] }).platforms, ['DS', 'Nintendo DS'], 'deduped after naming');
+  // Order: an exact name first, then the most rated, then IGDB's order.
+  const hits = [
+    { name: 'Hades', ratingCount: 3 },
+    { name: 'Hades', ratingCount: 900 },
+    { name: 'Hades II', ratingCount: 400 },
+    { name: 'Hade', ratingCount: 0 },
+    { name: 'Hades-Plan', ratingCount: 0 },
+  ];
+  assert.deepEqual(rankHits(hits, 'hades').map((h) => `${h.name}:${h.ratingCount}`), ['Hades:900', 'Hades:3', 'Hades II:400', 'Hade:0', 'Hades-Plan:0']);
+  assert.deepEqual(rankHits([{ name: 'The Legend of Zelda', ratingCount: 300 }, { name: 'Zelda II', ratingCount: 100 }, { name: 'The Legend of Zelda: Tears of the Kingdom', ratingCount: 700 }], 'zelda').map((h) => h.ratingCount), [700, 300, 100]);
+  assert.deepEqual(rankHits([{ name: "Baldur's Gate III", ratingCount: 1 }], "BALDUR'S gate iii").length, 1);
+  assert.ok(rankHits([{ name: 'The Last of Us', ratingCount: 5 }, { name: 'The Last of Us Part II', ratingCount: 50 }], 'the last of us')[0].ratingCount === 5, 'an exact name beats a more rated one');
 }
 
 // ---- IGDB search: the Twitch token is kept, and renewed once on a 401 ------------
@@ -141,7 +168,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     }
     const st = igdbStatus.length ? igdbStatus.shift() : 200;
     if (st !== 200) return new Response(JSON.stringify([{ title: 'Authorization Failure' }]), { status: st });
-    return new Response(JSON.stringify([{ id: 1, name: 'Hades', first_release_date: 1600300800 }, { id: 1, name: 'Hades' }, { id: 2, name: 'Hades II' }]), { status: 200 });
+    return new Response(JSON.stringify([{ id: 1, name: 'Hades', first_release_date: 1600300800 }, { id: 1, name: 'Hades' }, { id: 2, name: 'Hades II' }, { id: 9, name: 'Hades: Costume Pack', game_type: { id: 13, type: 'Pack' } }]), { status: 200 });
   };
   const kept = new Map();
   const store = { get: async (k) => kept.get(k) ?? null, set: async (k, v, ttl) => kept.set(k, { ...v, ttl }) };
@@ -149,7 +176,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   forgetIgdbToken();
 
   const out = await searchGames(cfg, { query: 'hades' }, fake);
-  assert.deepEqual(out.results.map((r) => r.igdbId), [1, 2], 'duplicates dropped');
+  assert.deepEqual(out.results.map((r) => r.igdbId), [1, 2], 'duplicates and the pack dropped');
   assert.equal(calls[0].url, 'https://id.twitch.tv/oauth2/token');
   assert.ok(String(calls[0].init.body).includes('grant_type=client_credentials'));
   const igdb = calls[1];
