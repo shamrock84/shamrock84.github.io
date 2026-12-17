@@ -23,11 +23,12 @@
 		myGames: the video games the manager is playing, the way myTV
 		(mytv.html) does shows and myBooks (mybooks.html) does books.
 
-		A skeleton for now. The Games tab draws its cards empty, one per card
-		myTV has (Playing, Releasing soon, Review, Want to play, Did not
-		finish, Discover, History): there is no data source yet. When there is
-		one, its reads and writes ride api/fam.js like myTV's Trakt calls (the
-		12-function cap).
+		Mostly a skeleton still. Add a game searches IGDB (logged in only;
+		api/fam.js resource=gamesearch, api/_lib/igdb.mjs), but its results
+		don't add to a list yet. The other cards, one per card myTV has
+		(Playing, Releasing soon, Review, Want to play, Did not finish,
+		Discover, History), are drawn empty. Everything rides api/fam.js like
+		myTV's Trakt calls (the 12-function cap).
 
 		Logged in, an Admin tab adds the Tasks and Quick Links cards the other
 		small sites have (the last script block, copied from mytv.html's
@@ -281,6 +282,44 @@
 		.task-row.drop-after { box-shadow: inset 0 -3px 0 0 var(--accent); }
 		.task-section { margin-top: 0.7rem; }
 		.task-section summary { cursor: pointer; color: var(--muted); font-size: 0.85rem; }
+		/* Add a game: mytv.html's search box (keep in step), then IGDB's results. */
+		.search-form { display: flex; gap: 0.5rem; }
+		.search-form input {
+			flex: 1; min-width: 0; padding: 0.5rem 0.7rem; border-radius: 8px;
+			border: 1px solid var(--border); background: var(--card-bg); color: var(--text);
+			font-size: 16px; /* under 16px, iOS Safari zooms in on focus */
+		}
+		.search-form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+		.search-field { position: relative; flex: 1; min-width: 0; display: flex; }
+		.search-field input { padding-right: 2.2rem; }
+		.search-field input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
+		.search-form .search-clear, .search-close {
+			display: inline-flex; align-items: center; justify-content: center; padding: 0 0 0.1rem; border: none; border-radius: 999px;
+			background: none; color: var(--muted); font: inherit; font-size: 1.15rem; font-weight: 400; line-height: 1; cursor: pointer;
+		}
+		.search-form .search-clear { position: absolute; right: 0.35rem; top: 50%; transform: translateY(-50%); width: 1.6rem; height: 1.6rem; }
+		.search-close { width: 1.7rem; height: 1.7rem; margin: -0.3rem -0.3rem -0.3rem 0; font-size: 1.3rem; }
+		.search-form .search-clear:hover, .search-close:hover { background: var(--chip-bg); color: var(--accent); }
+		.search-form .search-clear:focus-visible, .search-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+		.search-form .search-clear.hidden, .search-close.hidden { display: none; }
+		.search-head-end { display: inline-flex; align-items: center; gap: 0.5rem; margin-left: auto; }
+		.search-form button {
+			border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 8px;
+			padding: 0.45rem 0.9rem; font-size: 0.85rem; font-weight: 600; cursor: pointer; white-space: nowrap;
+		}
+		.search-form button:disabled { opacity: 0.5; cursor: default; }
+		.search-form button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		#search-results { margin-top: 0.6rem; }
+		#search-results:empty { margin-top: 0; }
+		.game-list { display: flex; flex-direction: column; }
+		.game-row { display: flex; gap: 0.75rem; align-items: center; padding: 0.5rem 0; border-top: 1px solid var(--row-line); }
+		.game-list > .game-row:first-child { border-top: none; padding-top: 0; }
+		/* IGDB covers are 3:4 portrait (t_cover_big is 264×374). */
+		.game-cover { flex: none; width: 2.6rem; aspect-ratio: 264 / 374; border-radius: 4px; object-fit: cover; background: var(--chip-bg); }
+		.game-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; }
+		.game-title { font-weight: 600; font-size: 0.92rem; color: var(--text); text-decoration: none; }
+		a.game-title:hover { color: var(--accent); text-decoration: underline; }
+		.game-meta { font-size: 0.78rem; color: var(--muted); }
 	</style>
 	<script src="/analytics.js" async></script>
 </head>
@@ -308,9 +347,19 @@
 			<div class="stat"><span class="stat-n">—</span><span class="stat-label">Want to play</span></div>
 		</section>
 
-		<section class="card" aria-labelledby="h-search">
-			<div class="card-head"><h2 class="card-heading" id="h-search">Add a game</h2></div>
-			<p class="empty">Search for a game to add it here.</p>
+		<!-- Add a game: an IGDB search (api/fam.js resource=gamesearch), logged
+		     in only, so the card is hidden logged out. Results don't add to a
+		     list yet: the lists come next. -->
+		<section class="card hidden" aria-labelledby="h-search" id="search-card">
+			<div class="card-head"><h2 class="card-heading" id="h-search">Add a game</h2><span class="search-head-end"><span class="card-note" id="search-note"></span><button type="button" class="search-close hidden" id="search-close" aria-label="Close search results" title="Close search results">×</button></span></div>
+			<form class="search-form" id="search-form" role="search">
+				<span class="search-field">
+					<input type="search" id="search-input" placeholder="Search IGDB for a game" maxlength="120" autocomplete="off" aria-label="Search IGDB for a game">
+					<button type="button" class="search-clear hidden" id="search-clear" aria-label="Clear the search box" title="Clear">×</button>
+				</span>
+				<button type="submit" id="search-btn">Search</button>
+			</form>
+			<div id="search-results" class="game-list"></div>
 		</section>
 
 		<div class="row row-even">
@@ -1093,12 +1142,97 @@
 		}
 	}
 
+	// ---- Add a game (IGDB) ------------------------------------------------------
+	// One search at a time: a newer one drops the older answer (searchToken),
+	// the same as myTV's. Logged out the card is hidden and any results go.
+	let search = { query: '', results: null, loading: false, error: '' };
+	let searchToken = 0;
+	const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+	async function runSearch(query) {
+		const q = query.replace(/\s+/g, ' ').trim();
+		if (!isLoggedIn()) return;
+		if (q.length < 2) { search = { query: q, results: null, loading: false, error: 'Type at least two characters.' }; renderSearch(); return; }
+		const token = ++searchToken;
+		search = { query: q, results: search.results, loading: true, error: '' };
+		renderSearch();
+		try {
+			const res = await fetch(API_URL, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+				body: JSON.stringify({ resource: 'gamesearch', query: q }),
+			});
+			const body = await res.json().catch(() => ({}));
+			if (token !== searchToken) return;
+			if (res.status === 401) { searchToken++; search = { query: '', results: null, loading: false, error: '' }; expireSession(); return; }
+			if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+			search = { query: q, results: (body.search && body.search.results) || [], loading: false, error: '' };
+		} catch (err) {
+			if (token !== searchToken) return;
+			search = { query: q, results: null, loading: false, error: err.message || String(err) };
+		}
+		renderSearch();
+	}
+
+	function gameRow(g) {
+		const cover = g.cover
+			? el('img', { class: 'game-cover', src: g.cover, alt: '', loading: 'lazy' })
+			: el('span', { class: 'game-cover', 'aria-hidden': 'true' });
+		const title = g.url
+			? el('a', { class: 'game-title', href: g.url, target: '_blank', rel: 'noopener', text: g.name })
+			: el('span', { class: 'game-title', text: g.name });
+		const facts = [g.year || 'Unreleased', g.platforms.join(', ')].filter(Boolean).join(' · ');
+		return el('div', { class: 'game-row' }, [cover, el('div', { class: 'game-main' }, [title, el('span', { class: 'game-meta', text: facts })])]);
+	}
+
+	function renderSearch() {
+		const card = document.getElementById('search-card');
+		card.classList.toggle('hidden', !isLoggedIn());
+		if (!isLoggedIn() && (search.results || search.error || search.loading)) {
+			searchToken++;
+			search = { query: '', results: null, loading: false, error: '' };
+			searchInput.value = '';
+			syncSearchClear();
+		}
+		const box = document.getElementById('search-results');
+		const note = document.getElementById('search-note');
+		document.getElementById('search-btn').disabled = search.loading;
+		document.getElementById('search-close').classList.toggle('hidden', !(search.loading || search.error || search.results));
+		box.textContent = '';
+		note.textContent = '';
+		if (search.loading) { note.textContent = 'Searching…'; return; }
+		if (search.error) { box.appendChild(el('p', { class: 'card-note', text: `Couldn't search: ${search.error}` })); return; }
+		if (!search.results) return;
+		if (!search.results.length) { box.appendChild(el('p', { class: 'card-note', text: `Nothing on IGDB matches “${search.query}”.` })); return; }
+		note.textContent = plural(search.results.length, 'result');
+		search.results.forEach((g) => box.appendChild(gameRow(g)));
+	}
+	// The box's ×: clears the words (not the results). The card's ×: closes the
+	// results (an answer still on its way is dropped) and empties the box.
+	const searchInput = document.getElementById('search-input');
+	const searchClear = document.getElementById('search-clear');
+	const syncSearchClear = () => searchClear.classList.toggle('hidden', !searchInput.value);
+	document.getElementById('search-close').addEventListener('click', () => {
+		searchToken++;
+		search = { query: '', results: null, loading: false, error: '' };
+		searchInput.value = '';
+		syncSearchClear();
+		renderSearch();
+	});
+	searchInput.addEventListener('input', syncSearchClear);
+	searchClear.addEventListener('click', () => { searchInput.value = ''; syncSearchClear(); searchInput.focus(); });
+	document.getElementById('search-form').addEventListener('submit', (e) => {
+		e.preventDefault();
+		runSearch(searchInput.value);
+	});
+
 	function renderAll() {
 		if (!isLoggedIn() && tab === 'admin') tab = 'games';
 		syncHash('games');
 		renderLogin();
 		renderTabs();
 		renderQuickLinks();
+		renderSearch();
 		const admin = document.getElementById('admin-view');
 		admin.textContent = '';
 		tasksCardEl = null;

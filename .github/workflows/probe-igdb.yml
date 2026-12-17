@@ -1,0 +1,56 @@
+name: Probe IGDB game search (manual, read-only)
+
+# Deliberately workflow_dispatch ONLY — never add a schedule trigger here, the
+# same rule the other manual workflows follow.
+#
+# Shows what IGDB answers to myGames' Add a game search, read through the
+# site's own endpoint (api/fam.js resource=gamesearch), since IGDB is
+# unreachable from the sandbox this repo is edited in. See
+# scripts/probe-igdb.mjs's header. Set TWITCH_CLIENT_ID and
+# TWITCH_CLIENT_SECRET in Vercel first.
+#
+# Input: SITE_PASSWORD (repository secret), the Admin login. The Twitch
+# credentials never leave Vercel, so no Twitch secret is needed here.
+#
+# Read-only: one search per query.
+on:
+  workflow_dispatch:
+    inputs:
+      queries:
+        description: 'Searches to run, separated by | (optional; a default set otherwise)'
+        required: false
+        default: ''
+      full:
+        description: 'Print every result, not the first eight'
+        type: boolean
+        default: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      # Blobless + sparse checkout: skips mfl/PSD and images/, which no
+      # workflow here reads. Same five directories everywhere on purpose;
+      # see sync-fantasy-rosters.yml for the reasoning and the numbers.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Probe IGDB
+        env:
+          SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+          PROBE_QUERIES: ${{ inputs.queries }}
+          PROBE_FULL: ${{ inputs.full }}
+        run: node scripts/probe-igdb.mjs

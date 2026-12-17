@@ -36,7 +36,10 @@
 // are `?resource=tvtasks` / `?resource=tvquicklinks`, keys `tv:*`, same gating.
 // mygames.html (myGames) too: Tasks and Quick Links are
 // `?resource=gamestasks` / `?resource=gamesquicklinks`, keys `games:*`, same
-// gating. No games data yet (the Games tab is a skeleton).
+// gating. `resource=gamesearch` (POST only, login-gated) is the Games tab's
+// Add a game search, on IGDB (api/_lib/igdb.mjs; TWITCH_CLIENT_ID and
+// TWITCH_CLIENT_SECRET Vercel variables): { query } → { search: { query,
+// results } }. Nothing is stored for the manager's lists yet.
 // `resource=tvtrakt` (POST only, login-gated) is myTV's link to Trakt
 // (api/_lib/trakt.mjs; TRAKT_CLIENT_ID Vercel variable, no secret: PKCE):
 // { action: 'start' | 'poll' | 'status' | 'disconnect' } connects the account
@@ -111,6 +114,7 @@ import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs'
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
 import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
 import { loadShows, publicShows, SHOWS_LAST_KEY, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, restoreWatchedDropped, ignoreAnticipated, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
+import { validateGameSearch, searchGames, igdbStore } from './_lib/igdb.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
@@ -421,6 +425,49 @@ async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
   }
 }
 
+// myGames → IGDB (api/_lib/igdb.mjs): the Add a game search. POST only, so
+// the query isn't cached or logged in a URL, and login-gated like myBooks'
+// search: logged out the page hides the card, and a stranger can't spend the
+// Twitch app's IGDB allowance. The store only keeps Twitch's app token; with
+// no store the search still works, asking Twitch for a token per cold start.
+async function handleGameSearch(req, res, fetchFn) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'gamesearch is POST only.' });
+    return;
+  }
+  if (!process.env.SESSION_SECRET) {
+    res.status(500).json({ error: 'SESSION_SECRET is not configured on this deployment.' });
+    return;
+  }
+  if (!bearerOk(req)) {
+    res.status(401).json({ error: 'Log in again — your session has expired or is invalid.' });
+    return;
+  }
+  const clientId = (process.env.TWITCH_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.TWITCH_CLIENT_SECRET || '').trim();
+  if (!clientId || !clientSecret) {
+    res.status(503).json({ error: 'TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET are not both configured on this deployment (IGDB needs a Twitch developer app).' });
+    return;
+  }
+  if (!validTokenText(clientId) || !validTokenText(clientSecret)) {
+    res.status(503).json({ error: 'TWITCH_CLIENT_ID or TWITCH_CLIENT_SECRET in Vercel contains a character they never have (such as "…"), so one looks shortened or mangled. Paste both again from dev.twitch.tv/console; they take effect with the next deploy of api/.' });
+    return;
+  }
+  const { value, error } = validateGameSearch(req.body);
+  if (error) {
+    res.status(400).json({ error });
+    return;
+  }
+  try {
+    const search = await searchGames({ clientId, clientSecret, store: igdbStore(resolveStore(process.env)) }, value, fetchFn);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ search });
+  } catch (err) {
+    // Neither credential ever appears in a message.
+    res.status(err.status || 502).json({ error: err.status ? err.message : `Couldn't search IGDB: ${err.message}` });
+  }
+}
+
 // myTV → Trakt (api/_lib/trakt.mjs). POST only; the store holds the link (no
 // store, no Trakt). Login-gated like the Hardcover calls, except `shows`, the
 // Shows tab's read: myTV is public, so anyone gets the model. Logged out it
@@ -576,6 +623,10 @@ export default async function handler(req, res, fetchFn = fetch) {
   }
   if (resource === 'tvrefresh') {
     await handleTvRefresh(req, res, fetchFn);
+    return;
+  }
+  if (resource === 'gamesearch') {
+    await handleGameSearch(req, res, fetchFn);
     return;
   }
   if (Object.hasOwn(HARDCOVER_RESOURCES, resource)) {

@@ -7,7 +7,12 @@
 //    login-gated), the same gating as myTV, myBooks and myFish;
 //  - the page reaching another site's resources (a copy-paste from mytv.html
 //    that kept a tv resource name or storage key);
-//  - GAMES_TASKS=1 not reaching the task scripts and their workflows.
+//  - GAMES_TASKS=1 not reaching the task scripts and their workflows;
+//  - the IGDB search (api/_lib/igdb.mjs via resource=gamesearch): its gate,
+//    the escaping of the search term into the Apicalypse query, the Twitch
+//    app token being kept (not fetched per search) and renewed once on a 401,
+//    and the hits trimmed to what the page shows. Twitch and IGDB are faked
+//    here; the real answers are probe-igdb.mjs's job.
 // The header switcher entry is pinned by test-site-switcher.mjs and the Dev
 // quick-links entry by test-sync-dev-quicklinks.mjs.
 
@@ -17,6 +22,7 @@ import handler, { TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY
 import { TASKS_KEY as VIKINGS_TASKS_KEY, QUICKLINKS_KEY as VIKINGS_QUICKLINKS_KEY } from '../api/vikings.js';
 import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KEY } from '../api/bangers.js';
 import { createToken } from '../api/_lib/auth.mjs';
+import { validateGameSearch, apicalypseString, searchQuery, gameHit, searchGames, forgetIgdbToken, IGDB_TOKEN_KEY, SEARCH_RESULTS } from '../api/_lib/igdb.mjs';
 
 const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
 
@@ -93,6 +99,148 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     const wf = readFileSync(new URL(`../.github/workflows/${f}.yml`, import.meta.url), 'utf8');
     assert.ok(/GAMES_TASKS: \$\{\{ github\.event\.inputs\.games == 'true'/.test(wf), `${f}.yml passes GAMES_TASKS`);
   }
+}
+
+// ---- IGDB search: validation and the query --------------------------------------
+{
+  assert.deepEqual(validateGameSearch({ resource: 'gamesearch', query: '  elden   ring ' }), { value: { query: 'elden ring' } });
+  assert.ok(validateGameSearch({ query: 'a' }).error, 'one character is too short');
+  assert.ok(validateGameSearch({ query: 'x'.repeat(121) }).error, 'over 120 is too long');
+  assert.ok(validateGameSearch({ query: 'zelda', fields: '*' }).error, 'no other field is accepted');
+  assert.ok(validateGameSearch({ query: 42 }).error);
+  // The term can't end the quoted string and add clauses of its own.
+  assert.equal(apicalypseString('a "b" \\ c'), '"a \\"b\\" \\\\ c"');
+  const q = searchQuery('x"; fields *; where id = 1; "');
+  assert.ok(q.startsWith('search "x\\"; fields *; where id = 1; \\"";'), q);
+  assert.equal((q.match(/(?<!\\)";/g) || []).length, 1, 'exactly one unescaped string end');
+  assert.ok(q.includes('where version_parent = null;') && q.includes(`limit ${SEARCH_RESULTS};`));
+  assert.ok(!/\bsort\b/.test(q), 'IGDB refuses sort with search');
+}
+
+// ---- IGDB search: one hit, trimmed ----------------------------------------------
+{
+  const hit = gameHit({ id: 119133, name: 'Elden Ring', url: 'https://www.igdb.com/games/elden-ring', first_release_date: 1645747200, cover: { id: 1, image_id: 'co4jni' }, platforms: [{ abbreviation: 'PS5' }, { abbreviation: 'PC' }, { name: 'Xbox Series X|S' }, { abbreviation: 'PS5' }], total_rating_count: 999 });
+  assert.deepEqual(hit, { igdbId: 119133, name: 'Elden Ring', released: '2022-02-25', year: 2022, cover: 'https://images.igdb.com/igdb/image/upload/t_cover_big/co4jni.jpg', platforms: ['PS5', 'PC', 'Xbox Series X|S'], url: 'https://www.igdb.com/games/elden-ring' });
+  assert.deepEqual(gameHit({ id: 7, name: 'Unannounced' }), { igdbId: 7, name: 'Unannounced', released: null, year: null, cover: null, platforms: [], url: null }, 'no date, cover or platforms');
+  assert.equal(gameHit({ id: 7, name: 'X', cover: { image_id: '../evil' } }).cover, null, 'an odd image id builds no URL');
+  assert.equal(gameHit({ id: 7, name: 'X', url: 'javascript:alert(1)' }).url, null, 'only igdb.com links');
+  assert.equal(gameHit({ name: 'no id' }), null);
+  assert.equal(gameHit(null), null);
+}
+
+// ---- IGDB search: the Twitch token is kept, and renewed once on a 401 ------------
+{
+  const calls = [];
+  let tokenN = 0;
+  let igdbStatus = [];
+  const fake = async (url, init) => {
+    calls.push({ url, init });
+    if (url.startsWith('https://id.twitch.tv/')) {
+      tokenN++;
+      return new Response(JSON.stringify({ access_token: `tok${tokenN}`, expires_in: 5000000, token_type: 'bearer' }), { status: 200 });
+    }
+    const st = igdbStatus.length ? igdbStatus.shift() : 200;
+    if (st !== 200) return new Response(JSON.stringify([{ title: 'Authorization Failure' }]), { status: st });
+    return new Response(JSON.stringify([{ id: 1, name: 'Hades', first_release_date: 1600300800 }, { id: 1, name: 'Hades' }, { id: 2, name: 'Hades II' }]), { status: 200 });
+  };
+  const kept = new Map();
+  const store = { get: async (k) => kept.get(k) ?? null, set: async (k, v, ttl) => kept.set(k, { ...v, ttl }) };
+  const cfg = { clientId: 'cid', clientSecret: 'shh', store };
+  forgetIgdbToken();
+
+  const out = await searchGames(cfg, { query: 'hades' }, fake);
+  assert.deepEqual(out.results.map((r) => r.igdbId), [1, 2], 'duplicates dropped');
+  assert.equal(calls[0].url, 'https://id.twitch.tv/oauth2/token');
+  assert.ok(String(calls[0].init.body).includes('grant_type=client_credentials'));
+  const igdb = calls[1];
+  assert.equal(igdb.url, 'https://api.igdb.com/v4/games');
+  assert.equal(igdb.init.headers['Client-ID'], 'cid');
+  assert.equal(igdb.init.headers.Authorization, 'Bearer tok1');
+  assert.ok(igdb.init.body.startsWith('search "hades";'));
+  const saved = kept.get(IGDB_TOKEN_KEY);
+  assert.equal(saved.token, 'tok1');
+  assert.equal(saved.ttl, 5000000 - 86400, 'kept a day short of Twitch\'s expiry');
+
+  calls.length = 0;
+  await searchGames(cfg, { query: 'hades' }, fake);
+  assert.deepEqual(calls.map((c) => c.url), ['https://api.igdb.com/v4/games'], 'a warm function reuses the token');
+
+  calls.length = 0;
+  forgetIgdbToken(); // a cold start: the store still has it
+  await searchGames(cfg, { query: 'hades' }, fake);
+  assert.deepEqual(calls.map((c) => c.url), ['https://api.igdb.com/v4/games'], 'a cold start reads the stored token');
+
+  calls.length = 0;
+  igdbStatus = [401];
+  await searchGames(cfg, { query: 'hades' }, fake);
+  assert.deepEqual(calls.map((c) => c.url), ['https://api.igdb.com/v4/games', 'https://id.twitch.tv/oauth2/token', 'https://api.igdb.com/v4/games'], 'a 401 gets one fresh token and one retry');
+  assert.equal(calls[2].init.headers.Authorization, `Bearer tok${tokenN}`);
+  assert.equal(kept.get(IGDB_TOKEN_KEY).token, `tok${tokenN}`, 'the fresh token replaces the kept one');
+
+  calls.length = 0;
+  igdbStatus = [401, 401];
+  await assert.rejects(searchGames(cfg, { query: 'hades' }, fake), /IGDB answered Authorization Failure/);
+  assert.equal(calls.filter((c) => c.url.startsWith('https://api.igdb.com')).length, 2, 'never more than one retry');
+
+  igdbStatus = [429];
+  await assert.rejects(searchGames(cfg, { query: 'hades' }, fake), (e) => e.status === 429);
+
+  // Twitch refusing the credentials: a 503 that names the variables, never the secret.
+  forgetIgdbToken();
+  const refused = async () => new Response(JSON.stringify({ status: 403, message: 'invalid client secret' }), { status: 403 });
+  await assert.rejects(searchGames({ clientId: 'cid', clientSecret: 'shh-secret' }, { query: 'hades' }, refused), (e) => e.status === 503 && /invalid client secret/.test(e.message) && /TWITCH_CLIENT_SECRET/.test(e.message) && !e.message.includes('shh-secret'));
+  forgetIgdbToken();
+}
+
+// ---- IGDB search: the gate on api/fam.js ------------------------------------------
+{
+  const savedEnv = { ...process.env };
+  for (const k of Object.keys(process.env)) if (/^(UPSTASH|KV_|REDIS|STORAGE_|TWITCH_)/.test(k)) delete process.env[k];
+  process.env.SESSION_SECRET = 'test-secret';
+  const good = createToken('test-secret');
+  let reached = 0;
+  const fake = async (url) => {
+    reached++;
+    if (url.startsWith('https://id.twitch.tv/')) return new Response(JSON.stringify({ access_token: 't', expires_in: 5000000 }), { status: 200 });
+    return new Response(JSON.stringify([{ id: 3, name: 'Celeste', first_release_date: 1516665600, platforms: [{ abbreviation: 'Switch' }] }]), { status: 200 });
+  };
+  async function call(method, { query, body, token } = {}) {
+    const res = { code: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, end() { return this; }, json(b) { this.body = b; return this; } };
+    await handler({ method, query: query || {}, body: body || {}, headers: token ? { authorization: `Bearer ${token}` } : {} }, res, fake);
+    return res;
+  }
+  try {
+    forgetIgdbToken();
+    assert.equal((await call('GET', { query: { resource: 'gamesearch' } })).code, 405, 'POST only');
+    assert.equal((await call('POST', { body: { resource: 'gamesearch', query: 'celeste' } })).code, 401, 'login-gated');
+    assert.equal((await call('POST', { body: { resource: 'gamesearch', query: 'celeste' }, token: 'bogus' })).code, 401);
+    const unset = await call('POST', { body: { resource: 'gamesearch', query: 'celeste' }, token: good });
+    assert.equal(unset.code, 503);
+    assert.match(unset.body.error, /TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET/);
+    process.env.TWITCH_CLIENT_ID = 'cid';
+    process.env.TWITCH_CLIENT_SECRET = 'abc…';
+    assert.equal((await call('POST', { body: { resource: 'gamesearch', query: 'celeste' }, token: good })).code, 503, 'a mangled secret is caught before Twitch');
+    process.env.TWITCH_CLIENT_SECRET = 'secret';
+    assert.equal((await call('POST', { body: { resource: 'gamesearch', query: 'c' }, token: good })).code, 400, 'validated');
+    assert.equal(reached, 0, 'nothing reached Twitch or IGDB before the checks passed');
+    const ok = await call('POST', { body: { resource: 'gamesearch', query: 'celeste' }, token: good });
+    assert.equal(ok.code, 200);
+    assert.equal(ok.headers['Cache-Control'], 'no-store');
+    assert.deepEqual(ok.body.search.results.map((r) => [r.name, r.year, r.platforms]), [['Celeste', 2018, ['Switch']]]);
+  } finally {
+    forgetIgdbToken();
+    for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
+    Object.assign(process.env, savedEnv);
+  }
+}
+
+// ---- IGDB search: the page --------------------------------------------------------
+{
+  assert.ok(html.includes("resource: 'gamesearch'"), 'the page posts to gamesearch');
+  assert.ok(html.includes('<section class="card hidden" aria-labelledby="h-search" id="search-card">'), 'Add a game starts hidden (logged out)');
+  assert.ok(html.includes("card.classList.toggle('hidden', !isLoggedIn());"), 'and shows only logged in');
+  assert.ok(/function renderAll\(\) \{[\s\S]*?renderSearch\(\);[\s\S]*?\n\t\}/.test(html), 'renderAll repaints it on log in and out');
+  assert.ok(html.includes('maxlength="120"'), 'the box allows what the server allows');
 }
 
 console.log('test-mygames: ok');
