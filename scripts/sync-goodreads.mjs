@@ -27,7 +27,8 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import {
-  baselineState, planChanges, pruneState, settled, serializeState, goodreadsClient,
+  baselineState, planChanges, pruneState, settled, serializeState, goodreadsClient, adoptProgress,
+  findSession, sessionPosition, progressMatches,
   CANDIDATES_QUERY, candidatePaths, findEdition, writesNeeded, GoodreadsLimit, GoodreadsAuth,
 } from './lib/goodreads.mjs';
 import { hardcoverQuery } from './lib/hardcover.mjs';
@@ -52,6 +53,7 @@ export async function run({ env = process.env, fetchImpl = fetch, sleep, log = c
   }
 
   const state = pruneState(JSON.parse(before), books);
+  if (adoptProgress(state, books)) log('Recorded current Hardcover progress for books tracked before progress was (nothing posted for it).');
   const plan = planChanges(books, state);
   let failed = 0, authFailed = false;
   const save = () => {
@@ -60,11 +62,11 @@ export async function run({ env = process.env, fetchImpl = fetch, sleep, log = c
     else if (out !== before) { writeFileSync(STATE, out); log(`Wrote ${STATE}.`); }
   };
 
-  // Changes Goodreads can't show (to Paused or DNF, a removed rating) settle
-  // without a request.
+  // Changes Goodreads can't show (to Paused or DNF, a removed rating or
+  // progress) settle without a request.
   const work = [];
   for (const c of plan) {
-    if (!c.shelf && c.rating == null) state.books[c.book.id] = settled(state.books[c.book.id], c.want);
+    if (!c.shelf && c.rating == null && c.progress == null) state.books[c.book.id] = settled(state.books[c.book.id], c.want);
     else work.push(c);
   }
   log(`${plan.length} change(s) since last replay; ${work.length} for Goodreads.`);
@@ -119,15 +121,40 @@ export async function run({ env = process.env, fetchImpl = fetch, sleep, log = c
         log(`${label} needs ${writes.length} write(s), ${client.callsLeft} left this run; it and the rest wait for the next run.`);
         break;
       }
-      const what = writes.map(w => (w.kind === 'shelf' ? `shelf → ${w.input.shelfName}` : `rating → ${w.input.rating}★`)).join(', ') || 'already matches';
+      if (c.progress != null && client.postsLeft < 1) {
+        log(`${label} has progress to post and the run's ${client.postsUsed} progress posts are spent; it and the rest wait for the next run.`);
+        break;
+      }
+      const parts = writes.map(w => (w.kind === 'shelf' ? `shelf → ${w.input.shelfName}` : `rating → ${w.input.rating}★`));
       // What Goodreads held before, and how this edition was chosen, so a log
       // alone shows the write went to the edition the manager had shelved:
       // "remembered" (gr from an earlier run), "shelved" (the candidate that
       // had a shelf) or "first candidate" (none had one: a book new to Goodreads).
       const how = prev.gr ? 'remembered' : page.shelf ? 'shelved' : 'first candidate';
-      const was = `was ${page.shelf || 'unshelved'}${page.rating ? `, ${page.rating}★` : ''}`;
+      let was = `was ${page.shelf || 'unshelved'}${page.rating ? `, ${page.rating}★` : ''}`;
+      if (!DRY) for (const w of writes) await client.mutate(page.jwt, w.query, w.input);
+      // Progress after the shelf: a book moved to Reading in this same save
+      // only appears among Goodreads' reading sessions once shelved. Posted
+      // only if Goodreads has the book currently-reading and at another
+      // position: a repeat would be a second feed update.
+      if (c.progress != null && DRY && c.shelf === 'currently-reading' && page.shelf !== 'currently-reading') {
+        parts.push(`progress → ${c.progress}% (once shelved)`); // a dry run doesn't shelve, so Goodreads can't show it yet
+      } else if (c.progress != null) {
+        const session = findSession(await client.readingSessions({ fresh: writes.some(w => w.input.shelfName === 'currently-reading') }), page.legacyId);
+        if (!session) {
+          parts.push(`progress ${c.progress}% not posted (not currently-reading on Goodreads)`);
+          log(`::warning::${label}: Goodreads #${page.legacyId} isn't among your currently-reading books there, so progress ${c.progress}% wasn't posted.`);
+        } else {
+          was += `, at ${sessionPosition(session)}`;
+          if (progressMatches(session, c.progress)) parts.push(`progress already ${c.progress}%`);
+          else {
+            if (!DRY) await client.postProgress(page.legacyId, c.progress);
+            parts.push(`progress → ${c.progress}%`);
+          }
+        }
+      }
+      const what = parts.join(', ') || 'already matches';
       if (DRY) { log(`Dry run: ${label} → Goodreads #${page.legacyId} (${how} edition; ${was}): ${what}`); continue; }
-      for (const w of writes) await client.mutate(page.jwt, w.query, w.input);
       state.books[id] = settled(prev, c.want, page.legacyId);
       log(`${label} → Goodreads #${page.legacyId} (${how} edition; ${was}): ${what}`);
     } catch (err) {
@@ -144,7 +171,7 @@ export async function run({ env = process.env, fetchImpl = fetch, sleep, log = c
       }
     }
   }
-  log(`Goodreads requests: ${client.pagesUsed} page(s), ${client.callsUsed} API call(s).`);
+  log(`Goodreads requests: ${client.pagesUsed} page(s), ${client.callsUsed} API call(s), ${client.postsUsed} progress post(s).`);
   save();
   return authFailed ? 1 : 0;
 }
