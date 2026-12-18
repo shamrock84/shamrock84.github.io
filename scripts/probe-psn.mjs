@@ -29,6 +29,12 @@
 //      whether a refresh rotates the refresh token (single-use, like Trakt's).
 //   5. Trophy titles: how many, which platforms, and games there that the
 //      played list lacks (PS3/Vita are expected to be trophy-only).
+//   6. How many played games IGDB matches, and by what: its PlayStation
+//      external_game_sources keyed by title id (CUSA…/PPSA…), by title id
+//      without its _00, or by concept id; then, for the rest, an exact name on
+//      a PlayStation platform. Needs TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET
+//      (the same Twitch app as Vercel's); skipped without them. IGDB is public
+//      data, so its samples are printed whole.
 //
 // RUN log (record what each run settled here, as probe-trakt.mjs does):
 //   RUN 1 (2026-12-17, the manager's account): every call answered 200, and
@@ -68,7 +74,8 @@ const SCOPE = 'psn:mobile.v2.core psn:clientapp';
 const BASIC = 'Basic MDk1MTUxNTktNzIzNy00MzcwLTliNDAtMzgwNmU2N2MwODkxOnVjUGprYTV0bnRCMktxc1A=';
 const GAMES_BASE = 'https://m.np.playstation.com/api/gamelist/v2/users';
 const TROPHY_BASE = 'https://m.np.playstation.com/api/trophy';
-const DEFAULT_CATEGORIES = 'ps4_game,ps5_native_game';
+// RUN 1: no categories param reads the most (358 vs 331), so that is the default.
+const DEFAULT_CATEGORIES = '';
 const MAX_PAGES = 20; // a cap, so a paging bug can't hammer Sony
 
 const FULL = process.env.PROBE_FULL === 'true';
@@ -125,10 +132,11 @@ async function playedGames(at) {
   let offset = 0;
   let total = null;
   for (let page = 1; page <= MAX_PAGES; page++) {
-    const q = new URLSearchParams({ categories, limit: '200', offset: String(offset) });
+    const q = new URLSearchParams({ limit: '200', offset: String(offset) });
+    if (categories) q.set('categories', categories);
     const r = await get(`${GAMES_BASE}/me/titles?${q}`, at);
     const got = r.body && Array.isArray(r.body.titles) ? r.body.titles.length : 0;
-    console.log(`== played games page ${page} (categories=${categories}, offset ${offset}): HTTP ${r.status}, ${got} titles, totalItemCount ${r.body?.totalItemCount}, nextOffset ${r.body?.nextOffset}${r.limits ? `; ${r.limits}` : ''}`);
+    console.log(`== played games page ${page} (categories=${categories || '(none)'}, offset ${offset}): HTTP ${r.status}, ${got} titles, totalItemCount ${r.body?.totalItemCount}, nextOffset ${r.body?.nextOffset}${r.limits ? `; ${r.limits}` : ''}`);
     if (r.status !== 200 || !got) { if (r.status !== 200) console.log(`   body: ${JSON.stringify(r.body).slice(0, 500)}`); break; }
     titles.push(...r.body.titles);
     total = r.body.totalItemCount;
@@ -199,6 +207,126 @@ async function trophyTitles(at, played) {
   for (const t of missing.slice(0, 10)) console.log(`   - ${t.trophyTitleName} [${t.trophyTitlePlatform}] ${t.progress}%, last updated ${t.lastUpdatedDateTime}`);
 }
 
+// ---- 6. IGDB matching ----------------------------------------------------------
+const IGDB = 'https://api.igdb.com/v4';
+const PS_PLATFORMS = [48, 167, 9, 46, 8, 38, 165, 390]; // PS4, PS5, PS3, Vita, PS2, PSP, PSVR, PSVR2
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const quote = (v) => `"${String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+// A PlayStation name as IGDB would spell it: no ™®©, no "PS4 & PS5" or
+// "PS4™" tags, no trailing edition words in brackets.
+export function cleanName(name) {
+  return String(name || '')
+    .replace(/[™®©]/g, '')
+    .replace(/\s*[-–—:]?\s*\(?(PS4|PS5|PlayStation\s*[45])(\s*(&|and|\/)\s*(PS4|PS5|PlayStation\s*[45]))?\s*(Edition|Version)?\)?\s*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function igdbMatching(played) {
+  const cid = (process.env.TWITCH_CLIENT_ID || '').trim();
+  const secret = (process.env.TWITCH_CLIENT_SECRET || '').trim();
+  if (!played.length) return;
+  if (!cid || !secret) { console.log('\n== IGDB matching: SKIPPED (no TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET secrets in GitHub).'); return; }
+  mask(secret);
+  const tok = await fetch(`https://id.twitch.tv/oauth2/token?${new URLSearchParams({ client_id: cid, client_secret: secret, grant_type: 'client_credentials' })}`, { method: 'POST' });
+  const tokBody = await tok.json().catch(() => ({}));
+  if (!tok.ok || !tokBody.access_token) { console.log(`\n== IGDB matching: Twitch token refused (HTTP ${tok.status}).`); return; }
+  mask(tokBody.access_token);
+  const igdb = async (endpoint, body) => {
+    await pause(350); // IGDB answers 429 to back-to-back requests (probe-igdb)
+    const r = await fetch(`${IGDB}/${endpoint}`, { method: 'POST', headers: { 'Client-ID': cid, Authorization: `Bearer ${tokBody.access_token}`, 'Content-Type': 'text/plain' }, body });
+    const json = await r.json().catch(() => null);
+    if (!r.ok) throw new Error(`IGDB ${endpoint} HTTP ${r.status}: ${JSON.stringify(json).slice(0, 200)}`);
+    return json;
+  };
+
+  // One game per concept (RUN 1: a PS4 and a PS5 title id can share one).
+  const concepts = new Map();
+  for (const t of played) {
+    const k = String(t.concept?.id ?? `name:${t.name}`);
+    const c = concepts.get(k) || { key: k, conceptId: t.concept?.id ?? null, name: t.name || t.localizedName, titleIds: [], hours: 0 };
+    if (t.titleId) c.titleIds.push(t.titleId);
+    c.hours += durationHours(t.playDuration) || 0;
+    concepts.set(k, c);
+  }
+  const all = [...concepts.values()];
+  const totalHours = all.reduce((s, c) => s + c.hours, 0);
+  console.log(`\n== IGDB matching: ${all.length} games (concepts) from ${played.length} titles`);
+  console.log(`   title id shapes: ${tally(played.filter((t) => t.titleId), (t) => t.titleId.replace(/\d/g, '9'))}`);
+
+  try {
+    const sources = await igdb('external_game_sources', 'fields id, name; limit 200;');
+    const ps = sources.filter((s) => /playstation|psn|sony/i.test(s.name));
+    console.log(`   IGDB external_game_sources: ${sources.length}; PlayStation-like: ${ps.map((s) => `${s.id} ${s.name}`).join('; ') || 'NONE'}`);
+    for (const src of ps) {
+      const sample = await igdb('external_games', `fields uid, url, name, game, platform; where external_game_source = ${src.id}; sort id desc; limit 5;`);
+      const count = await igdb('external_games/count', `where external_game_source = ${src.id};`);
+      console.log(`   source ${src.id} (${src.name}): ${count?.count ?? '?'} entries; newest 5: ${JSON.stringify(sample)}`);
+    }
+
+    // By key, every PlayStation source at once.
+    const keyForms = {
+      titleId: (c) => c.titleIds,
+      'titleId without _00': (c) => c.titleIds.map((id) => id.replace(/_\d\d$/, '')),
+      conceptId: (c) => (c.conceptId != null ? [String(c.conceptId)] : []),
+    };
+    const matched = new Map(); // concept key -> { game, form, source }
+    const byForm = {};
+    for (const [form, keysOf] of Object.entries(keyForms)) {
+      const owner = new Map();
+      for (const c of all) for (const k of keysOf(c)) owner.set(k, c);
+      const keys = [...owner.keys()];
+      let hits = 0;
+      for (let i = 0; i < keys.length; i += 300) {
+        const chunk = keys.slice(i, i + 300);
+        const rows = await igdb('external_games', `fields game, uid, external_game_source; where external_game_source = (${ps.map((s) => s.id).join(',') || 0}) & uid = (${chunk.map(quote).join(',')}); limit 500;`);
+        for (const r of rows) {
+          const c = owner.get(r.uid);
+          if (!c || !r.game) continue;
+          hits++;
+          if (!matched.has(c.key)) matched.set(c.key, { game: r.game, form, source: r.external_game_source });
+        }
+      }
+      byForm[form] = hits;
+    }
+    // A URL holding the concept id (store.playstation.com/…/concept/<id>), for a handful.
+    const urlTry = all.filter((c) => c.conceptId != null && !matched.has(c.key)).slice(0, 5);
+    let urlHits = 0;
+    for (const c of urlTry) {
+      const rows = await igdb('external_games', `fields game, url; where url ~ *"/concept/${c.conceptId}"*; limit 3;`);
+      if (rows.length) { urlHits++; console.log(`   url has concept/${c.conceptId} (${c.name}): ${JSON.stringify(rows)}`); }
+    }
+    const idHours = all.filter((c) => matched.has(c.key)).reduce((s, c) => s + c.hours, 0);
+    console.log(`   by key: ${matched.size} of ${all.length} games matched (${Math.round((100 * matched.size) / all.length)}%, ${Math.round((100 * idHours) / (totalHours || 1))}% of play time); uid hits by form: ${Object.entries(byForm).map(([f, n]) => `${f} ${n}`).join(', ')}; by source: ${tally([...matched.values()], (m) => m.source) || 'none'}`);
+    console.log(`   concept id in a URL (tried ${urlTry.length} unmatched): ${urlHits}`);
+
+    // The rest by an exact (case-blind) cleaned name on a PlayStation platform.
+    const rest = all.filter((c) => !matched.has(c.key)).sort((a, b) => b.hours - a.hours);
+    const byName = { one: [], several: [], none: [] };
+    for (const c of rest.slice(0, 250)) {
+      const name = cleanName(c.name);
+      const rows = await igdb('games', `fields name, platforms, first_release_date; where name ~ ${quote(name)} & platforms = (${PS_PLATFORMS.join(',')}); limit 5;`);
+      const bucket = rows.length === 1 ? 'one' : rows.length ? 'several' : 'none';
+      byName[bucket].push({ c, name, rows });
+    }
+    const nameHours = byName.one.reduce((s, x) => s + x.c.hours, 0);
+    console.log(`   by exact name (${Math.min(rest.length, 250)} tried): one match ${byName.one.length}, several ${byName.several.length}, none ${byName.none.length}; with one-match names, ${matched.size + byName.one.length} of ${all.length} games, ${Math.round((100 * (idHours + nameHours)) / (totalHours || 1))}% of play time`);
+    console.log(`   name cleaning changed: ${rest.filter((c) => cleanName(c.name) !== c.name).slice(0, 10).map((c) => `"${c.name}" → "${cleanName(c.name)}"`).join('; ') || 'nothing'}`);
+    console.log(`   several, e.g.: ${byName.several.slice(0, 8).map((x) => `${x.name} → ${x.rows.map((r) => `${r.name} (${r.first_release_date ? new Date(r.first_release_date * 1000).getUTCFullYear() : '?'})`).join(' / ')}`).join('; ') || 'none'}`);
+    console.log(`   no match, most played first: ${byName.none.slice(0, FULL ? 60 : 25).map((x) => `${x.c.name} (${x.c.hours.toFixed(1)}h)`).join('; ') || 'none'}`);
+
+    // Spot check the id matches: PlayStation name → IGDB name.
+    const sample = all.filter((c) => matched.has(c.key)).sort((a, b) => b.hours - a.hours).slice(0, 12);
+    if (sample.length) {
+      const back = await igdb('games', `fields name; where id = (${sample.map((c) => matched.get(c.key).game).join(',')}); limit 20;`);
+      const byId = new Map(back.map((g) => [g.id, g.name]));
+      console.log(`   spot check, most played id matches (PlayStation → IGDB): ${sample.map((c) => `${c.name} → ${byId.get(matched.get(c.key).game) || '?'} [${matched.get(c.key).form}]`).join('; ')}`);
+    }
+  } catch (err) {
+    console.log(`\n== IGDB matching failed: ${err.message}`);
+  }
+}
+
 async function main() {
   const npsso = process.env.PSN_NPSSO;
   if (!npsso) { console.error('PSN_NPSSO is not set: add it as a repository secret (see probe-psn.yml).'); process.exitCode = 1; return; }
@@ -215,6 +343,7 @@ async function main() {
   const played = await playedGames(at);
   await otherCategories(at);
   await trophyTitles(at, played);
+  await igdbMatching(played);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
