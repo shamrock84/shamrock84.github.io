@@ -26,7 +26,9 @@ import { validateGameSearch, apicalypseString, searchQuery, gameHit, searchGames
 import { GAMES_LIST_KEY, validateGame, validateListWrite, listEntry, listGames, importEntry } from '../api/_lib/gamelist.mjs';
 import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, RECENT_DAYS, FALLBACK_COUNT, readSteam, appIdsToMatch, steamPlayingIds, planSteamImport, libraryDoc, validSteamId, withSteamPlay } from '../api/_lib/steamimport.mjs';
 import { steamMatches, gamesByIds } from '../api/_lib/igdb.mjs';
-import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, defaultSettings, readSettings, validateSettings } from '../api/_lib/gamesettings.mjs';
+import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, defaultSettings, readSettings, validateSettings, chosenPlatformIds } from '../api/_lib/gamesettings.mjs';
+import { anticipatedQuery, anticipatedGames, popularGames, popularEnough, DISCOVER_SHOW, POPULAR_TYPE, EROTIC_THEME, igdbQuery } from '../api/_lib/igdb.mjs';
+import { DISCOVER_CACHE_KEY, DISCOVER_IGNORED_KEY, DISCOVER_MAX_AGE_MS, discoverKey, discoverFresh, buildDiscover, ignoredIds, validateDiscoverWrite } from '../api/_lib/gamesdiscover.mjs';
 
 const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
 
@@ -888,6 +890,198 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   for (const id of ['beaten-list', 'dropped-list', 'stat-beaten', 'stat-beaten-year']) assert.ok(html.includes(`id="${id}"`), id);
   assert.ok(html.includes("g.status === 'beaten' && Date.parse(g.since) && ctYear(new Date(Date.parse(g.since))) === thisYear"), 'Beaten this year counts by the Central year it was beaten');
   assert.ok(html.includes('const LIST_PAGE = 10;') && html.includes('`Show all ${rows.length}`'), 'long lists show ten, then all');
+}
+
+// ---- Discover: IGDB's lists, the platform filter, the cache ---------------------------
+{
+  // The platform ids: every choice has some; Steam and Epic are both PC.
+  for (const c of PLATFORM_CHOICES) assert.ok(c.ids.length && c.ids.every(Number.isSafeInteger), `${c.id} has IGDB ids`);
+  const allIds = [...new Set(PLATFORM_CHOICES.flatMap((c) => c.ids))].sort((a, b) => a - b);
+  assert.deepEqual(chosenPlatformIds(defaultSettings()), allIds, 'nothing saved: every platform');
+  const noXbox = chosenPlatformIds({ platforms: { playstation: true, steam: true, epic: true, switch: true, xbox: false } });
+  assert.deepEqual(noXbox, [6, 8, 9, 38, 48, 130, 165, 167, 390, 508], 'Xbox off: its four ids gone, PC once');
+  assert.deepEqual(chosenPlatformIds({ platforms: { playstation: false, steam: false, epic: false, switch: false, xbox: false } }), allIds, 'none ticked counts as all');
+  assert.deepEqual(chosenPlatformIds({ platforms: { epic: true } }), [6], 'Epic alone is PC');
+
+  const aq = anticipatedQuery([48, 6, 6, -1, 1.5], 1800000000.7);
+  assert.ok(aq.includes('where first_release_date > 1800000000 & hypes > 0 & platforms = (48,6) & themes != (42); sort hypes desc; limit 100;'), aq);
+  assert.ok(anticipatedQuery([], 1).includes('hypes > 0 & themes != (42);'), 'no platforms: no platform filter, still no erotic theme');
+  assert.equal(EROTIC_THEME, 42);
+  assert.ok(popularEnough({ total_rating_count: 20 }) && popularEnough({ hypes: 25 }) && !popularEnough({ total_rating_count: 19, hypes: 24 }) && !popularEnough({}), 'popular needs 20 ratings or 25 hypes');
+  await assert.rejects(igdbQuery({ clientId: 'c', clientSecret: 's' }, '../games', 'x', async () => { throw new Error('no call'); }), /Bad IGDB endpoint/);
+
+  // Against a fake Twitch and IGDB.
+  forgetIgdbToken();
+  const bodies = [];
+  let fail = {};
+  const fake = async (url, init) => {
+    if (url.startsWith('https://id.twitch.tv/')) return new Response(JSON.stringify({ access_token: 'tw', expires_in: 5000000 }), { status: 200 });
+    const endpoint = url.split('/v4/')[1];
+    bodies.push([endpoint, init.body]);
+    if (fail[endpoint]) return new Response('[]', { status: 500 });
+    const hit = (id, extra = {}) => ({ id, name: `G${id}`, url: `https://www.igdb.com/games/g${id}`, first_release_date: 1900000000, cover: { image_id: `c${id}` }, platforms: [{ abbreviation: 'PS5' }], ...extra });
+    if (endpoint === 'popularity_primitives') return new Response(JSON.stringify([{ game_id: 3, value: 9 }, { game_id: 1, value: 8 }, { game_id: 2, value: 7 }, { game_id: 4, value: 6 }, { game_id: 5, value: 5 }, { game_id: 3, value: 1 }]), { status: 200 });
+    if (init.body.includes('where id = (')) {
+      // IGDB answers in its own order; 5 isn't on the platforms (left out by the query).
+      return new Response(JSON.stringify([hit(1, { total_rating_count: 500 }), hit(2, { total_rating_count: 3 }), hit(3, { hypes: 40 }), hit(4, { total_rating_count: 90, game_type: { type: 'Pack / Addon' } })]), { status: 200 });
+    }
+    return new Response(JSON.stringify([hit(10, { hypes: 300 }), hit(11, { hypes: 200, game_type: { type: 'DLC' } }), hit(12, { hypes: 100 })]), { status: 200 });
+  };
+  const cfg = { clientId: 'cid', clientSecret: 'sec' };
+  const ant = await anticipatedGames(cfg, [167], 1800000000, fake);
+  assert.deepEqual(ant.map((g) => g.igdbId), [10, 12], 'IGDB order kept, add-ons dropped');
+  assert.equal(ant[0].cover, 'https://images.igdb.com/igdb/image/upload/t_cover_big/c10.jpg', 'shaped as a search hit, so + can store it');
+  bodies.length = 0;
+  const pop = await popularGames(cfg, [167, 6], fake);
+  assert.equal(bodies[0][0], 'popularity_primitives');
+  assert.equal(bodies[0][1], `fields game_id, value; where popularity_type = ${POPULAR_TYPE}; sort value desc; limit 500;`);
+  assert.equal(POPULAR_TYPE, 1, 'Visits');
+  assert.ok(bodies[1][1].includes('where id = (3,1,2,4,5) & platforms = (167,6) & themes != (42); limit 500;'), bodies[1][1]);
+  assert.deepEqual(pop.map((g) => g.igdbId), [3, 1], 'popularity order, not IGDB’s; too few ratings and add-ons dropped');
+  assert.equal(DISCOVER_SHOW, 50);
+
+  // The cache document.
+  const key = discoverKey([6, 167]);
+  assert.equal(key, 'p:6,167');
+  const now = Date.parse('2026-12-18T12:00:00Z');
+  const doc = { key, at: new Date(now - 3600e3).toISOString(), anticipated: [], popular: null };
+  assert.ok(discoverFresh(doc, key, now));
+  assert.ok(!discoverFresh(doc, 'p:6', now), 'other platforms: rebuild');
+  assert.ok(!discoverFresh({ ...doc, at: new Date(now - DISCOVER_MAX_AGE_MS - 1).toISOString() }, key, now), 'older than six hours: rebuild');
+  assert.ok(!discoverFresh({ key, at: doc.at, anticipated: null, popular: null }, key, now), 'no list at all: rebuild');
+  assert.ok(!discoverFresh(null, key, now));
+  fail = { popularity_primitives: true };
+  const half = await buildDiscover(cfg, [6, 167], fake, now);
+  assert.deepEqual(half.anticipated.map((g) => g.igdbId), [10, 12]);
+  assert.equal(half.popular, null, 'one list failing leaves the other');
+  assert.match(half.errors.popular, /IGDB answered/);
+  assert.equal(half.key, key); assert.equal(half.at, new Date(now).toISOString());
+  fail = { popularity_primitives: true, games: true };
+  await assert.rejects(buildDiscover(cfg, [6], fake, now), /IGDB answered/, 'both failing throws, so the old document is served');
+  forgetIgdbToken();
+
+  assert.deepEqual(ignoredIds({ 12: {}, x: {}, 0: {}, 7: {} }), [7, 12]);
+  assert.deepEqual(validateDiscoverWrite({ action: 'ignore', igdbId: 5 }).value, { action: 'ignore', igdbId: 5 });
+  for (const bad of [null, {}, { action: 'ignore' }, { action: 'ignore', igdbId: '5' }, { action: 'ignore', igdbId: -1 }, { action: 'hide', igdbId: 5 }]) assert.ok(validateDiscoverWrite(bad).error, JSON.stringify(bad));
+}
+
+// ---- Discover: the endpoint, against fake Upstash and IGDB -----------------------------
+{
+  const savedEnv = { ...process.env };
+  const savedFetch = globalThis.fetch;
+  for (const k of Object.keys(process.env)) if (/^(UPSTASH|KV_|REDIS|STORAGE_|TWITCH_)/.test(k)) delete process.env[k];
+  process.env.SESSION_SECRET = 'test-secret';
+  process.env.KV_REST_API_URL = 'https://fake-upstash.test';
+  process.env.KV_REST_API_TOKEN = 'tok';
+  const good = createToken('test-secret');
+  const kv = new Map();
+  const hash = (k) => { if (!kv.has(k)) kv.set(k, new Map()); return kv.get(k); };
+  const run = ([cmd, key, ...args]) => {
+    switch (cmd) {
+      case 'GET': return kv.has(key) ? kv.get(key) : null;
+      case 'SET': kv.set(key, args[0]); return 'OK';
+      case 'HGETALL': return kv.has(key) ? [...kv.get(key)].flat() : [];
+      case 'HSET': hash(key).set(args[0], args[1]); return 1;
+      case 'HDEL': return kv.has(key) && kv.get(key).delete(args[0]) ? 1 : 0;
+      default: throw new Error(`fake redis: ${cmd}`);
+    }
+  };
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    assert.ok(u.startsWith('https://fake-upstash.test'), `only the store goes through global fetch: ${u}`);
+    if (u.includes('/get/')) return new Response(JSON.stringify({ result: run(['GET', decodeURIComponent(u.split('/get/')[1])]) }), { status: 200 });
+    const body = JSON.parse(init.body);
+    if (u.endsWith('/pipeline')) return new Response(JSON.stringify(body.map((c) => ({ result: run(c) }))), { status: 200 });
+    return new Response(JSON.stringify({ result: run(body) }), { status: 200 });
+  };
+  let igdbCalls = 0; let igdbDown = false; const queries = [];
+  const fake = async (url, init) => {
+    if (url.startsWith('https://id.twitch.tv/')) return new Response(JSON.stringify({ access_token: 'tw', expires_in: 5000000 }), { status: 200 });
+    igdbCalls++;
+    queries.push(init.body);
+    if (igdbDown) return new Response('[]', { status: 500 });
+    if (url.endsWith('/popularity_primitives')) return new Response(JSON.stringify([{ game_id: 1, value: 2 }]), { status: 200 });
+    return new Response(JSON.stringify([{ id: 1, name: 'One', total_rating_count: 50, url: 'https://www.igdb.com/games/one' }]), { status: 200 });
+  };
+  async function call(method, body, token) {
+    const res = { code: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, end() { return this; }, json(b) { this.body = b; return this; } };
+    await handler({ method, query: method === 'GET' ? { resource: 'gamesdiscover' } : {}, body: { resource: 'gamesdiscover', ...(body || {}) }, headers: token ? { authorization: `Bearer ${token}` } : {} }, res, fake);
+    return res;
+  }
+  try {
+    forgetIgdbToken();
+    const none = await call('GET');
+    assert.equal(none.code, 503, 'no Twitch app and nothing cached: say so');
+    assert.match(none.body.error, /TWITCH_CLIENT_ID/);
+    assert.equal(igdbCalls, 0);
+    process.env.TWITCH_CLIENT_ID = 'cid';
+    process.env.TWITCH_CLIENT_SECRET = 'sec';
+    const first = await call('GET');
+    assert.equal(first.code, 200, 'GET is public');
+    assert.deepEqual(first.body.popular.map((g) => g.name), ['One']);
+    assert.deepEqual(first.body.anticipated.map((g) => g.name), ['One']);
+    assert.equal(first.body.stale, false);
+    assert.deepEqual(first.body.ignored, []);
+    assert.equal(igdbCalls, 3, 'three IGDB requests a rebuild');
+    assert.ok(queries.every((q) => !q.includes('platforms =') || q.includes(`platforms = (${chosenPlatformIds(defaultSettings()).join(',')})`)), 'nothing saved: every platform');
+    assert.ok(kv.has(DISCOVER_CACHE_KEY), 'cached');
+    await call('GET');
+    assert.equal(igdbCalls, 3, 'the next load is the cache');
+
+    // Saving the platforms rebuilds for the new ones.
+    kv.set(GAMES_SETTINGS_KEY, JSON.stringify({ platforms: { playstation: true, steam: false, epic: false, switch: false, xbox: false }, steamImport: true, updatedAt: 'T' }));
+    queries.length = 0;
+    await call('GET');
+    assert.equal(igdbCalls, 6, 'other platforms: rebuilt');
+    assert.ok(queries.some((q) => q.includes('platforms = (8,9,38,48,165,167,390)')), queries.join('\n'));
+
+    // IGDB down: the old lists, marked stale.
+    kv.set(GAMES_SETTINGS_KEY, JSON.stringify({ platforms: { playstation: false, steam: true, epic: false, switch: false, xbox: false }, steamImport: true, updatedAt: 'T2' }));
+    igdbDown = true;
+    const stale = await call('GET');
+    assert.equal(stale.code, 200);
+    assert.equal(stale.body.stale, true, 'a failed rebuild serves the old lists');
+    assert.deepEqual(stale.body.popular.map((g) => g.name), ['One']);
+    igdbDown = false;
+
+    // Not interested.
+    assert.equal((await call('POST', { action: 'ignore', igdbId: 1 })).code, 401, 'needs a login');
+    assert.equal((await call('POST', { action: 'ignore', igdbId: 'x' }, good)).code, 400);
+    const ig = await call('POST', { action: 'ignore', igdbId: 1 }, good);
+    assert.deepEqual(ig.body, { ignored: [1] });
+    assert.ok(hash(DISCOVER_IGNORED_KEY).has('1'), 'one hash field per game');
+    assert.deepEqual((await call('GET')).body.ignored, [1], 'the page hides it');
+    assert.deepEqual((await call('POST', { action: 'unignore', igdbId: 1 }, good)).body, { ignored: [] });
+    assert.equal((await call('PUT')).code, 405);
+  } finally {
+    globalThis.fetch = savedFetch;
+    forgetIgdbToken();
+    for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
+    Object.assign(process.env, savedEnv);
+  }
+}
+
+// ---- Discover: the page, run in a vm ------------------------------------------------------
+{
+  const { runInNewContext } = await import('node:vm');
+  const pick = (name) => { const m = html.match(new RegExp(`\\t(function ${name}\\([\\s\\S]*?\\n\\t\\})`)); assert.ok(m, name); return m[1]; };
+  const ctx = {};
+  runInNewContext(`${pick('releaseText')}\n${pick('discoverRows')}\nthis.releaseText = releaseText; this.discoverRows = discoverRows;`, ctx);
+  assert.equal(ctx.releaseText('2027-02-23'), 'Out Feb 23, 2027');
+  assert.equal(ctx.releaseText('2027-12-31'), 'Out 2027', 'IGDB’s year-only date reads as the year');
+  assert.equal(ctx.releaseText('2027-01-01'), 'Out Jan 1, 2027', 'a calendar date: no time-zone shift');
+  assert.equal(ctx.releaseText(null), '');
+  ctx.discover = { anticipated: [{ igdbId: 1 }, { igdbId: 2 }, { igdbId: 3 }], popular: null };
+  ctx.discoverIgnored = new Set([3]);
+  ctx.listed = (id) => (id === 2 ? { status: 'want' } : null);
+  assert.deepEqual(runInNewContext('discoverRows("anticipated").map((g) => g.igdbId)', ctx), [1], 'listed and ignored games are hidden');
+  assert.equal(runInNewContext('discoverRows("popular").length', ctx), 0, 'a failed list is empty here; renderDiscover says why');
+  for (const id of ['discover-list', 'discover-note']) assert.ok(html.includes(`id="${id}"`), id);
+  assert.ok(html.includes('data-view="anticipated"') && html.includes('data-view="popular"'), 'the two views');
+  assert.ok(html.includes("fetch(`${API_URL}?resource=gamesdiscover`, { cache: 'no-store' })"), 'read without a login');
+  assert.ok(/function renderLists\(\) \{[\s\S]*?renderDiscover\(\);[\s\S]*?\n\t\}/.test(html), 'a game added to a list leaves Discover');
+  assert.ok(/setStatus\('Platforms saved\.', 'ok'\);\s*loadDiscover\(\);/.test(html), 'saving the platforms reloads Discover');
+  assert.ok(/function discoverActions\(g\) \{\s*if \(!isLoggedIn\(\) \|\| !games\) return \[\];/.test(html), 'logged out: no buttons');
 }
 
 console.log('test-mygames: ok');

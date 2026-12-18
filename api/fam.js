@@ -51,6 +51,10 @@
 // (api/_lib/gamesettings.mjs): GET public → { settings, choices }, POST
 // { settings } login-gated, replacing the document whole. Its steamImport
 // switch turns gamesrefresh into a no-op that says so.
+// `resource=gamesdiscover` is the Discover card (api/_lib/gamesdiscover.mjs):
+// GET public → { anticipated, popular, at, errors, ignored }, IGDB's lists
+// for the ticked platforms, cached 6 hours; POST { action: 'ignore' |
+// 'unignore', igdbId } login-gated → { ignored }.
 // `resource=tvtrakt` (POST only, login-gated) is myTV's link to Trakt
 // (api/_lib/trakt.mjs; TRAKT_CLIENT_ID Vercel variable, no secret: PKCE):
 // { action: 'start' | 'poll' | 'status' | 'disconnect' } connects the account
@@ -127,7 +131,8 @@ import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from '.
 import { loadShows, publicShows, SHOWS_LAST_KEY, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, restoreWatchedDropped, ignoreAnticipated, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
 import { validateGameSearch, searchGames, igdbStore, steamMatches, gamesByIds } from './_lib/igdb.mjs';
 import { GAMES_LIST_KEY, validateListWrite, validateGame, listEntry, importEntry, listGames } from './_lib/gamelist.mjs';
-import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, readSettings, validateSettings } from './_lib/gamesettings.mjs';
+import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, readSettings, validateSettings, chosenPlatformIds } from './_lib/gamesettings.mjs';
+import { DISCOVER_CACHE_KEY, DISCOVER_IGNORED_KEY, discoverKey, discoverFresh, buildDiscover, ignoredIds, validateDiscoverWrite } from './_lib/gamesdiscover.mjs';
 import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, validSteamId, readSteam, appIdsToMatch, planSteamImport, libraryDoc, withSteamPlay } from './_lib/steamimport.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
@@ -773,6 +778,75 @@ async function handleGamesRefresh(req, res, fetchFn) {
 
 // The Platforms card (api/_lib/gamesettings.mjs). Answers carry the choices
 // too, so the page holds no copy of them.
+// The Discover card. GET is public and serves the cached lists, rebuilding
+// them from IGDB when stale or built for other platforms; if that fails, the
+// old lists go back with `stale: true` (or the error, with none kept). POST
+// (login) is "not interested" and its undo.
+async function handleGamesDiscover(req, res, fetchFn) {
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    res.status(405).json({ error: 'gamesdiscover is GET or POST.' });
+    return;
+  }
+  if (req.method === 'POST') {
+    if (!process.env.SESSION_SECRET) {
+      res.status(500).json({ error: 'SESSION_SECRET is not configured on this deployment.' });
+      return;
+    }
+    if (!bearerOk(req)) {
+      res.status(401).json({ error: 'Log in again — your session has expired or is invalid.' });
+      return;
+    }
+  }
+  const store = resolveStore(process.env);
+  if (!store) {
+    res.status(500).json({ error: 'No store is configured on this deployment (see resolveStore in api/plans.js).' });
+    return;
+  }
+  try {
+    if (req.method === 'POST') {
+      const { value, error } = validateDiscoverWrite(req.body);
+      if (error) {
+        res.status(400).json({ error: `Nothing was saved — ${error}` });
+        return;
+      }
+      if (value.action === 'ignore') await storeHashSet(store, DISCOVER_IGNORED_KEY, String(value.igdbId), { at: new Date().toISOString() });
+      else await storeHashDelete(store, DISCOVER_IGNORED_KEY, String(value.igdbId));
+      const [ignored] = await storeHashGetAll(store, [DISCOVER_IGNORED_KEY]);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({ ignored: ignoredIds(ignored) });
+      return;
+    }
+    const [settingsRaw, cached, [ignored]] = await Promise.all([
+      storeGet(store, GAMES_SETTINGS_KEY),
+      storeGet(store, DISCOVER_CACHE_KEY).catch(() => null),
+      storeHashGetAll(store, [DISCOVER_IGNORED_KEY]),
+    ]);
+    const platformIds = chosenPlatformIds(readSettings(settingsRaw));
+    const key = discoverKey(platformIds);
+    let doc = cached;
+    let stale = false;
+    if (!discoverFresh(cached, key)) {
+      const clientId = (process.env.TWITCH_CLIENT_ID || '').trim();
+      const clientSecret = (process.env.TWITCH_CLIENT_SECRET || '').trim();
+      try {
+        if (!clientId || !clientSecret || !validTokenText(clientId) || !validTokenText(clientSecret)) {
+          throw Object.assign(new Error('TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET are not both configured on this deployment (IGDB needs a Twitch developer app).'), { status: 503 });
+        }
+        doc = await buildDiscover({ clientId, clientSecret, store: igdbStore(store) }, platformIds, fetchFn);
+        await storeSet(store, DISCOVER_CACHE_KEY, doc);
+      } catch (err) {
+        if (!cached) throw err;
+        stale = true; // the old lists, even if built for other platforms, beat nothing
+      }
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ anticipated: doc.anticipated ?? null, popular: doc.popular ?? null, at: doc.at, errors: doc.errors || {}, stale, ignored: ignoredIds(ignored) });
+  } catch (err) {
+    // Neither Twitch credential ever appears in a message.
+    res.status(err.status || 502).json({ error: err.status ? err.message : `Couldn't load Discover: ${err.message}` });
+  }
+}
+
 async function handleGamesSettings(req, res) {
   if (req.method === 'POST') {
     if (!process.env.SESSION_SECRET) {
@@ -854,6 +928,10 @@ export default async function handler(req, res, fetchFn = fetch) {
   }
   if (resource === 'gamessettings') {
     await handleGamesSettings(req, res);
+    return;
+  }
+  if (resource === 'gamesdiscover') {
+    await handleGamesDiscover(req, res, fetchFn);
     return;
   }
   if (resource === 'gamesrefresh') {

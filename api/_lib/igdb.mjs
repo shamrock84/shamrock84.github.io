@@ -212,6 +212,13 @@ async function igdbPost(cfg, url, query, fetchImpl) {
   throw new Error('IGDB refused a fresh token too.');
 }
 
+// Any IGDB endpoint by name ('games', 'popularity_primitives', ...), for
+// the Discover card and the probe. The endpoint is a fixed word, never input.
+export async function igdbQuery(cfg, endpoint, query, fetchImpl = fetch) {
+  if (!/^[a-z_]+$/.test(endpoint)) throw new Error(`Bad IGDB endpoint ${endpoint}`);
+  return igdbPost(cfg, `https://api.igdb.com/v4/${endpoint}`, query, fetchImpl);
+}
+
 // cfg: { clientId, clientSecret, store?: { get(key), set(key, value, ttl) } }.
 // Two requests, one after the other: IGDB's search, then the name match
 // (nameQuery), which reuses the token the first settled, so a 401's renewal
@@ -262,6 +269,48 @@ export async function gamesByIds(cfg, igdbIds, fetchImpl = fetch) {
     out.push(...rows.map(gameHit).filter(Boolean));
   }
   return out;
+}
+
+// ---- Discover (gamesdiscover.mjs) -----------------------------------------------
+// What each list stands on, from probe-igdb's DISCOVER run (RUN 4):
+// - Anticipated: unreleased games (a date after now) by `hypes`, IGDB's count
+//   of follows before release. Games with no date at all are left out: that
+//   list's top held real games (The Elder Scrolls VI) but also junk.
+// - Popular: popularity type 1, "Visits" (what people look at on IGDB now:
+//   GTA VI, Path of Exile 2, Clair Obscur). Type 3 "Playing" was the other
+//   candidate but is evergreen (Roblox, GTA V, Minecraft). Visits also lifts
+//   browser and phone games and obscurities (a chemistry quiz, "Sedap!"), so
+//   a game needs the chosen platforms, and either 20 ratings or 25 hypes
+//   (5 and 10 let through a school-shooting troll game and joke games).
+// Both leave out IGDB's Erotic theme (42) in the query: 111 of the 500 most
+// visited carried it, many with a few ratings (`themes != (42)` drops exactly
+// those, RUN 4). Both drop add-ons (isAddon) and filter platforms by IGDB id
+// in the query, so every row shown is on a platform the manager ticked.
+export const DISCOVER_SHOW = 50;
+export const POPULAR_TYPE = 1;
+export const EROTIC_THEME = 42;
+const POPULAR_DEPTH = 500;
+const DISCOVER_FIELDS = 'fields name, slug, url, first_release_date, cover.image_id, platforms.abbreviation, platforms.name, total_rating_count, game_type.type, hypes';
+const platformWhere = (ids) => `${ids.length ? ` & platforms = (${ids.join(',')})` : ''} & themes != (${EROTIC_THEME})`;
+const cleanIds = (ids) => [...new Set(ids)].filter((id) => Number.isSafeInteger(id) && id > 0);
+
+export function anticipatedQuery(platformIds, nowSeconds) {
+  return `${DISCOVER_FIELDS}; where first_release_date > ${Math.floor(nowSeconds)} & hypes > 0${platformWhere(cleanIds(platformIds))}; sort hypes desc; limit 100;`;
+}
+export async function anticipatedGames(cfg, platformIds, nowSeconds, fetchImpl = fetch) {
+  const rows = await igdbQuery(cfg, 'games', anticipatedQuery(platformIds, nowSeconds), fetchImpl);
+  return rows.map(gameHit).filter(Boolean).filter((h) => !isAddon(h.gameType)).slice(0, DISCOVER_SHOW);
+}
+
+// A Visits game worth showing: rated by a few, or followed before release.
+export const popularEnough = (row) => (Number(row.total_rating_count) || 0) >= 20 || (Number(row.hypes) || 0) >= 25;
+export async function popularGames(cfg, platformIds, fetchImpl = fetch) {
+  const prims = await igdbQuery(cfg, 'popularity_primitives', `fields game_id, value; where popularity_type = ${POPULAR_TYPE}; sort value desc; limit ${POPULAR_DEPTH};`, fetchImpl);
+  const order = cleanIds(prims.map((p) => p && p.game_id));
+  if (!order.length) return [];
+  const rows = await igdbQuery(cfg, 'games', `${DISCOVER_FIELDS}; where id = (${order.join(',')})${platformWhere(cleanIds(platformIds))}; limit ${POPULAR_DEPTH};`, fetchImpl);
+  const byId = new Map(rows.filter(popularEnough).map((r) => [r.id, gameHit(r)]));
+  return order.map((id) => byId.get(id)).filter((h) => h && !isAddon(h.gameType)).slice(0, DISCOVER_SHOW);
 }
 
 // The store as searchGames wants it, from resolveStore's { url, token }.
