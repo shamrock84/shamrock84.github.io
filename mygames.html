@@ -65,6 +65,7 @@
 			--gold-chip-bg: #fff3d1;
 			--gold-chip-text: #7a5c00;
 			--row-line: #f0eaf7;
+			--star-empty: #a99cc2;
 		}
 		@media (prefers-color-scheme: dark) {
 			:root {
@@ -81,6 +82,7 @@
 				--gold-chip-bg: #3d2e05;
 				--gold-chip-text: #f0c33e;
 				--row-line: #2a2140;
+				--star-empty: #65578a;
 			}
 		}
 		body::before {
@@ -142,6 +144,33 @@
 		.view-btn:hover:not(.active) { color: var(--accent); border-color: var(--accent); }
 		.view-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; cursor: default; }
 		.view-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		/* A sort toggle's chosen button flips its order (↓/↑, cardReverse). */
+		.view-btn.active.reversible { cursor: pointer; }
+		/* Ratings, myTV's (mytv.html; keep in step): a whole 1–10 shown as stars
+		   out of five, one line under a tile's title or a row's meta. Logged
+		   in, the line is a button that opens its card's rating bar: five
+		   stars, each a half and a whole button, then Clear and Done. An empty
+		   star is --star-empty, which stays visible on the bar's --chip-bg. */
+		.stars { color: var(--gold-chip-text); font-weight: 600; letter-spacing: 0.02em; white-space: nowrap; }
+		.rate-btn { border: none; background: none; padding: 0; font: inherit; text-align: left; cursor: pointer; color: var(--muted); white-space: nowrap; }
+		.rate-btn:hover .stars, .rate-btn:hover { color: var(--accent); }
+		.rate-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		.rate-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.8rem; padding: 0.6rem 0.8rem; border-radius: 10px; background: var(--chip-bg); }
+		.rate-bar-title { font-size: 0.85rem; font-weight: 600; }
+		.rate-stars { display: inline-flex; gap: 0.15rem; }
+		.rate-star { position: relative; display: inline-block; font-size: 1.9rem; line-height: 1; color: var(--star-empty); }
+		.rate-star.full { color: var(--gold); }
+		.rate-star.half { background: linear-gradient(90deg, var(--gold) 50%, var(--star-empty) 50%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+		.rate-half { position: absolute; top: 0; bottom: 0; width: 50%; border: none; background: none; padding: 0; cursor: pointer; }
+		.rate-half:first-child { left: 0; }
+		.rate-half:last-child { right: 0; }
+		.rate-half:disabled { cursor: default; }
+		.rate-half:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+		/* In a list row the stars sit under the meta line, and the bar opens
+		   right under them (its title dropped: the game's name is just above). */
+		.game-main .rate-btn, .game-main .row-stars { align-self: flex-start; font-size: 0.8rem; }
+		.game-main .rate-bar { margin-top: 0.2rem; padding: 0.5rem 0.6rem; gap: 0.4rem 0.6rem; }
+		.game-main .rate-bar-title { display: none; }
 		.empty { font-size: 0.88rem; color: var(--muted); margin: 0; }
 
 		.message { padding: 2rem 0.5rem; text-align: center; color: var(--muted); }
@@ -471,6 +500,7 @@
 				<div class="card-head"><h2 class="card-heading" id="h-playing">Playing</h2><span class="card-note" id="playing-note"></span></div>
 				<div class="game-list" id="playing-list"><p class="empty">Loading…</p></div>
 				<div class="pager hidden" id="playing-pager"></div>
+				<div id="playing-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a game"></div>
 			</section>
 			<section class="card half" aria-labelledby="h-upcoming">
 				<div class="card-head"><h2 class="card-heading" id="h-upcoming">Releasing soon</h2></div>
@@ -479,12 +509,20 @@
 		</div>
 
 		<section class="card" aria-labelledby="h-review">
-			<div class="card-head"><h2 class="card-heading" id="h-review">Review</h2><span class="card-note" id="beaten-note"></span></div>
+			<div class="card-head">
+				<h2 class="card-heading" id="h-review">Review</h2>
+				<div class="view-toggle" role="group" aria-label="Show in Review">
+					<button type="button" class="view-btn active" data-card="review" data-view="beaten" aria-pressed="true">Beaten</button>
+					<button type="button" class="view-btn" data-card="review" data-view="rated" aria-pressed="false">Top rated</button>
+				</div>
+				<span class="card-note" id="beaten-note"></span>
+			</div>
 			<div class="strip-wrap">
 				<button type="button" class="strip-btn" data-strip="beaten-list" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
 				<div class="strip" id="beaten-list"><p class="empty">Loading…</p></div>
 				<button type="button" class="strip-btn" data-strip="beaten-list" data-dir="1" aria-label="Later in the list" disabled>›</button>
 			</div>
+			<div id="review-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a game"></div>
 		</section>
 
 		<div class="row row-even">
@@ -494,9 +532,17 @@
 				<div class="pager hidden" id="want-pager"></div>
 			</section>
 			<section class="card half" aria-labelledby="h-dropped">
-				<div class="card-head"><h2 class="card-heading" id="h-dropped">Did not finish</h2><span class="card-note" id="dropped-note"></span></div>
+				<div class="card-head">
+					<h2 class="card-heading" id="h-dropped">Did not finish</h2>
+					<div class="view-toggle" role="group" aria-label="Order Did not finish">
+						<button type="button" class="view-btn" data-card="dropped" data-view="recent" aria-pressed="false">Recent</button>
+						<button type="button" class="view-btn active" data-card="dropped" data-view="rating" aria-pressed="true">Rating</button>
+					</div>
+					<span class="card-note" id="dropped-note"></span>
+				</div>
 				<div class="game-list" id="dropped-list"><p class="empty">Loading…</p></div>
 				<div class="pager hidden" id="dropped-pager"></div>
+				<div id="dropped-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a game"></div>
 			</section>
 		</div>
 
@@ -504,8 +550,8 @@
 			<div class="card-head">
 				<h2 class="card-heading" id="h-discover">Discover</h2>
 				<div class="view-toggle" role="group" aria-label="Show in Discover">
-					<button type="button" class="view-btn active" data-view="anticipated" aria-pressed="true">Anticipated</button>
-					<button type="button" class="view-btn" data-view="popular" aria-pressed="false">Popular</button>
+					<button type="button" class="view-btn active" data-card="discover" data-view="anticipated" aria-pressed="true">Anticipated</button>
+					<button type="button" class="view-btn" data-card="discover" data-view="popular" aria-pressed="false">Popular</button>
 				</div>
 				<span class="card-note" id="discover-note"></span>
 			</div>
@@ -1501,7 +1547,7 @@
 		const name = String(g.name || '?');
 		return el('span', { class: 'game-cover cover-empty', 'aria-hidden': 'true', text: onTile ? name : name.replace(/^(the|a|an)\s+/i, '').charAt(0).toUpperCase() });
 	}
-	function gameRow(g, actions, extra) {
+	function gameRow(g, actions, extra, more) {
 		const cover = coverEl(g, false);
 		const title = g.url
 			? el('a', { class: 'game-title', href: g.url, target: '_blank', rel: 'noopener', text: g.name })
@@ -1510,6 +1556,7 @@
 		const main = [title, el('span', { class: 'game-meta', text: facts })];
 		const play = [STATUS_DAY[g.status] && Date.parse(g.since) ? `${STATUS_DAY[g.status]} ${shortDay(Date.parse(g.since))}` : '', steamPlayText(g.steam), extra || ''].filter(Boolean).join(' · ');
 		if (play) main.push(el('span', { class: 'game-meta game-play', text: play }));
+		for (const m of more || []) if (m) main.push(m);
 		const kids = [cover, el('div', { class: 'game-main' }, main)];
 		if (actions && actions.length) kids.push(el('div', { class: 'game-actions' }, actions));
 		return el('div', { class: 'game-row' }, kids);
@@ -1733,23 +1780,175 @@
 			['beaten', 'stat-beaten', 'Games you’ve beaten will appear here.'],
 			['dropped', null, 'Games you gave up on will appear here.'],
 		];
+		renderViewButtons();
 		// Beaten this year: by when it moved to Beaten, in Central Time.
 		const thisYear = ctYear(new Date());
 		document.getElementById('stat-beaten-year').textContent = games ? String(games.filter((g) => g.status === 'beaten' && Date.parse(g.since) && ctYear(new Date(Date.parse(g.since))) === thisYear).length) : '—';
 		for (const [status, statId, emptyText] of shelves) {
-			const rows = (games || []).filter((g) => g.status === status);
-			if (status === 'playing') rows.sort((a, b) => playedAt(b) - playedAt(a) || a.name.localeCompare(b.name));
+			const rows = shelfRows(status);
+			if (statId) document.getElementById(statId).textContent = games ? String(games.filter((g) => g.status === status).length) : '—';
 			document.getElementById(`${status}-note`).textContent = games && rows.length ? plural(rows.length, 'game') : '';
-			if (statId) document.getElementById(statId).textContent = games ? String(rows.length) : '—';
 			const waiting = !games ? el('p', { class: `empty${gamesError ? ' error' : ''}`, text: gamesError ? `Couldn't load the list: ${gamesError}` : 'Loading…' }) : null;
-			if (status === 'beaten') fillStrip('beaten-list', games ? rows : [], waiting || el('p', { class: 'empty', text: emptyText }), (g) => [
-				...tileActions(listActions(g, true)),
-				el('span', { class: 'tile-meta', text: Date.parse(g.since) ? ctDayShort(Date.parse(g.since)) : '' }),
+			const rated = status === 'beaten' && cardView.review === 'rated';
+			const empty = waiting || el('p', { class: 'empty', text: rated ? 'No rated games yet. Rate one from its stars.' : emptyText });
+			// Review's tiles: stars, then (a beaten game) ↺ and ×, then the day it
+			// was beaten; on Top rated, any other game says which list it's on.
+			if (status === 'beaten') fillStrip('beaten-list', games ? rows : [], empty, (g) => [
+				starsLine(g, 'review'),
+				...(g.status === 'beaten' ? tileActions(listActions(g, true)) : []),
+				el('span', { class: 'tile-meta', text: g.status !== 'beaten' ? LIST_LABEL[g.status] : Date.parse(g.since) ? ctDayShort(Date.parse(g.since)) : '' }),
 			]);
-			else fillPaged(status, games ? rows : [], (g) => gameRow(g, listActions(g)), waiting || el('p', { class: 'empty', text: emptyText }));
+			else fillPaged(status, games ? rows : [], (g) => gameRow(g, listActions(g), '', RATE_HOME[status] ? [starsLine(g, status, true)] : []), empty);
 		}
+		renderRateBar();
 		renderDiscover(); // a game added to a list leaves Discover
 	}
+
+	// The rows each card shows, in its order.
+	//   Playing: last played first. Want to play: newest first (the server's).
+	//   Review: Beaten (last beaten first) or Top rated (every rated game, any
+	//   list, best first). Did not finish: Recent (last dropped first) or
+	//   Rating (best first, unrated last); the chosen button again reverses.
+	function shelfRows(status) {
+		const rows = (games || []).filter((g) => g.status === status);
+		if (status === 'playing') return rows.sort((a, b) => playedAt(b) - playedAt(a) || a.name.localeCompare(b.name));
+		if (status === 'beaten') return cardView.review === 'rated' ? topRated(games || []) : rows;
+		if (status === 'dropped') return cardView.dropped === 'rating' ? byRating(rows, cardReverse.dropped) : cardReverse.dropped ? rows.reverse() : rows;
+		return rows;
+	}
+
+	// ---- Ratings (gameslist `rate`; myTV's, keep in step) -------------------------------
+	// A whole 1–10 as stars out of five: 9 is "★★★★½".
+	function stars(rating) {
+		if (!(rating >= 1)) return '';
+		return '★'.repeat(Math.floor(rating / 2)) + (rating % 2 ? '½' : '');
+	}
+	// Top rated: every rated game on any list, best first; ties go to the most
+	// recently moved, then by name.
+	function topRated(list) {
+		return list.filter((g) => g.rating >= 1).sort((a, b) => b.rating - a.rating || (b.since || '').localeCompare(a.since || '') || a.name.localeCompare(b.name));
+	}
+	// Best first (worstFirst: worst first), unrated last either way; ties keep
+	// the order they came in. A copy.
+	function byRating(rows, worstFirst) {
+		return rows.map((g, i) => ({ g, i })).sort((a, b) => {
+			const x = a.g.rating || 0, y = b.g.rating || 0;
+			if (!x !== !y) return x ? -1 : 1;
+			return (worstFirst ? x - y : y - x) || a.i - b.i;
+		}).map((x) => x.g);
+	}
+	// The cards with a rating bar, and the rows each holds (Want to play has
+	// none, as myTV's Want to watch).
+	const RATE_HOME = { review: () => shelfRows('beaten'), playing: () => shelfRows('playing'), dropped: () => shelfRows('dropped') };
+	const RATE_BAR_EL = Object.fromEntries(Object.keys(RATE_HOME).map((id) => [id, document.getElementById(`${id}-rate-bar`)]));
+	const RATE_BAR_HOME = Object.fromEntries(Object.keys(RATE_HOME).map((id) => [id, RATE_BAR_EL[id].parentNode]));
+	let rating = null; // the game being rated: { id, card }
+
+	// The stars line. Logged out, a row shows it only when rated (no "unrated"
+	// on every row); a tile always does. Logged in it's a button that opens
+	// (or closes) its card's bar.
+	function starsLine(g, card, inRow) {
+		if (inRow && !g.rating && !isLoggedIn()) return null;
+		const shown = g.rating ? el('span', { class: 'stars', 'aria-label': `${g.rating / 2} stars`, text: stars(g.rating) }) : document.createTextNode(isLoggedIn() ? 'Rate' : 'unrated');
+		if (!isLoggedIn()) return el('span', { class: `tile-meta${inRow ? ' row-stars' : ''}` }, [shown]);
+		const btn = el('button', { type: 'button', class: 'rate-btn tile-meta', title: g.rating ? 'Change your rating' : 'Rate this game', 'aria-label': `Rate ${g.name}`, 'data-rate-id': String(g.igdbId) }, [shown]);
+		btn.addEventListener('click', () => {
+			rating = rating && rating.id === g.igdbId && rating.card === card ? null : { id: g.igdbId, card };
+			renderRateBar();
+			if (rating) RATE_BAR_EL[card].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+		});
+		return btn;
+	}
+	// The bar opens in the card whose stars were clicked. A list card's moves
+	// into the clicked row, after its stars; Review's stays under its strip,
+	// as does a list card's when the row isn't on the page showing. Every
+	// render puts each bar back at its card's foot first (a re-render empties
+	// the row that held one). It closes when the game leaves that card.
+	function renderRateBar() {
+		const g = rating && RATE_HOME[rating.card]().find((x) => x.igdbId === rating.id);
+		for (const id of Object.keys(RATE_HOME)) {
+			const bar = RATE_BAR_EL[id];
+			bar.textContent = '';
+			if (bar.parentNode !== RATE_BAR_HOME[id]) RATE_BAR_HOME[id].appendChild(bar);
+			bar.classList.toggle('hidden', !(g && isLoggedIn() && rating.card === id));
+		}
+		if (!g || !isLoggedIn()) { rating = null; return; }
+		const bar = RATE_BAR_EL[rating.card];
+		const btn = [...RATE_BAR_HOME[rating.card].querySelectorAll('.game-main .rate-btn')].find((b) => b.getAttribute('data-rate-id') === String(g.igdbId));
+		if (btn) btn.after(bar);
+		const busy = listBusy.has(g.igdbId);
+		const current = g.rating || 0;
+		const starsBox = el('span', { class: 'rate-stars' });
+		for (let k = 1; k <= 5; k++) {
+			const star = el('span', { class: `rate-star${current >= 2 * k ? ' full' : current === 2 * k - 1 ? ' half' : ''}`, text: '★' });
+			for (const v of [2 * k - 1, 2 * k]) {
+				const half = el('button', { type: 'button', class: 'rate-half', 'aria-label': `${v / 2} stars`, title: `${v / 2} stars`, 'aria-pressed': String(current === v) });
+				half.disabled = busy;
+				half.addEventListener('click', () => rateGame(g, v));
+				star.appendChild(half);
+			}
+			starsBox.appendChild(star);
+		}
+		const clear = gameBtn('Clear', () => rateGame(g, 0), busy || !current, 'Clear your rating');
+		const done = gameBtn('Done', () => { rating = null; renderRateBar(); }, false);
+		bar.append(el('span', { class: 'rate-bar-title', text: `Rate ${g.name}` }), starsBox, clear, done);
+	}
+	function rateGame(g, value) {
+		writeList(g.igdbId, { action: 'rate', igdbId: g.igdbId, rating: value }, value ? `Rated ${g.name} ${stars(value)}.` : `Cleared your rating of ${g.name}.`);
+	}
+
+	// ---- Card views (myTV's CARD_VIEWS; keep in step) -------------------------------------
+	// Review is Beaten or Top rated; Discover is Anticipated or Popular; Did
+	// not finish is ordered by Recent or Rating (opens on Rating). Each card's
+	// last view is kept in this browser. A card with `orders` sorts rather than
+	// switches lists: clicking its chosen button again reverses the order (↓ as
+	// named, ↑ reversed), kept too. Switching returns a paged card to page one
+	// and closes that card's rating bar.
+	const CARD_VIEWS = {
+		review: { key: 'mygames.reviewView', views: ['beaten', 'rated'] },
+		discover: { key: 'mygames.discoverView', views: ['anticipated', 'popular'] },
+		dropped: { key: 'mygames.droppedView', views: ['recent', 'rating'], start: 'rating', orders: { recent: ['Most recent first', 'Oldest first'], rating: ['Best first', 'Worst first'] } },
+	};
+	const cardView = {}, cardReverse = {};
+	for (const [card, { key, views, start, orders }] of Object.entries(CARD_VIEWS)) {
+		cardView[card] = start || views[0];
+		cardReverse[card] = false;
+		try {
+			const saved = localStorage.getItem(key); if (views.includes(saved)) cardView[card] = saved;
+			if (orders) cardReverse[card] = localStorage.getItem(`${key}:reverse`) === '1';
+		} catch (e) { /* opens on the first view */ }
+	}
+	function setCardView(card, view) {
+		const def = CARD_VIEWS[card];
+		if (!def.views.includes(view) || (view === cardView[card] && !def.orders)) return;
+		cardReverse[card] = view === cardView[card] ? !cardReverse[card] : false;
+		cardView[card] = view;
+		try {
+			localStorage.setItem(def.key, view);
+			if (def.orders) localStorage.setItem(`${def.key}:reverse`, cardReverse[card] ? '1' : '0');
+		} catch (e) { /* the view still switches */ }
+		if (rating && rating.card === card) rating = null;
+		if (card in listPage) listPage[card] = 0;
+		renderLists();
+	}
+	function renderViewButtons() {
+		document.querySelectorAll('.view-btn[data-card]').forEach((btn) => {
+			const card = btn.getAttribute('data-card'), view = btn.getAttribute('data-view');
+			const on = view === cardView[card];
+			btn.classList.toggle('active', on);
+			btn.setAttribute('aria-pressed', String(on));
+			const orders = CARD_VIEWS[card].orders;
+			if (!orders) return;
+			const rev = on && cardReverse[card];
+			btn.classList.toggle('reversible', on);
+			btn.textContent = on ? `${btn.dataset.label} ${rev ? '↑' : '↓'}` : btn.dataset.label;
+			btn.title = on ? `${orders[view][rev ? 1 : 0]}. Click for ${orders[view][rev ? 0 : 1].toLowerCase()}.` : orders[view][0];
+		});
+	}
+	document.querySelectorAll('.view-btn[data-card]').forEach((btn) => {
+		btn.dataset.label = btn.textContent;
+		btn.addEventListener('click', () => setCardView(btn.getAttribute('data-card'), btn.getAttribute('data-view')));
+	});
 
 	// ---- Discover (gamesdiscover) ---------------------------------------------------
 	// IGDB's Anticipated (unreleased, most followed) and Popular (most visited
@@ -1761,10 +1960,8 @@
 	let discoverError = '';
 	let discoverIgnored = new Set();
 	const discoverBusy = new Set();
-	const DISCOVER_VIEW_KEY = 'mygames.discoverView';
 	const DISCOVER_NAMES = { anticipated: 'Anticipated', popular: 'Popular' };
-	let discoverView = 'anticipated';
-	try { if (DISCOVER_NAMES[localStorage.getItem(DISCOVER_VIEW_KEY)]) discoverView = localStorage.getItem(DISCOVER_VIEW_KEY); } catch (e) { /* default view */ }
+	const discoverView = () => cardView.discover;
 
 	async function loadDiscover() {
 		try {
@@ -1836,31 +2033,20 @@
 	function renderDiscover() {
 		const note = document.getElementById('discover-note');
 		if (!note) return;
-		document.querySelectorAll('.view-btn[data-view]').forEach((b) => {
-			const on = b.dataset.view === discoverView;
-			b.classList.toggle('active', on);
-			b.setAttribute('aria-pressed', String(on));
-		});
 		let rows = [];
 		let empty;
 		if (!discover) empty = el('p', { class: `empty${discoverError ? ' error' : ''}`, text: discoverError ? `Couldn't load Discover: ${discoverError}` : 'Loading…' });
-		else if (!Array.isArray(discover[discoverView])) empty = el('p', { class: 'empty error', text: `Couldn't load IGDB's ${DISCOVER_NAMES[discoverView]} list${discover.errors && discover.errors[discoverView] ? `: ${discover.errors[discoverView]}` : '.'}` });
+		else if (!Array.isArray(discover[discoverView()])) empty = el('p', { class: 'empty error', text: `Couldn't load IGDB's ${DISCOVER_NAMES[discoverView()]} list${discover.errors && discover.errors[discoverView()] ? `: ${discover.errors[discoverView()]}` : '.'}` });
 		else {
-			rows = discoverRows(discoverView);
-			empty = el('p', { class: 'empty', text: `Nothing new on IGDB's ${DISCOVER_NAMES[discoverView]} list for your platforms.` });
+			rows = discoverRows(discoverView());
+			empty = el('p', { class: 'empty', text: `Nothing new on IGDB's ${DISCOVER_NAMES[discoverView()]} list for your platforms.` });
 		}
 		fillStrip('discover-list', rows, empty, (g) => [
 			...tileActions(discoverActions(g)),
-			el('span', { class: 'tile-meta', text: discoverView === 'anticipated' ? releaseDay(g.released) : (g.year ? String(g.year) : '') }),
+			el('span', { class: 'tile-meta', text: discoverView() === 'anticipated' ? releaseDay(g.released) : (g.year ? String(g.year) : '') }),
 		]);
 		note.textContent = rows.length ? plural(rows.length, 'game') : '';
 	}
-	document.querySelectorAll('.view-btn[data-view]').forEach((b) => b.addEventListener('click', () => {
-		if (b.dataset.view === discoverView) return;
-		discoverView = b.dataset.view;
-		try { localStorage.setItem(DISCOVER_VIEW_KEY, discoverView); } catch (e) { /* this visit only */ }
-		renderDiscover();
-	}));
 
 	function renderSearch() {
 		const card = document.getElementById('search-card');

@@ -74,7 +74,29 @@ export function validateListWrite(body) {
     if (!isIgdbId(b.igdbId)) return { error: 'igdbId must be a positive whole number.' };
     return { value: { action: 'remove', igdbId: b.igdbId } };
   }
-  return { error: 'action must be "set" or "remove".' };
+  if (b.action === 'rate') {
+    if (!isIgdbId(b.igdbId)) return { error: 'igdbId must be a positive whole number.' };
+    if (!Number.isInteger(b.rating) || b.rating < 0 || b.rating > 10) return { error: 'rating must be a whole number from 0 (clear) to 10.' };
+    return { value: { action: 'rate', igdbId: b.igdbId, rating: b.rating } };
+  }
+  return { error: 'action must be "set", "remove" or "rate".' };
+}
+
+// ---- Ratings ----------------------------------------------------------------------
+// The manager's own, as myTV's: a whole 1–10 (half stars out of five), 0
+// clears. IGDB keeps no user's rating through its API, so they are ours: one
+// hash `games:ratings`, a field per IGDB id ({ rating, at }), one HSET or
+// HDEL a change. Kept apart from `games:list` so a move, the Steam import's
+// rewrite of an entry, or a × and a later re-add never loses one; joined onto
+// every list answer (withRatings), never stored on an entry. Only a game on
+// a list can be rated (fam.js checks), since only those are shown.
+export const GAMES_RATINGS_KEY = 'games:ratings';
+export function withRatings(games, ratings) {
+  const r = ratings && typeof ratings === 'object' ? ratings : {};
+  return games.map((g) => {
+    const v = r[String(g.igdbId)] && r[String(g.igdbId)].rating;
+    return Number.isInteger(v) && v >= 1 && v <= 10 ? { ...g, rating: v } : g;
+  });
 }
 
 // The entry a `set` stores, given what is stored now (or nothing). Moving to
