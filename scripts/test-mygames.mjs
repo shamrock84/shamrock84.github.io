@@ -1110,29 +1110,40 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.ok(/setStatus\('Platforms saved\.', 'ok'\);\s*loadDiscover\(\);/.test(html), 'saving the platforms reloads Discover');
   assert.ok(/function discoverActions\(g\) \{\s*if \(!isLoggedIn\(\) \|\| !games\) return \[\];/.test(html), 'logged out: no buttons');
 
-  // myTV's layout: five rows a page with ‹ 1–5 of 20 ›; Review and Discover as strips.
+  // myTV's layout: five rows a page with ‹ 1–5 of 20 ›; Review, Want to play and Discover as strips.
   const fp = pick('fillPaged');
   const made = [];
   const node = (tag, a = {}, kids = []) => ({ tag, ...a, kids, disabled: false, children: kids, textContent: '', append(...k) { this.kids.push(...k); }, appendChild(k) { this.kids.push(k); }, addEventListener(t, f) { this.click = f; }, classList: { hidden: false, toggle(c, on) { this.hidden = on; } } });
-  const boxes = { 'want-list': node('div'), 'want-pager': node('div') };
-  const pc = { PAGE_SIZE: 5, listPage: { want: 0 }, el: node, document: { getElementById: (id) => boxes[id] }, renderLists: () => {} };
+  const boxes = { 'playing-list': node('div'), 'playing-pager': node('div') };
+  const pc = { PAGE_SIZE: 5, listPage: { playing: 0 }, el: node, document: { getElementById: (id) => boxes[id] }, renderLists: () => {} };
   runInNewContext(`${fp}\nthis.fillPaged = fillPaged;`, pc);
   const rows = Array.from({ length: 12 }, (_, i) => i + 1);
-  const page = () => { boxes['want-list'].kids = []; boxes['want-pager'].kids = []; pc.fillPaged('want', rows, (r) => r, 'EMPTY'); return [boxes['want-list'].kids, boxes['want-pager'].kids[1] && boxes['want-pager'].kids[1].text]; };
+  const page = () => { boxes['playing-list'].kids = []; boxes['playing-pager'].kids = []; pc.fillPaged('playing', rows, (r) => r, 'EMPTY'); return [boxes['playing-list'].kids, boxes['playing-pager'].kids[1] && boxes['playing-pager'].kids[1].text]; };
   assert.deepEqual(JSON.parse(JSON.stringify(page())), [[1, 2, 3, 4, 5], '1–5 of 12']);
-  pc.listPage.want = 2;
+  pc.listPage.playing = 2;
   assert.deepEqual(JSON.parse(JSON.stringify(page())), [[11, 12], '11–12 of 12']);
-  pc.listPage.want = 9;
+  pc.listPage.playing = 9;
   assert.deepEqual(JSON.parse(JSON.stringify(page())), [[11, 12], '11–12 of 12'], 'past the end (after a move): the last page');
-  assert.ok(boxes['want-pager'].kids[2].disabled && !boxes['want-pager'].kids[0].disabled, 'the arrows grey out at the ends');
-  boxes['want-list'].kids = []; boxes['want-pager'].kids = [];
-  pc.fillPaged('want', [1, 2], (r) => r, 'EMPTY');
-  assert.ok(boxes['want-pager'].classList.hidden, 'one page: no pager');
-  boxes['want-list'].kids = [];
-  pc.fillPaged('want', [], (r) => r, 'EMPTY');
-  assert.deepEqual(boxes['want-list'].kids, ['EMPTY']);
-  for (const id of ['playing-pager', 'want-pager', 'dropped-pager']) assert.ok(html.includes(`id="${id}"`), id);
-  for (const id of ['beaten-list', 'discover-list']) assert.ok(html.includes(`<div class="strip" id="${id}">`) && html.includes(`data-strip="${id}" data-dir="1"`), `${id} is a strip with arrows`);
+  assert.ok(boxes['playing-pager'].kids[2].disabled && !boxes['playing-pager'].kids[0].disabled, 'the arrows grey out at the ends');
+  boxes['playing-list'].kids = []; boxes['playing-pager'].kids = [];
+  pc.fillPaged('playing', [1, 2], (r) => r, 'EMPTY');
+  assert.ok(boxes['playing-pager'].classList.hidden, 'one page: no pager');
+  boxes['playing-list'].kids = [];
+  pc.fillPaged('playing', [], (r) => r, 'EMPTY');
+  assert.deepEqual(boxes['playing-list'].kids, ['EMPTY']);
+  for (const id of ['playing-pager', 'dropped-pager']) assert.ok(html.includes(`id="${id}"`), id);
+  for (const id of ['beaten-list', 'want-list', 'discover-list']) assert.ok(html.includes(`<div class="strip" id="${id}">`) && html.includes(`data-strip="${id}" data-dir="1"`), `${id} is a strip with arrows`);
+  assert.ok(!html.includes('want-pager') && !html.includes('h-upcoming') && !html.includes('Releasing soon</h2>'), 'Releasing soon is gone; Want to play has no pager');
+  assert.ok(html.indexOf('id="h-playing"') < html.indexOf('id="h-dropped"') && html.indexOf('id="h-dropped"') < html.indexOf('id="h-review"'), 'Did not finish sits beside Playing, above Review');
+  assert.ok(/fillStrip\('want-list'/.test(html) && /g\.status === 'want'\s*\? el\('button', \{ type: 'button', class: 'tile-btn', text: '▶/.test(html), "Want to play's tiles start with ▶");
+  {
+    const wc = { releaseDay: runInNewContext(`${pick('releaseDay')}\nreleaseDay`, {}) };
+    const wantWhen = runInNewContext(`${pick('wantWhen')}\nwantWhen`, wc);
+    assert.equal(wantWhen({ released: null }), 'TBA');
+    assert.equal(wantWhen({ released: '2099-03-05', year: 2099 }), 'Out 03/05/99');
+    assert.equal(wantWhen({ released: '2099-12-31', year: 2099 }), 'Out 2099', 'a year-only date shows the year');
+    assert.equal(wantWhen({ released: '2023-02-10', year: 2023 }), '2023', 'out: the year');
+  }
   assert.ok(html.includes('const PAGE_SIZE = 5;'), 'five a page, as myTV');
   // A missing or dead cover becomes a lettered tile.
   const ce = pick('coverEl');
