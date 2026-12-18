@@ -45,14 +45,16 @@
 // | { action: 'rate', igdbId, rating } (0–10, 0 clears; `games:ratings`) is
 // login-gated, and every answer is the whole list, { games }, each game with
 // its rating.
-// `resource=gamesrefresh` (POST) is the Steam import (api/_lib/steamimport.mjs;
-// STEAM_API_KEY and STEAM_ID Vercel variables): cron-job.org's call with
+// `resource=gamesrefresh` (POST) is the Steam and PlayStation import
+// (api/_lib/steamimport.mjs, psnimport.mjs; STEAM_API_KEY, STEAM_ID and
+// PSN_NPSSO Vercel variables): cron-job.org's call with
 // GAMETIME_CHECK_SECRET as a Bearer header, or the Admin tab's button with a
 // login; { action: 'status' } (login) reads the last run's outcome instead.
 // `resource=gamessettings` is the Admin tab's Platforms card
 // (api/_lib/gamesettings.mjs): GET public → { settings, choices }, POST
-// { settings } login-gated, replacing the document whole. Its steamImport
-// switch turns gamesrefresh into a no-op that says so.
+// { settings } login-gated, replacing the document whole. Its steamImport and
+// psnImport switches leave that source out of gamesrefresh (both off: a
+// no-op that says so).
 // `resource=gamesdiscover` is the Discover card (api/_lib/gamesdiscover.mjs):
 // GET public → { anticipated, popular, at, errors, ignored }, IGDB's lists
 // for the ticked platforms, cached 6 hours; POST { action: 'ignore' |
@@ -135,7 +137,8 @@ import { validateGameSearch, searchGames, igdbStore, steamMatches, gamesByIds } 
 import { GAMES_LIST_KEY, GAMES_RATINGS_KEY, validateListWrite, validateGame, listEntry, importEntry, listGames, withRatings } from './_lib/gamelist.mjs';
 import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, readSettings, validateSettings, chosenPlatformIds } from './_lib/gamesettings.mjs';
 import { DISCOVER_CACHE_KEY, DISCOVER_IGNORED_KEY, discoverKey, discoverFresh, buildDiscover, ignoredIds, validateDiscoverWrite } from './_lib/gamesdiscover.mjs';
-import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, validSteamId, readSteam, appIdsToMatch, planSteamImport, libraryDoc, withSteamPlay } from './_lib/steamimport.mjs';
+import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, validSteamId, readSteam, appIdsToMatch, planImport, steamPlays, libraryDoc, withSteamPlay } from './_lib/steamimport.mjs';
+import { PSN_MATCH_KEY, PSN_LIBRARY_KEY, readPsn, keysToMatch, psnMatches, psnPlays, psnLibraryDoc, withPsnPlay } from './_lib/psnimport.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
@@ -660,18 +663,26 @@ async function handleGamesList(req, res) {
     }
     const [hash, ratings] = await storeHashGetAll(store, [GAMES_LIST_KEY, GAMES_RATINGS_KEY]);
     // Play time rides along; without it the lists still come back.
-    const library = await storeGet(store, STEAM_LIBRARY_KEY).catch(() => null);
     res.setHeader('Cache-Control', 'no-store');
-    res.status(200).json({ games: withRatings(withSteamPlay(listGames(hash), library), ratings) });
+    res.status(200).json({ games: withRatings(await withPlay(store, listGames(hash)), ratings) });
   } catch (err) {
     res.status(502).json({ error: `${write ? 'Couldn\'t save' : 'Couldn\'t read'} the games list: ${err.message}` });
   }
 }
 
-// The Steam import (api/_lib/steamimport.mjs has the rules). One run at a time
-// (a 2-minute claim); a failed run changes no list and says why in the status
-// the Admin tab reads. Order matters: Steam and IGDB are read, and every
-// failure is raised, before the first list write.
+// Steam's and PlayStation's play time on each game that has it, from the
+// libraries the last import wrote. Without them the lists still come back.
+async function withPlay(store, games) {
+  const [steamLib, psnLib] = await Promise.all([STEAM_LIBRARY_KEY, PSN_LIBRARY_KEY].map((k) => storeGet(store, k).catch(() => null)));
+  return withPsnPlay(withSteamPlay(games, steamLib), psnLib);
+}
+
+// The import (api/_lib/steamimport.mjs has the rules, psnimport.mjs the
+// PlayStation side). One run at a time (a 2-minute claim, still under the
+// Steam-era key). Each source is read on its own: one that fails (or is
+// switched off) is frozen, its entries left alone, and the other still runs;
+// both failing changes nothing. Every read, IGDB's included, comes before the
+// first list write.
 async function handleGamesRefresh(req, res, fetchFn) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'gamesrefresh is POST only.' });
@@ -693,10 +704,11 @@ async function handleGamesRefresh(req, res, fetchFn) {
       res.setHeader('Cache-Control', 'no-store');
       res.status(200).json({ status: await storeGet(store, STEAM_STATUS_KEY) });
     } catch (err) {
-      res.status(502).json({ error: `Couldn't read the Steam status: ${err.message}` });
+      res.status(502).json({ error: `Couldn't read the import status: ${err.message}` });
     }
     return;
   }
+  const by = byCron ? 'schedule' : 'admin';
   // Switched off on the Platforms card: nothing is read or changed, and the
   // status says why (the schedule keeps calling; that's harmless).
   let settings;
@@ -706,29 +718,23 @@ async function handleGamesRefresh(req, res, fetchFn) {
     res.status(502).json({ error: `Couldn't reach the store: ${err.message}` });
     return;
   }
-  if (!settings.steamImport) {
-    const status = { at: new Date().toISOString(), ok: true, off: true, by: byCron ? 'schedule' : 'admin' };
+  if (!settings.steamImport && !settings.psnImport) {
+    const status = { at: new Date().toISOString(), ok: true, off: true, by };
     await storeSet(store, STEAM_STATUS_KEY, status).catch(() => {});
-    res.status(200).json({ status, skipped: 'The Steam import is switched off on the Admin tab.' });
+    res.status(200).json({ status, skipped: 'The Steam and PlayStation imports are both switched off on the Admin tab.' });
     return;
   }
-  const key = (process.env.STEAM_API_KEY || '').trim();
-  const steamId = (process.env.STEAM_ID || '').trim();
   const clientId = (process.env.TWITCH_CLIENT_ID || '').trim();
   const clientSecret = (process.env.TWITCH_CLIENT_SECRET || '').trim();
-  if (!key || !validSteamId(steamId)) {
-    res.status(503).json({ error: 'STEAM_API_KEY and STEAM_ID (the 17-digit SteamID64) must both be set in Vercel.' });
-    return;
-  }
   if (!clientId || !clientSecret) {
-    res.status(503).json({ error: 'TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET are not both configured on this deployment (IGDB matches the Steam games).' });
+    res.status(503).json({ error: 'TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET are not both configured on this deployment (IGDB matches the imported games).' });
     return;
   }
   let claimed = false;
   try {
     const claim = await storeClaim(store, STEAM_LOCK_KEY, 120);
     if (!claim.claimed) {
-      res.status(409).json({ error: `A Steam import is already running; try again in ${Math.ceil(claim.remainingMs / 1000)}s.` });
+      res.status(409).json({ error: `An import is already running; try again in ${Math.ceil(claim.remainingMs / 1000)}s.` });
       return;
     }
     claimed = true;
@@ -737,23 +743,84 @@ async function handleGamesRefresh(req, res, fetchFn) {
     return;
   }
   const now = new Date();
+  const at = now.toISOString();
+  const failed = (label, err) => ({ ok: false, error: err.status ? err.message : `Couldn't read ${label}: ${err.message}`, code: err.status || 502 });
   try {
     const igdb = { clientId, clientSecret, store: igdbStore(store) };
-    const steam = await readSteam({ key, steamId }, fetchFn);
-    const [matchHash, list, dismissedHash] = await storeHashGetAll(store, [STEAM_MATCH_KEY, GAMES_LIST_KEY, GAMES_DISMISSED_KEY]);
-    const ask = appIdsToMatch([...steam.owned, ...steam.wishlist].map((g) => g.appid), matchHash, now.getTime());
-    const found = ask.length ? await steamMatches(igdb, ask, fetchFn) : new Map();
-    const newMatches = Object.fromEntries(ask.map((id) => [String(id), { igdbId: found.has(id) ? found.get(id) : null, at: now.toISOString() }]));
-    const match = new Map();
-    for (const [id, m] of Object.entries({ ...matchHash, ...newMatches })) if (m && Number.isSafeInteger(m.igdbId)) match.set(Number(id), m.igdbId);
+    const [steamMatchHash, psnMatchHash, list, dismissedHash] = await storeHashGetAll(store, [STEAM_MATCH_KEY, PSN_MATCH_KEY, GAMES_LIST_KEY, GAMES_DISMISSED_KEY]);
+    const frozen = new Set();
+    const report = {};
+
+    // Steam.
+    let steam = null;
+    let steamNew = {};
+    const steamMatch = new Map();
+    if (!settings.steamImport) { frozen.add('steam'); report.steam = { off: true }; }
+    else {
+      try {
+        const key = (process.env.STEAM_API_KEY || '').trim();
+        const steamId = (process.env.STEAM_ID || '').trim();
+        if (!key || !validSteamId(steamId)) throw Object.assign(new Error('STEAM_API_KEY and STEAM_ID (the 17-digit SteamID64) must both be set in Vercel.'), { status: 503 });
+        steam = await readSteam({ key, steamId }, fetchFn);
+        const ask = appIdsToMatch([...steam.owned, ...steam.wishlist].map((g) => g.appid), steamMatchHash, now.getTime());
+        const found = ask.length ? await steamMatches(igdb, ask, fetchFn) : new Map();
+        steamNew = Object.fromEntries(ask.map((id) => [String(id), { igdbId: found.has(id) ? found.get(id) : null, at }]));
+        for (const [id, m] of Object.entries({ ...steamMatchHash, ...steamNew })) if (m && Number.isSafeInteger(m.igdbId)) steamMatch.set(Number(id), m.igdbId);
+        report.steam = { ok: true, owned: steam.owned.length, wishlist: steam.wishlist.length, matched: [...steam.owned, ...steam.wishlist].filter((g) => steamMatch.has(g.appid)).length };
+      } catch (err) {
+        steam = null;
+        frozen.add('steam');
+        report.steam = failed('Steam', err);
+      }
+    }
+
+    // PlayStation.
+    let played = null;
+    let psnNew = {};
+    const psnMatch = new Map();
+    if (!settings.psnImport) { frozen.add('psn'); report.psn = { off: true }; }
+    else {
+      try {
+        const npsso = (process.env.PSN_NPSSO || '').trim();
+        if (!npsso) throw Object.assign(new Error('PSN_NPSSO is not set in Vercel (the same value as the GitHub secret).'), { status: 503 });
+        played = await readPsn(npsso, fetchFn);
+        const ask = keysToMatch(played, psnMatchHash, now.getTime());
+        const { found, looked } = ask.length ? await psnMatches(igdb, ask, fetchFn) : { found: new Map(), looked: new Set() };
+        psnNew = Object.fromEntries(ask.filter((g) => found.has(g.key) || looked.has(g.key)).map((g) => [g.key, found.has(g.key) ? { igdbId: found.get(g.key).igdbId, by: found.get(g.key).by, at } : { igdbId: null, at }]));
+        for (const [k, m] of Object.entries({ ...psnMatchHash, ...psnNew })) if (m && Number.isSafeInteger(m.igdbId)) psnMatch.set(k, m.igdbId);
+        report.psn = { ok: true, played: played.length, matched: played.filter((g) => psnMatch.has(g.key)).length, waiting: ask.length - Object.keys(psnNew).length };
+      } catch (err) {
+        played = null;
+        frozen.add('psn');
+        report.psn = failed('PlayStation', err);
+      }
+    }
+
+    // Neither read: nothing changes, and the status says why.
+    if (!steam && !played) {
+      const errs = [['Steam', report.steam], ['PlayStation', report.psn]].filter(([, r]) => r && r.ok === false);
+      throw Object.assign(new Error(errs.map(([l, r]) => (errs.length > 1 ? `${l}: ${r.error}` : r.error)).join(' ')), { status: errs.length ? errs[0][1].code : 502 });
+    }
+
     const dismissed = new Set(Object.keys(dismissedHash).map(Number));
-    const plan = planSteamImport({ owned: steam.owned, wishlist: steam.wishlist, match, list, dismissed, now: now.getTime() });
+    const plan = planImport({
+      plays: [...(steam ? steamPlays(steam.owned, steamMatch) : []), ...(played ? psnPlays(played, psnMatch) : [])],
+      wishlist: steam ? steam.wishlist.map((w) => ({ igdbId: steamMatch.get(w.appid), ref: w.appid })) : [],
+      ownedIds: new Set(steam ? steam.owned.map((g) => steamMatch.get(g.appid)).filter(Number.isSafeInteger) : []),
+      list, dismissed, frozen, now: now.getTime(),
+    });
     const details = plan.add.length ? await gamesByIds(igdb, plan.add.map((a) => a.igdbId), fetchFn) : [];
     const byId = new Map(details.map((g) => [g.igdbId, g]));
 
     // Reads done; now the writes.
-    await storeHashSetMany(store, STEAM_MATCH_KEY, newMatches);
-    await storeSet(store, STEAM_LIBRARY_KEY, libraryDoc(steam.owned, match, now.getTime()));
+    if (steam) {
+      await storeHashSetMany(store, STEAM_MATCH_KEY, steamNew);
+      await storeSet(store, STEAM_LIBRARY_KEY, libraryDoc(steam.owned, steamMatch, now.getTime()));
+    }
+    if (played) {
+      await storeHashSetMany(store, PSN_MATCH_KEY, psnNew);
+      await storeSet(store, PSN_LIBRARY_KEY, psnLibraryDoc(played, psnMatch, now.getTime()));
+    }
     const done = { added: [], moved: [], removed: [], skipped: [] };
     for (const a of plan.add) {
       // An odd cover or link from IGDB costs the game its picture or link, never its place.
@@ -761,25 +828,26 @@ async function handleGamesRefresh(req, res, fetchFn) {
       const value = validateGame(hit).value || (hit && validateGame({ ...hit, cover: null, url: null }).value);
       if (!value) { done.skipped.push(a.igdbId); continue; }
       // HSETNX: a game placed by hand meanwhile wins.
-      if (await storeHashSetNew(store, GAMES_LIST_KEY, String(a.igdbId), importEntry(value, a.status, a.steamAppId, now))) done.added.push(`${value.name} (${a.status === 'playing' ? 'Playing' : 'Wishlist'})`);
+      if (await storeHashSetNew(store, GAMES_LIST_KEY, String(a.igdbId), importEntry(value, a.status, a.ref, now, a.source))) done.added.push(`${value.name} (${a.status === 'playing' ? 'Playing' : 'Wishlist'})`);
     }
     for (const id of plan.move) {
       const e = list[String(id)];
-      await storeHashSet(store, GAMES_LIST_KEY, String(id), { ...e, status: 'playing', since: now.toISOString() });
+      await storeHashSet(store, GAMES_LIST_KEY, String(id), { ...e, status: 'playing', since: at });
       done.moved.push(e.name);
     }
     for (const id of plan.remove) {
       await storeHashDelete(store, GAMES_LIST_KEY, String(id));
       done.removed.push(list[String(id)].name);
     }
-    const status = { at: now.toISOString(), ok: true, by: byCron ? 'schedule' : 'admin', owned: steam.owned.length, wishlist: steam.wishlist.length, matched: [...steam.owned, ...steam.wishlist].filter((g) => match.has(g.appid)).length, fallback: plan.fallback, ...done };
+    for (const r of Object.values(report)) delete r.code;
+    const status = { at, ok: true, by, fallback: plan.fallback, ...done, steam: report.steam, psn: report.psn };
     await storeSet(store, STEAM_STATUS_KEY, status);
     const [after, ratings] = await storeHashGetAll(store, [GAMES_LIST_KEY, GAMES_RATINGS_KEY]);
     res.setHeader('Cache-Control', 'no-store');
-    res.status(200).json({ status, games: withRatings(withSteamPlay(listGames(after), libraryDoc(steam.owned, match, now.getTime())), ratings) });
+    res.status(200).json({ status, games: withRatings(await withPlay(store, listGames(after)), ratings) });
   } catch (err) {
-    const message = err.status ? err.message : `Couldn't finish the Steam import: ${err.message}`;
-    await storeSet(store, STEAM_STATUS_KEY, { at: now.toISOString(), ok: false, by: byCron ? 'schedule' : 'admin', error: message }).catch(() => {});
+    const message = err.status ? err.message : `Couldn't finish the import: ${err.message}`;
+    await storeSet(store, STEAM_STATUS_KEY, { at, ok: false, by, error: message }).catch(() => {});
     res.status(err.status || 502).json({ error: message });
   } finally {
     if (claimed) await storeRelease(store, STEAM_LOCK_KEY).catch(() => {});

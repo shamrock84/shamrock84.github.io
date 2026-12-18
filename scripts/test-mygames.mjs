@@ -28,6 +28,8 @@ import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, G
 import { steamMatches, gamesByIds } from '../api/_lib/igdb.mjs';
 import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, defaultSettings, readSettings, validateSettings, chosenPlatformIds } from '../api/_lib/gamesettings.mjs';
 import { anticipatedQuery, anticipatedGames, popularGames, popularEnough, DISCOVER_SHOW, POPULAR_TYPE, EROTIC_THEME, igdbQuery } from '../api/_lib/igdb.mjs';
+import { PSN_MATCH_KEY, PSN_LIBRARY_KEY, PSN_STORE_SOURCE, NAME_LOOKUPS_PER_RUN, durationMinutes, groupTitles, cleanName, keysToMatch, psnMatches, psnPlays, psnLibraryDoc, withPsnPlay } from '../api/_lib/psnimport.mjs';
+import { planImport, playingIds } from '../api/_lib/steamimport.mjs';
 import { DISCOVER_CACHE_KEY, DISCOVER_IGNORED_KEY, DISCOVER_MAX_AGE_MS, discoverKey, discoverFresh, buildDiscover, ignoredIds, validateDiscoverWrite } from '../api/_lib/gamesdiscover.mjs';
 
 const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
@@ -672,16 +674,17 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     assert.equal((await call({}, 'bogus')).code, 401);
     process.env.GAMETIME_CHECK_SECRET = 'cron-secret';
     assert.equal((await call({}, 'wrong-secret')).code, 401);
-    assert.equal((await call({}, 'cron-secret')).code, 503, 'the schedule gets in; Steam is not configured yet');
-    process.env.STEAM_API_KEY = 'K';
-    process.env.STEAM_ID = 'not-an-id';
-    assert.match((await call({}, good)).body.error, /STEAM_ID/);
-    process.env.STEAM_ID = '76561197960287930';
-    assert.match((await call({}, good)).body.error, /TWITCH_CLIENT_ID/);
+    assert.match((await call({}, 'cron-secret')).body.error, /TWITCH_CLIENT_ID/, 'the schedule gets in; IGDB is not configured yet');
     process.env.TWITCH_CLIENT_ID = 'cid';
     process.env.TWITCH_CLIENT_SECRET = 'sec';
+    process.env.STEAM_API_KEY = 'K';
+    process.env.STEAM_ID = 'not-an-id';
+    const neither = await call({}, good);
+    assert.equal(neither.code, 503, 'neither source configured: nothing runs');
+    assert.match(neither.body.error, /Steam: .*STEAM_ID.* PlayStation: .*PSN_NPSSO/);
+    process.env.STEAM_ID = '76561197960287930';
     assert.equal(steamCalls + igdbCalls, 0, 'nothing went out before the checks passed');
-    assert.deepEqual((await call({ action: 'status' }, good)).body, { status: null }, 'status before any run');
+    assert.equal((await call({ action: 'status' }, good)).body.status.ok, false, 'the refused run is recorded');
 
     // A hand-placed game and a dismissed one already in the store.
     hash(GAMES_LIST_KEY).set('102', JSON.stringify({ igdbId: 102, name: 'Mine', status: 'want' }));
@@ -697,7 +700,10 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     assert.ok(!list[103] && !list[104], 'never played, and dismissed: not listed');
     assert.deepEqual(first.body.status.added, ['Game 101 (Playing)']);
     assert.equal(first.body.status.by, 'schedule');
-    assert.equal(first.body.status.matched, 3, 'app ids 1, 2 and 4 matched, 3 not');
+    assert.equal(first.body.status.steam.matched, 3, 'app ids 1, 2 and 4 matched, 3 not');
+    assert.equal(first.body.status.psn.ok, false, 'no PSN_NPSSO: PlayStation is frozen, Steam still runs');
+    assert.match(first.body.status.psn.error, /PSN_NPSSO/);
+    assert.ok(!('code' in first.body.status.psn), 'the internal HTTP code stays out of the status');
     assert.deepEqual(first.body.games.map((x) => x.igdbId).sort(), [101, 102]);
     assert.equal(first.body.games.find((x) => x.igdbId === 101).steam.minutes, 600, 'the run answers with play time');
     const pub = await (async () => { const res = { code: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } }; await handler({ method: 'GET', query: { resource: 'gameslist' }, body: {}, headers: {} }, res); return res; })();
@@ -758,7 +764,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     assert.ok(kv.has(STEAM_LOCK_KEY), "another run's lock is left alone");
     kv.delete(STEAM_LOCK_KEY);
     // Switched off on the Platforms card: nothing read, nothing changed, and said so.
-    kv.set(GAMES_SETTINGS_KEY, JSON.stringify({ platforms: {}, steamImport: false }));
+    kv.set(GAMES_SETTINGS_KEY, JSON.stringify({ platforms: {}, steamImport: false, psnImport: false }));
     steamCalls = 0; igdbCalls = 0;
     const listBefore = JSON.stringify(hget(GAMES_LIST_KEY));
     const off = await call({}, 'cron-secret');
@@ -780,22 +786,262 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   }
 }
 
+// ---- PlayStation import: the pure parts (api/_lib/psnimport.mjs, planImport) ----------
+{
+  assert.equal(durationMinutes('PT169H6M32S'), 10147);
+  assert.equal(durationMinutes('P1DT2H'), 1560);
+  assert.equal(durationMinutes('PT0S'), 0);
+  for (const bad of [null, '', 'P', 'PT', '169h', 'PT1H2X']) assert.equal(durationMinutes(bad), null, String(bad));
+
+  const g = groupTitles([
+    { titleId: 'PPSA01_00', name: 'Game PS5', concept: { id: 10 }, playDuration: 'PT2H', lastPlayedDateTime: '2026-12-10T00:00:00Z' },
+    { titleId: 'CUSA01_00', name: 'Game PS4', concept: { id: 10 }, playDuration: 'PT1H', lastPlayedDateTime: '2025-01-01T00:00:00Z' },
+    { titleId: 'CUSA02_00', name: 'No concept', playDuration: 'PT30M', lastPlayedDateTime: '2026-12-15T00:00:00Z' },
+    { titleId: 'CUSA03_00', concept: { id: 11 }, playDuration: 'PT1H' },
+    null,
+  ]);
+  assert.deepEqual(g, [
+    { key: 't:CUSA02_00', conceptId: null, name: 'No concept', minutes: 30, lastPlayed: Date.parse('2026-12-15T00:00:00Z') / 1000 },
+    { key: '10', conceptId: 10, name: 'Game PS5', minutes: 180, lastPlayed: Date.parse('2026-12-10T00:00:00Z') / 1000 },
+  ], 'one game per concept, minutes added, the latest play and its name; nameless dropped; newest first');
+
+  assert.equal(cleanName('Grounded PS4® & PS5®'), 'Grounded');
+  assert.equal(cleanName('Hogwarts Legacy PS5 Version'), 'Hogwarts Legacy');
+  assert.equal(cleanName('Ghost of Tsushima (PS4 & PS5)'), 'Ghost of Tsushima');
+  assert.equal(cleanName('Call of Duty®: Modern Warfare® III'), 'Call of Duty: Modern Warfare III');
+  assert.equal(cleanName('Marvel’s Spider-Man 2'), 'Marvel’s Spider-Man 2', 'a real title is left alone');
+
+  const now = Date.parse('2026-12-18T00:00:00Z');
+  const seen = { 1: { igdbId: 5, at: 'x' }, 2: { igdbId: null, at: '2026-12-17T00:00:00Z' }, 3: { igdbId: null, at: '2026-11-01T00:00:00Z' } };
+  assert.deepEqual(keysToMatch(['1', '2', '3', '4'].map((key) => ({ key })), seen, now).map((x) => x.key), ['3', '4'], 'unseen, and a miss older than the retry');
+
+  // Matching: concept ids in one query, then exact names for the misses, most played first, within the budget.
+  const bodies = [];
+  const igdbFake = async (url, init) => {
+    if (url.startsWith('https://id.twitch.tv/')) return new Response(JSON.stringify({ access_token: 'tw', expires_in: 5000000 }), { status: 200 });
+    bodies.push([url, init.body]);
+    if (url.endsWith('/external_games')) return new Response(JSON.stringify([{ game: 900, uid: '100' }, { game: 901, uid: '999' }]), { status: 200 });
+    if (init.body.includes('"Solo"')) return new Response(JSON.stringify([{ id: 700 }]), { status: 200 });
+    if (init.body.includes('"Twins"')) return new Response(JSON.stringify([{ id: 701 }, { id: 702 }]), { status: 200 });
+    return new Response('[]', { status: 200 });
+  };
+  const kvp = new Map();
+  const cfgp = { clientId: 'cid', clientSecret: 'sec', store: { get: async (k) => kvp.get(k) ?? null, set: async (k, v) => { kvp.set(k, v); } } };
+  forgetIgdbToken();
+  const games = [
+    { key: '100', conceptId: 100, name: 'By concept', minutes: 50 },
+    { key: '101', conceptId: 101, name: 'Solo™', minutes: 40 },
+    { key: '102', conceptId: 102, name: 'Twins', minutes: 30 },
+    { key: 't:X', conceptId: null, name: 'Netflix', minutes: 20 },
+    { key: '103', conceptId: 103, name: 'Over budget', minutes: 1 },
+  ];
+  const m = await psnMatches(cfgp, games, igdbFake, 3);
+  assert.ok(bodies[0][1].includes(`external_game_source = ${PSN_STORE_SOURCE} & uid = ("100","101","102","103")`), 'concept ids only, one query');
+  assert.deepEqual([...m.found].map(([k, v]) => [k, v.igdbId, v.by]), [['100', 900, 'concept'], ['101', 700, 'name']], 'a uid nobody asked for is ignored; one name answer matches, two do not');
+  assert.ok(bodies.some(([, b]) => b.includes('where name ~ "Solo" & platforms = (')), 'the cleaned name, on PlayStation platforms');
+  assert.deepEqual([...m.looked].sort(), ['101', '102', 't:X'], 'the budget: three name lookups; "Over budget" waits, unrecorded');
+  assert.equal(NAME_LOOKUPS_PER_RUN, 15);
+  forgetIgdbToken();
+
+  const match = new Map([['100', 900], ['101', 700]]);
+  const played = [
+    { key: '100', name: 'A', minutes: 50, lastPlayed: 2000 },
+    { key: '101', name: 'B', minutes: 0, lastPlayed: 3000 },
+    { key: 't:X', name: 'Netflix', minutes: 99, lastPlayed: 4000 },
+  ];
+  assert.deepEqual(psnPlays(played, match), [{ igdbId: 900, lastPlayed: 2000, source: 'psn', ref: '100' }], 'matched and played only (apps never match)');
+  const lib = psnLibraryDoc(played, match, 0);
+  assert.deepEqual(lib.games, { 900: { key: '100', minutes: 50, lastPlayed: 2000 }, 700: { key: '101', minutes: 0, lastPlayed: 3000 } });
+  assert.deepEqual(lib.unmatched, [{ key: 't:X', name: 'Netflix' }]);
+  assert.deepEqual(withPsnPlay([{ igdbId: 900 }, { igdbId: 1 }], lib), [{ igdbId: 900, psn: { minutes: 50, lastPlayed: 2000 } }, { igdbId: 1 }]);
+
+  // planImport across both platforms.
+  const day = 86400;
+  const nowS = Math.floor(now / 1000);
+  const plays = [
+    { igdbId: 1, lastPlayed: nowS - 40 * day, source: 'steam', ref: 11 },
+    { igdbId: 2, lastPlayed: nowS - 3 * day, source: 'psn', ref: '22' },
+    { igdbId: 3, lastPlayed: nowS - 50 * day, source: 'psn', ref: '33' },
+    { igdbId: 3, lastPlayed: nowS - 5 * day, source: 'steam', ref: 33 },
+  ];
+  const list = {
+    1: { igdbId: 1, name: 'Steam old', status: 'playing', source: 'steam' },
+    4: { igdbId: 4, name: 'PS old', status: 'playing', source: 'psn' },
+    5: { igdbId: 5, name: 'Mine', status: 'playing' },
+  };
+  const both = planImport({ plays, list, dismissed: new Set(), now });
+  assert.deepEqual(both.add, [{ igdbId: 2, status: 'playing', source: 'psn', ref: '22' }, { igdbId: 3, status: 'playing', source: 'steam', ref: 33 }], 'played in 30 days on either; a game on both counts once, by its latest play');
+  assert.deepEqual(both.remove.sort(), [1, 4], 'both sources’ own stale entries go; the manager’s stays');
+  assert.equal(both.fallback, false);
+  const psnDown = planImport({ plays: plays.filter((p) => p.source === 'steam'), list, dismissed: new Set(), frozen: new Set(['psn']), now });
+  assert.deepEqual(psnDown.remove, [1], 'PlayStation unread: its entries are left alone');
+  const old = planImport({ plays: [
+    { igdbId: 1, lastPlayed: nowS - 40 * day, source: 'steam', ref: 11 },
+    { igdbId: 6, lastPlayed: nowS - 41 * day, source: 'psn', ref: '66' },
+    { igdbId: 7, lastPlayed: nowS - 60 * day, source: 'psn', ref: '77' },
+    { igdbId: 8, lastPlayed: nowS - 90 * day, source: 'steam', ref: 88 },
+  ], list, dismissed: new Set(), now });
+  assert.equal(old.fallback, true);
+  assert.deepEqual(playingIds([
+    { igdbId: 1, lastPlayed: nowS - 40 * day }, { igdbId: 6, lastPlayed: nowS - 41 * day }, { igdbId: 7, lastPlayed: nowS - 60 * day }, { igdbId: 8, lastPlayed: nowS - 90 * day },
+  ], new Set(), now).ids, [1, 6, 7], 'the fallback’s three are the latest across both platforms');
+  assert.deepEqual(old.add.map((a) => [a.igdbId, a.source]), [[6, 'psn'], [7, 'psn']]);
+  assert.deepEqual(old.remove.sort(), [4], 'Steam’s fallback game stays; PlayStation’s old one goes');
+
+  assert.deepEqual(importEntry({ igdbId: 9, name: 'N' }, 'playing', '22', new Date(0), 'psn'), { igdbId: 9, name: 'N', status: 'playing', added: '1970-01-01T00:00:00.000Z', since: '1970-01-01T00:00:00.000Z', source: 'psn', psnKey: '22' });
+  assert.ok(!('psnKey' in listEntry({ igdbId: 9, source: 'psn', psnKey: '22', status: 'playing' }, { status: 'beaten', game: { igdbId: 9, name: 'N' } })), 'a hand change makes it the manager’s');
+}
+
+// ---- PlayStation import: the endpoint, against fake Upstash, Sony, Steam and IGDB ------
+{
+  const savedEnv = { ...process.env };
+  const savedFetch = globalThis.fetch;
+  for (const k of Object.keys(process.env)) if (/^(UPSTASH|KV_|REDIS|STORAGE_|TWITCH_|STEAM_|GAMETIME_|PSN_)/.test(k)) delete process.env[k];
+  process.env.SESSION_SECRET = 'test-secret';
+  process.env.KV_REST_API_URL = 'https://fake-upstash.test';
+  process.env.KV_REST_API_TOKEN = 'tok';
+  process.env.TWITCH_CLIENT_ID = 'cid';
+  process.env.TWITCH_CLIENT_SECRET = 'sec';
+  process.env.STEAM_API_KEY = 'K';
+  process.env.STEAM_ID = '76561197960287930';
+  const NPSSO = 'npsso-secret-value-0123456789';
+  process.env.PSN_NPSSO = NPSSO;
+  const good = createToken('test-secret');
+  const kv = new Map();
+  const hash = (k) => { if (!kv.has(k)) kv.set(k, new Map()); return kv.get(k); };
+  const run = ([cmd, key, ...args]) => {
+    switch (cmd) {
+      case 'GET': return kv.has(key) ? kv.get(key) : null;
+      case 'SET': { if (args.includes('NX') && kv.has(key)) return null; kv.set(key, args[0]); return 'OK'; }
+      case 'PTTL': return 60000;
+      case 'DEL': return kv.delete(key) ? 1 : 0;
+      case 'HGETALL': return kv.has(key) ? [...kv.get(key)].flat() : [];
+      case 'HSET': { let n = 0; for (let i = 0; i < args.length; i += 2) { if (!hash(key).has(args[i])) n++; hash(key).set(args[i], args[i + 1]); } return n; }
+      case 'HSETNX': { if (hash(key).has(args[0])) return 0; hash(key).set(args[0], args[1]); return 1; }
+      case 'HDEL': return kv.has(key) && kv.get(key).delete(args[0]) ? 1 : 0;
+      default: throw new Error(`fake redis: ${cmd}`);
+    }
+  };
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    assert.ok(u.startsWith('https://fake-upstash.test'), `only the store goes through global fetch: ${u}`);
+    if (u.includes('/get/')) return new Response(JSON.stringify({ result: run(['GET', decodeURIComponent(u.split('/get/')[1])]) }), { status: 200 });
+    const body = JSON.parse(init.body);
+    if (u.endsWith('/pipeline')) return new Response(JSON.stringify(body.map((c) => ({ result: run(c) }))), { status: 200 });
+    return new Response(JSON.stringify({ result: run(body) }), { status: 200 });
+  };
+  const hget = (k) => Object.fromEntries([...(kv.get(k) || new Map())].map(([f, v]) => [f, JSON.parse(v)]));
+  const nowSec = Math.floor(Date.now() / 1000);
+  const iso = (s) => new Date(s * 1000).toISOString();
+  let titles = [
+    { titleId: 'PPSA1_00', name: 'Recent PS5', concept: { id: 500 }, playDuration: 'PT10H', lastPlayedDateTime: iso(nowSec - 2 * 86400) },
+    { titleId: 'CUSA2_00', name: 'Netflix', concept: { id: 501 }, playDuration: 'PT200H', lastPlayedDateTime: iso(nowSec - 86400) },
+    { titleId: 'CUSA3_00', name: 'Old PS4', concept: { id: 502 }, playDuration: 'PT5H', lastPlayedDateTime: iso(nowSec - 300 * 86400) },
+  ];
+  let npssoGood = true;
+  let sony = [];
+  const fake = async (url, init = {}) => {
+    if (url.startsWith('https://ca.account.sony.com/')) {
+      sony.push(url.split('?')[0]);
+      if (url.includes('/authorize')) {
+        assert.equal(init.headers.Cookie, `npsso=${NPSSO}`);
+        assert.equal(init.redirect, 'manual');
+        return new Response(null, { status: 302, headers: { location: npssoGood ? 'com.scee.psxandroid.scecompcall://redirect/?code=v3.CODE&cid=x' : 'https://ca.account.sony.com/error' } });
+      }
+      assert.ok(init.body.includes('code=v3.CODE'));
+      return new Response(JSON.stringify({ access_token: 'psn-access', refresh_token: 'psn-refresh', expires_in: 3599 }), { status: 200 });
+    }
+    if (url.startsWith('https://m.np.playstation.com/')) {
+      sony.push(url.split('?')[0]);
+      assert.equal(init.headers.Authorization, 'Bearer psn-access');
+      assert.ok(!url.includes('categories'), 'no categories param (RUN 1: it reads the most)');
+      return new Response(JSON.stringify({ titles, totalItemCount: titles.length, nextOffset: null }), { status: 200 });
+    }
+    if (url.startsWith('https://api.steampowered.com/')) {
+      if (url.includes('GetOwnedGames')) return new Response(JSON.stringify({ response: { games: [{ appid: 7, name: 'Steam old', playtime_forever: 60, rtime_last_played: nowSec - 100 * 86400 }] } }), { status: 200 });
+      return new Response(JSON.stringify({ response: { items: [] } }), { status: 200 });
+    }
+    if (url.startsWith('https://id.twitch.tv/')) return new Response(JSON.stringify({ access_token: 'tw', expires_in: 5000000 }), { status: 200 });
+    if (url.endsWith('/external_games')) {
+      if (init.body.includes(`external_game_source = ${PSN_STORE_SOURCE}`)) return new Response(JSON.stringify([{ game: 5000, uid: '500' }, { game: 5002, uid: '502' }]), { status: 200 });
+      return new Response(JSON.stringify([{ game: 7000, uid: '7' }]), { status: 200 });
+    }
+    if (init.body.includes('where name ~')) return new Response('[]', { status: 200 });
+    const ids = init.body.match(/where id = \(([^)]*)\)/)[1].split(',').map(Number);
+    return new Response(JSON.stringify(ids.map((id) => ({ id, name: `Game ${id}` }))), { status: 200 });
+  };
+  async function call(body, token) {
+    const res = { code: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, end() { return this; }, json(b) { this.body = b; return this; } };
+    await handler({ method: 'POST', query: {}, body: { resource: 'gamesrefresh', ...body }, headers: token ? { authorization: `Bearer ${token}` } : {} }, res, fake);
+    return res;
+  }
+  try {
+    forgetIgdbToken();
+    const first = await call({}, good);
+    assert.equal(first.code, 200, JSON.stringify(first.body));
+    assert.deepEqual(sony, ['https://ca.account.sony.com/api/authz/v3/oauth/authorize', 'https://ca.account.sony.com/api/authz/v3/oauth/token', 'https://m.np.playstation.com/api/gamelist/v2/users/me/titles'], 'three Sony requests: sign in, one page');
+    const list = hget(GAMES_LIST_KEY);
+    assert.deepEqual(Object.keys(list).sort(), ['5000'], 'the recent PlayStation game only (Steam’s and PS4’s are old; Netflix never matched)');
+    assert.deepEqual([list[5000].status, list[5000].source, list[5000].psnKey], ['playing', 'psn', '500']);
+    assert.deepEqual(first.body.status.psn, { ok: true, played: 3, matched: 2, waiting: 0 });
+    assert.equal(first.body.status.steam.ok, true);
+    assert.equal(first.body.status.fallback, false);
+    assert.deepEqual(first.body.games.find((x) => x.igdbId === 5000).psn, { minutes: 600, lastPlayed: nowSec - 2 * 86400 }, 'the run answers with PlayStation play time');
+    assert.equal(hget(PSN_MATCH_KEY)[501].igdbId, null, 'the app’s miss is remembered (it had its name turn)');
+    assert.equal(hget(PSN_MATCH_KEY)[500].by, 'concept');
+    assert.deepEqual(Object.keys(JSON.parse(kv.get(PSN_LIBRARY_KEY)).games).sort(), ['5000', '5002']);
+    const pub = await (async () => { const res = { code: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } }; await handler({ method: 'GET', query: { resource: 'gameslist' }, body: {}, headers: {} }, res); return res; })();
+    assert.deepEqual(pub.body.games.find((x) => x.igdbId === 5000).psn, { minutes: 600, lastPlayed: nowSec - 2 * 86400 }, 'and so does the public read');
+
+    // An expired NPSSO: PlayStation is frozen (its entry stays), Steam still runs, and the status says what to do.
+    npssoGood = false;
+    const second = await call({}, 'cron-secret-unset');
+    assert.equal(second.code, 401);
+    const expiredRun = await call({}, good);
+    assert.equal(expiredRun.code, 200, JSON.stringify(expiredRun.body));
+    assert.equal(expiredRun.body.status.psn.ok, false);
+    assert.match(expiredRun.body.status.psn.error, /expired/);
+    assert.equal(hget(GAMES_LIST_KEY)[5000].status, 'playing', 'the PlayStation game stays while PlayStation can’t be read');
+    assert.equal(expiredRun.body.status.steam.ok, true);
+    // Nothing that signs in ever reaches the store or an answer.
+    const everything = JSON.stringify([...kv]) + JSON.stringify(first.body) + JSON.stringify(expiredRun.body);
+    for (const secret of [NPSSO, 'psn-access', 'psn-refresh', 'v3.CODE']) assert.ok(!everything.includes(secret), `${secret} is never stored or sent back`);
+
+    // PlayStation switched off on the Platforms card: Sony isn't called, its entries stay.
+    npssoGood = true;
+    kv.set(GAMES_SETTINGS_KEY, JSON.stringify({ steamImport: true, psnImport: false }));
+    sony = [];
+    const off = await call({}, good);
+    assert.equal(off.code, 200);
+    assert.deepEqual(off.body.status.psn, { off: true });
+    assert.deepEqual(sony, [], 'Sony untouched');
+    assert.equal(hget(GAMES_LIST_KEY)[5000].status, 'playing');
+  } finally {
+    forgetIgdbToken();
+    globalThis.fetch = savedFetch;
+    for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
+    Object.assign(process.env, savedEnv);
+  }
+}
+
 // ---- Platforms: settings (api/_lib/gamesettings.mjs) ---------------------------------
 {
   assert.deepEqual(PLATFORM_CHOICES.map((c) => c.id), ['playstation', 'steam', 'epic', 'switch', 'xbox']);
   assert.ok(PLATFORM_CHOICES.find((c) => c.id === 'steam').igdb.includes('PC') && PLATFORM_CHOICES.find((c) => c.id === 'epic').igdb.includes('PC'), 'Steam and Epic both mean PC');
-  assert.deepEqual(PLATFORM_CHOICES.filter((c) => c.import).map((c) => [c.id, c.import]), [['steam', 'steamImport']], 'only Steam has an import');
+  assert.deepEqual(PLATFORM_CHOICES.filter((c) => c.import).map((c) => [c.id, c.import]), [['playstation', 'psnImport'], ['steam', 'steamImport']], 'PlayStation and Steam have imports');
   // Every IGDB name a choice maps to is one platformName produces.
   const produced = new Set(['PS5', 'PS4', 'PS3', 'PS2', 'PS1', 'PSP', 'PSV', 'PSVR', 'PSVR2', 'Series X|S', 'XONE', 'X360', 'XBOX', 'Switch', 'Switch 2', 'PC'].map((a) => platformName({ abbreviation: a })));
   produced.add('Steam VR');
   for (const c of PLATFORM_CHOICES) for (const n of c.igdb) assert.ok(produced.has(n), `${c.id}: ${n} is a name the search produces`);
 
   const d = defaultSettings();
-  assert.deepEqual(d, { platforms: { playstation: true, steam: true, epic: true, switch: true, xbox: true }, steamImport: true, updatedAt: null }, 'nothing saved: everything on, as before the card');
+  assert.deepEqual(d, { platforms: { playstation: true, steam: true, epic: true, switch: true, xbox: true }, steamImport: true, psnImport: true, updatedAt: null }, 'nothing saved: everything on, as before the card');
   assert.deepEqual(readSettings(null), d);
-  assert.deepEqual(readSettings({ platforms: { xbox: false, wii: true, steam: 'no' }, steamImport: false, updatedAt: 'T' }), { platforms: { ...d.platforms, xbox: false }, steamImport: false, updatedAt: 'T' }, 'lenient: unknown dropped, bad fields default');
+  assert.deepEqual(readSettings({ platforms: { xbox: false, wii: true, steam: 'no' }, steamImport: false, updatedAt: 'T' }), { platforms: { ...d.platforms, xbox: false }, steamImport: false, psnImport: true, updatedAt: 'T' }, 'lenient: unknown dropped, bad fields default');
   const all = { playstation: true, steam: true, epic: false, switch: true, xbox: false };
-  assert.deepEqual(validateSettings({ settings: { platforms: all, steamImport: false } }).value, { platforms: all, steamImport: false });
+  assert.deepEqual(validateSettings({ settings: { platforms: all, steamImport: false } }).value, { platforms: all, steamImport: false, psnImport: true }, 'a page from before psnImport still saves; on');
+  assert.deepEqual(validateSettings({ settings: { platforms: all, steamImport: true, psnImport: false } }).value, { platforms: all, steamImport: true, psnImport: false });
+  assert.ok(validateSettings({ settings: { platforms: all, steamImport: true, psnImport: 'no' } }).error);
   for (const bad of [undefined, {}, { settings: [] }, { settings: { platforms: all } }, { settings: { platforms: { ...all, wii: true }, steamImport: true } }, { settings: { platforms: { ...all, xbox: 1 }, steamImport: true } }, { settings: { platforms: { steam: true }, steamImport: true } }, { settings: { platforms: all, steamImport: 'yes' } }]) {
     assert.ok(validateSettings(bad).error, JSON.stringify(bad));
   }
@@ -838,7 +1084,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     assert.equal(calls, 0, 'nothing reached the store before the checks passed');
     const saved = await call('POST', { body: { settings }, token: good });
     assert.equal(saved.code, 200);
-    assert.deepEqual({ ...saved.body.settings, updatedAt: null }, { ...settings, updatedAt: null });
+    assert.deepEqual({ ...saved.body.settings, updatedAt: null }, { ...settings, psnImport: true, updatedAt: null });
     assert.ok(saved.body.settings.updatedAt);
     assert.deepEqual((await call('GET')).body.settings, saved.body.settings, 'read back as saved');
   } finally {
@@ -873,7 +1119,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
 
 // ---- Steam import: the page -------------------------------------------------------
 {
-  assert.ok(/function adminView\(\) \{[\s\S]*?buildSteamCard\(\)[\s\S]*?\n\t\}/.test(html), 'the Admin tab has the Steam card');
+  assert.ok(/function adminView\(\) \{[\s\S]*?buildSteamCard\(\)[\s\S]*?\n\t\}/.test(html), 'the Admin tab has the Imports card');
   assert.ok(html.includes("JSON.stringify({ resource: 'gamesrefresh', ...body })"), 'which posts gamesrefresh');
   assert.ok(html.includes("timeZone: 'America/Chicago'"), 'times in Central, as myTV');
 }
@@ -883,7 +1129,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   const { runInNewContext } = await import('node:vm');
   const pick = (name) => { const m = html.match(new RegExp(`\\t(function ${name}\\([\\s\\S]*?\\n\\t\\})`)); assert.ok(m, name); return m[1]; };
   const ctx = {};
-  runInNewContext(`${pick('ctYear')}\n${pick('shortDay')}\n${pick('playHours')}\n${pick('steamPlayText')}\nthis.playHours = playHours; this.steamPlayText = steamPlayText; this.shortDay = shortDay;`, ctx);
+  runInNewContext(`${pick('ctYear')}\n${pick('shortDay')}\n${pick('playHours')}\n${pick('playText')}\nthis.playHours = playHours; this.steamPlayText = (st) => playText({ steam: st }); this.playText = playText; this.shortDay = shortDay;`, ctx);
   assert.equal(ctx.playHours(6), '6m');
   assert.equal(ctx.playHours(60), '1h');
   assert.equal(ctx.playHours(165), '2.8h');
@@ -898,6 +1144,16 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   // Central, not UTC: 03:00 UTC on the 5th is still the 4th in Chicago.
   assert.equal(ctx.steamPlayText({ minutes: 90, lastPlayed: Date.parse('2025-03-05T03:00:00Z') / 1000 }), '1.5h on Steam · played Mar 4, 2025');
   assert.ok(html.includes("if (status === 'playing') return rows.sort((a, b) => playedAt(b) - playedAt(a)"), 'Playing: last played first');
+  // Both platforms: each one's hours, then the latest play on either.
+  assert.equal(ctx.playText({ steam: { minutes: 408, lastPlayed: Date.parse('2025-11-02T18:00:00Z') / 1000 }, psn: { minutes: 720, lastPlayed: Date.parse('2025-12-03T18:00:00Z') / 1000 } }), '6.8h on Steam · 12h on PlayStation · played Dec 3, 2025');
+  assert.equal(ctx.playText({ psn: { minutes: 10146, lastPlayed: null } }), '169h on PlayStation');
+  assert.equal(ctx.playText({ steam: { minutes: 0, lastPlayed: 5 }, psn: { minutes: 0 } }), '');
+  {
+    const pc = {};
+    runInNewContext(`${html.match(/\t(const playedAt = \(g\) => \{[\s\S]*?\n\t\};)/)[1]}\nthis.playedAt = playedAt;`, pc);
+    assert.equal(pc.playedAt({ steam: { lastPlayed: 100 }, psn: { lastPlayed: 200 }, since: '2020-01-01' }), 200000, 'the later of the two');
+    assert.equal(pc.playedAt({ since: '2020-01-01T00:00:00Z' }), Date.parse('2020-01-01T00:00:00Z'), 'no play: when it was listed');
+  }
   assert.equal(ctx.shortDay(Date.parse('2024-12-18T03:00:00Z')), 'Dec 17, 2024', 'Central, with another year');
 
   // Beaten and Did not finish: the moves each list allows, and the totals.
@@ -1200,6 +1456,15 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.ok(html.includes("discover: { key: 'mygames.discoverView'"), 'Discover keeps the view it remembered');
   assert.ok(html.includes("writeList(g.igdbId, { action: 'rate', igdbId: g.igdbId, rating: value }"), 'a rating goes through the list write (one at a time per game)');
   assert.ok(/const RATE_HOME = \{ review: [^}]*playing: [^}]*dropped: [^}]*\};/.test(html) && !/const RATE_HOME = \{[^}]*want:/.test(html), 'Want to play has no stars, as myTV’s Want to watch');
+}
+
+// Every inline script in the page compiles (the vm picks above only see a few
+// functions; a stray quote elsewhere breaks the whole page).
+{
+  const { Script } = await import('node:vm');
+  const blocks = [...html.matchAll(/<script(?: [^>]*)?>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  assert.ok(blocks.length >= 1);
+  blocks.forEach((b, i) => assert.doesNotThrow(() => new Script(b), `script block ${i} compiles`));
 }
 
 console.log('test-mygames: ok');
