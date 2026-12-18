@@ -212,6 +212,13 @@ async function igdbPost(cfg, url, query, fetchImpl) {
   throw new Error('IGDB refused a fresh token too.');
 }
 
+// Any IGDB endpoint by name ('games', 'popularity_primitives', ...), for
+// the Discover card and the probe. The endpoint is a fixed word, never input.
+export async function igdbQuery(cfg, endpoint, query, fetchImpl = fetch) {
+  if (!/^[a-z_]+$/.test(endpoint)) throw new Error(`Bad IGDB endpoint ${endpoint}`);
+  return igdbPost(cfg, `https://api.igdb.com/v4/${endpoint}`, query, fetchImpl);
+}
+
 // cfg: { clientId, clientSecret, store?: { get(key), set(key, value, ttl) } }.
 // Two requests, one after the other: IGDB's search, then the name match
 // (nameQuery), which reuses the token the first settled, so a 401's renewal

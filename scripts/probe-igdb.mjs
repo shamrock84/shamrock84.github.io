@@ -52,10 +52,63 @@
 //     Each row now also prints IGDB's game type and rating count, so the next
 //     run shows the type names isAddon compares against.
 
+// DISCOVER mode (PROBE_DISCOVER=true; TWITCH_CLIENT_ID/TWITCH_CLIENT_SECRET
+// secrets in GitHub, the same Twitch app as Vercel's): asks IGDB directly
+// what the Discover card could stand on, since IGDB's docs site is
+// unreachable from the sandbox too. Prints the popularity types, the top
+// games of each, the platform ids for the Platforms card's names, and
+// unreleased games by hypes. About 20 requests, one at a time.
+
+import { igdbQuery, platformName } from '../api/_lib/igdb.mjs';
+
 const API_BASE = process.env.MYFFL_API_BASE || 'https://shamrock84-github-io.vercel.app';
 const DEFAULT_QUERIES = ['grand theft auto vi', 'zelda', 'astro bot', 'hades', "baldur's gate 3", 'the last of us'];
 
+async function discover() {
+  const cfg = { clientId: (process.env.TWITCH_CLIENT_ID || '').trim(), clientSecret: (process.env.TWITCH_CLIENT_SECRET || '').trim() };
+  if (!cfg.clientId || !cfg.clientSecret) { console.error('TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET are not set.'); process.exitCode = 1; return; }
+  const q = async (endpoint, query) => {
+    const t = Date.now();
+    try { const rows = await igdbQuery(cfg, endpoint, query); console.log(`   (${endpoint}: ${rows.length} rows, ${Date.now() - t}ms)`); return rows; }
+    catch (e) { console.log(`   (${endpoint} FAILED: ${e.message}) query: ${query}`); return null; }
+  };
+  const nowS = Math.floor(Date.now() / 1000);
+  const GAME_FIELDS = 'fields name, first_release_date, hypes, total_rating_count, platforms.abbreviation, platforms.name, game_type.type, cover.image_id';
+  const describe = (g) => `${g.name} (${g.first_release_date ? new Date(g.first_release_date * 1000).toISOString().slice(0, 10) : 'no date'}) [${(g.platforms || []).map(platformName).join(', ')}] type ${g.game_type ? g.game_type.type : '-'}, hypes ${g.hypes ?? '-'}, ratings ${g.total_rating_count ?? 0}${g.cover ? '' : ' NO COVER'} #${g.id}`;
+
+  console.log('== popularity_types');
+  const types = await q('popularity_types', 'fields id, name, popularity_source, external_popularity_source, updated_at; limit 100; sort id asc;');
+  for (const t of types || []) console.log(`   - ${t.id}: ${t.name} (source ${t.popularity_source ?? t.external_popularity_source ?? '-'})`);
+
+  console.log('\n== platforms for the Platforms card');
+  const plats = await q('platforms', 'fields id, abbreviation, name; where abbreviation = ("PS5","PS4","PS3","PS2","PSX","PSP","PSV","PSVR","PSVR2","PC","Switch","Switch 2","Series X|S","XONE","X360","XBOX","SteamVR"); limit 50;');
+  for (const p of plats || []) console.log(`   - ${p.id}: ${p.abbreviation} / ${p.name} -> ${platformName(p)}`);
+
+  for (const t of (types || []).slice(0, 12)) {
+    console.log(`\n== top of popularity type ${t.id} (${t.name})`);
+    const prims = await q('popularity_primitives', `fields game_id, value, calculated_at, popularity_type; where popularity_type = ${t.id}; sort value desc; limit 15;`);
+    if (!prims || !prims.length) continue;
+    console.log(`   calculated_at ${prims[0].calculated_at ? new Date(prims[0].calculated_at * 1000).toISOString() : '-'}`);
+    const games = await q('games', `${GAME_FIELDS}; where id = (${prims.map((p) => p.game_id).join(',')}); limit 15;`);
+    const byId = new Map((games || []).map((g) => [g.id, g]));
+    for (const p of prims) { const g = byId.get(p.game_id); console.log(`   - ${p.value}: ${g ? describe(g) : `#${p.game_id} (no game)`}`); }
+  }
+
+  console.log('\n== unreleased by hypes (first_release_date > now)');
+  const hyped = await q('games', `${GAME_FIELDS}; where first_release_date > ${nowS} & hypes > 0; sort hypes desc; limit 25;`);
+  for (const g of hyped || []) console.log(`   - ${describe(g)}`);
+
+  console.log('\n== unreleased by hypes, no date at all (TBA)');
+  const tba = await q('games', `${GAME_FIELDS}; where first_release_date = null & hypes > 0; sort hypes desc; limit 10;`);
+  for (const g of tba || []) console.log(`   - ${describe(g)}`);
+
+  console.log('\n== how deep a popularity list goes: type 1, 500 deep, then games on PS5/PS4/PC/Switch');
+  const deep = await q('popularity_primitives', 'fields game_id, value; where popularity_type = 1; sort value desc; limit 500;');
+  if (deep && deep.length) console.log(`   values ${deep[0].value} .. ${deep[deep.length - 1].value}`);
+}
+
 async function main() {
+  if (process.env.PROBE_DISCOVER === 'true') return discover();
   const password = process.env.SITE_PASSWORD;
   if (!password) { console.error('SITE_PASSWORD is not set.'); process.exitCode = 1; return; }
   const login = await fetch(`${API_BASE}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
