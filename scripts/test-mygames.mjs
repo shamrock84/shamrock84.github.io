@@ -426,9 +426,9 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.ok(html.includes("`${API_URL}?resource=gameslist`"), 'the page reads the lists');
   assert.ok(html.includes("JSON.stringify({ resource: 'gameslist', ...payload })"), 'and writes them');
   assert.ok(/fetch\(`\$\{API_URL\}\?resource=gameslist`, \{ cache: 'no-store' \}\)/.test(html), 'the read sends no login (public)');
-  assert.ok(/function listActions\(g\) \{\s*if \(!isLoggedIn\(\)\) return \[\];/.test(html), 'list rows have no buttons logged out');
+  assert.ok(/function listActions\(g, onTile\) \{\s*if \(!isLoggedIn\(\)\) return \[\];/.test(html), 'list rows have no buttons logged out');
   assert.ok(/function renderAll\(\) \{[\s\S]*?renderLists\(\);[\s\S]*?\n\t\}/.test(html), 'renderAll repaints the lists on log in and out');
-  assert.ok(/function renderLists\(\) \{[\s\S]*?getElementById\(noteId\)\.textContent = games && rows\.length \? plural\(rows\.length, 'game'\) : ''/.test(html), 'each card’s count reads “N games”, not a bare number');
+  assert.ok(/function renderLists\(\) \{[\s\S]*?getElementById\(`\$\{status\}-note`\)\.textContent = games && rows\.length \? plural\(rows\.length, 'game'\) : ''/.test(html), 'each card’s count reads “N games”, not a bare number');
   for (const id of ['playing-list', 'want-list', 'stat-playing', 'stat-want']) assert.ok(html.includes(`id="${id}"`), id);
 }
 
@@ -889,7 +889,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.deepEqual(buttonsFor('dropped'), ['Resume', '×']);
   for (const id of ['beaten-list', 'dropped-list', 'stat-beaten', 'stat-beaten-year']) assert.ok(html.includes(`id="${id}"`), id);
   assert.ok(html.includes("g.status === 'beaten' && Date.parse(g.since) && ctYear(new Date(Date.parse(g.since))) === thisYear"), 'Beaten this year counts by the Central year it was beaten');
-  assert.ok(html.includes('const LIST_PAGE = 10;') && html.includes('`Show all ${rows.length}`'), 'long lists show ten, then all');
+  assert.ok(!html.includes('Show all'), 'no Show all: myTV’s pager and strips instead');
 }
 
 // ---- Discover: IGDB's lists, the platform filter, the cache ---------------------------
@@ -1066,11 +1066,12 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   const { runInNewContext } = await import('node:vm');
   const pick = (name) => { const m = html.match(new RegExp(`\\t(function ${name}\\([\\s\\S]*?\\n\\t\\})`)); assert.ok(m, name); return m[1]; };
   const ctx = {};
-  runInNewContext(`${pick('releaseText')}\n${pick('discoverRows')}\nthis.releaseText = releaseText; this.discoverRows = discoverRows;`, ctx);
-  assert.equal(ctx.releaseText('2027-02-23'), 'Out Feb 23, 2027');
-  assert.equal(ctx.releaseText('2027-12-31'), 'Out 2027', 'IGDB’s year-only date reads as the year');
-  assert.equal(ctx.releaseText('2027-01-01'), 'Out Jan 1, 2027', 'a calendar date: no time-zone shift');
-  assert.equal(ctx.releaseText(null), '');
+  runInNewContext(`${pick('releaseDay')}\n${pick('ctDayShort')}\n${pick('discoverRows')}\nthis.releaseDay = releaseDay; this.ctDayShort = ctDayShort; this.discoverRows = discoverRows;`, ctx);
+  assert.equal(ctx.releaseDay('2027-02-23'), '02/23/27', 'myTV’s tile date');
+  assert.equal(ctx.releaseDay('2027-12-31'), '2027', 'IGDB’s year-only date reads as the year');
+  assert.equal(ctx.releaseDay('2027-01-01'), '01/01/27', 'a calendar date: no time-zone shift');
+  assert.equal(ctx.releaseDay(null), '');
+  assert.equal(ctx.ctDayShort(Date.parse('2026-12-18T03:00:00Z')), '12/17/26', 'a Beaten date is Central');
   ctx.discover = { anticipated: [{ igdbId: 1 }, { igdbId: 2 }, { igdbId: 3 }], popular: null };
   ctx.discoverIgnored = new Set([3]);
   ctx.listed = (id) => (id === 2 ? { status: 'want' } : null);
@@ -1082,6 +1083,38 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.ok(/function renderLists\(\) \{[\s\S]*?renderDiscover\(\);[\s\S]*?\n\t\}/.test(html), 'a game added to a list leaves Discover');
   assert.ok(/setStatus\('Platforms saved\.', 'ok'\);\s*loadDiscover\(\);/.test(html), 'saving the platforms reloads Discover');
   assert.ok(/function discoverActions\(g\) \{\s*if \(!isLoggedIn\(\) \|\| !games\) return \[\];/.test(html), 'logged out: no buttons');
+
+  // myTV's layout: five rows a page with ‹ 1–5 of 20 ›; Review and Discover as strips.
+  const fp = pick('fillPaged');
+  const made = [];
+  const node = (tag, a = {}, kids = []) => ({ tag, ...a, kids, disabled: false, children: kids, textContent: '', append(...k) { this.kids.push(...k); }, appendChild(k) { this.kids.push(k); }, addEventListener(t, f) { this.click = f; }, classList: { hidden: false, toggle(c, on) { this.hidden = on; } } });
+  const boxes = { 'want-list': node('div'), 'want-pager': node('div') };
+  const pc = { PAGE_SIZE: 5, listPage: { want: 0 }, el: node, document: { getElementById: (id) => boxes[id] }, renderLists: () => {} };
+  runInNewContext(`${fp}\nthis.fillPaged = fillPaged;`, pc);
+  const rows = Array.from({ length: 12 }, (_, i) => i + 1);
+  const page = () => { boxes['want-list'].kids = []; boxes['want-pager'].kids = []; pc.fillPaged('want', rows, (r) => r, 'EMPTY'); return [boxes['want-list'].kids, boxes['want-pager'].kids[1] && boxes['want-pager'].kids[1].text]; };
+  assert.deepEqual(JSON.parse(JSON.stringify(page())), [[1, 2, 3, 4, 5], '1–5 of 12']);
+  pc.listPage.want = 2;
+  assert.deepEqual(JSON.parse(JSON.stringify(page())), [[11, 12], '11–12 of 12']);
+  pc.listPage.want = 9;
+  assert.deepEqual(JSON.parse(JSON.stringify(page())), [[11, 12], '11–12 of 12'], 'past the end (after a move): the last page');
+  assert.ok(boxes['want-pager'].kids[2].disabled && !boxes['want-pager'].kids[0].disabled, 'the arrows grey out at the ends');
+  boxes['want-list'].kids = []; boxes['want-pager'].kids = [];
+  pc.fillPaged('want', [1, 2], (r) => r, 'EMPTY');
+  assert.ok(boxes['want-pager'].classList.hidden, 'one page: no pager');
+  boxes['want-list'].kids = [];
+  pc.fillPaged('want', [], (r) => r, 'EMPTY');
+  assert.deepEqual(boxes['want-list'].kids, ['EMPTY']);
+  for (const id of ['playing-pager', 'want-pager', 'dropped-pager']) assert.ok(html.includes(`id="${id}"`), id);
+  for (const id of ['beaten-list', 'discover-list']) assert.ok(html.includes(`<div class="strip" id="${id}">`) && html.includes(`data-strip="${id}" data-dir="1"`), `${id} is a strip with arrows`);
+  assert.ok(html.includes('const PAGE_SIZE = 5;'), 'five a page, as myTV');
+  // A missing or dead cover becomes a lettered tile.
+  const ce = pick('coverEl');
+  const cc = { el: (tag, a) => ({ tag, ...a, addEventListener() {} }) };
+  runInNewContext(`${ce}\nthis.coverEl = coverEl;`, cc);
+  assert.equal(cc.coverEl({ name: 'The Witcher IV' }, false).text, 'W', 'a row: the initial, past "The"');
+  assert.equal(cc.coverEl({ name: 'The Witcher IV' }, true).text, 'The Witcher IV', 'a tile: the name');
+  assert.equal(cc.coverEl({ name: 'X', cover: 'https://images.igdb.com/a.jpg' }, true).tag, 'img');
 }
 
 console.log('test-mygames: ok');
