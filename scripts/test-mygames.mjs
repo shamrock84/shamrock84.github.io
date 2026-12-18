@@ -23,13 +23,16 @@ import { TASKS_KEY as VIKINGS_TASKS_KEY, QUICKLINKS_KEY as VIKINGS_QUICKLINKS_KE
 import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KEY } from '../api/bangers.js';
 import { createToken } from '../api/_lib/auth.mjs';
 import { validateGameSearch, apicalypseString, searchQuery, gameHit, searchGames, forgetIgdbToken, IGDB_TOKEN_KEY, SEARCH_RESULTS, SEARCH_FETCH, isAddon, platformName, rankHits, nameQuery, NAME_FETCH } from '../api/_lib/igdb.mjs';
-import { GAMES_LIST_KEY, validateGame, validateListWrite, listEntry, listGames } from '../api/_lib/gamelist.mjs';
+import { GAMES_LIST_KEY, validateGame, validateListWrite, listEntry, listGames, importEntry } from '../api/_lib/gamelist.mjs';
+import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, RECENT_DAYS, FALLBACK_COUNT, readSteam, appIdsToMatch, steamPlayingIds, planSteamImport, libraryDoc, validSteamId } from '../api/_lib/steamimport.mjs';
+import { steamMatches, gamesByIds } from '../api/_lib/igdb.mjs';
 
 const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
 
 // ---- Admin: the games keys are their own -------------------------------------
 {
-  const games = [GAMES_TASKS_KEY, GAMES_QUICKLINKS_KEY, GAMES_LIST_KEY];
+  const games = [GAMES_TASKS_KEY, GAMES_QUICKLINKS_KEY, GAMES_LIST_KEY, STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY];
+  assert.equal(new Set(games).size, games.length, 'no two games keys alike');
   const others = [TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY, FISH_TRIPS_KEY, FISH_LURES_KEY, BOOKS_TASKS_KEY, BOOKS_QUICKLINKS_KEY, TV_TASKS_KEY, TV_QUICKLINKS_KEY, VIKINGS_TASKS_KEY, VIKINGS_QUICKLINKS_KEY, BANGERS_TASKS_KEY, BANGERS_QUICKLINKS_KEY];
   for (const k of games) assert.ok(!others.includes(k), `${k} is shared with another page`);
   assert.notEqual(GAMES_TASKS_KEY, GAMES_QUICKLINKS_KEY);
@@ -340,11 +343,13 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   const hash = new Map();
   let upstashCalls = 0;
   let failWrites = false;
+  const dismissedLog = [];
   globalThis.fetch = async (url, init) => {
     assert.ok(String(url).startsWith('https://fake-upstash.test'), `only the store is called: ${url}`);
     upstashCalls++;
     const commands = JSON.parse(init.body);
     const out = commands.map(([cmd, key, field, val]) => {
+      if (key === GAMES_DISMISSED_KEY) { if (failWrites) return { error: 'ERR boom' }; dismissedLog.push([cmd, field]); return { result: 1 }; }
       assert.equal(key, GAMES_LIST_KEY);
       if (cmd === 'HGETALL') return { result: [...hash].flat() };
       if (failWrites) return { error: 'ERR boom' };
@@ -396,6 +401,8 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     r = await call('POST', { body: { resource: 'gameslist', action: 'remove', igdbId: 113112 }, token: good });
     assert.deepEqual(r.body.games.map((g) => g.name), ['Celeste']);
     assert.equal((await call('POST', { body: { resource: 'gameslist', action: 'remove', igdbId: 999 }, token: good })).code, 200, 'removing what is not there is fine');
+    assert.deepEqual(dismissedLog.filter(([c]) => c === 'HSET').map(([, f]) => f), ['113112', '999'], 'every × is remembered for the Steam import');
+    assert.ok(dismissedLog.some(([c, f]) => c === 'HDEL' && f === '3'), 'and a hand add clears it');
 
     failWrites = true;
     const failed = await call('POST', { body: { resource: 'gameslist', action: 'remove', igdbId: 3 }, token: good });
@@ -417,6 +424,301 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.ok(/function listActions\(g\) \{\s*if \(!isLoggedIn\(\)\) return \[\];/.test(html), 'list rows have no buttons logged out');
   assert.ok(/function renderAll\(\) \{[\s\S]*?renderLists\(\);[\s\S]*?\n\t\}/.test(html), 'renderAll repaints the lists on log in and out');
   for (const id of ['playing-list', 'want-list', 'stat-playing', 'stat-want']) assert.ok(html.includes(`id="${id}"`), id);
+}
+
+// ---- Steam import: the rules (api/_lib/steamimport.mjs, pure) -----------------------
+{
+  const NOW = Date.parse('2026-12-18T12:00:00Z');
+  const daysAgo = (d) => Math.floor((NOW - d * 86400000) / 1000);
+  assert.equal(RECENT_DAYS, 30);
+  assert.equal(FALLBACK_COUNT, 3);
+  assert.ok(validSteamId('76561197960287930'));
+  for (const bad of ['', '7656119796028793', '76561197960287930x', 76561197960287930, '12345678901234567']) assert.ok(!validSteamId(bad));
+
+  // appid → igdbId; 9 is unmatched.
+  const match = new Map([[1, 101], [2, 102], [3, 103], [4, 104], [5, 105], [6, 106], [7, 107], [8, 108]]);
+  const g = (appid, d, minutes = 60) => ({ appid, name: `G${appid}`, minutes, lastPlayed: d == null ? null : daysAgo(d) });
+
+  // Played in the window: all of them, newest first; old ones don't count.
+  let p = steamPlayingIds([g(1, 40), g(2, 3), g(3, 29), g(9, 1)], match, new Set(), NOW);
+  assert.deepEqual(p.ids, [102, 103], 'the last 30 days, newest first; unmatched left out');
+  assert.equal(p.fallback, false);
+  // None in the window: the last three played, however long ago.
+  p = steamPlayingIds([g(1, 45), g(2, 120), g(3, 60), g(4, 400), g(5, null), g(6, 50, 0)], match, new Set(), NOW);
+  assert.deepEqual(p.ids, [101, 103, 102], 'fallback: the three most recently played');
+  assert.equal(p.fallback, true);
+  // A dismissed game is skipped before counting, so three still show.
+  p = steamPlayingIds([g(1, 45), g(2, 120), g(3, 60), g(4, 400)], match, new Set([101]), NOW);
+  assert.deepEqual(p.ids, [103, 102, 104]);
+  // Played 0 minutes, or no real date: never "played".
+  assert.deepEqual(steamPlayingIds([g(1, 2, 0), g(2, null)], match, new Set(), NOW).ids, []);
+
+  // The plan.
+  const mine = (id, status, appid) => ({ igdbId: id, name: `N${id}`, status, source: 'steam', steamAppId: appid });
+  const hand = (id, status) => ({ igdbId: id, name: `N${id}`, status });
+  const plan = planSteamImport({
+    owned: [g(1, 2), g(2, 5), g(3, 90), g(4, null, 0), g(5, 100)],
+    wishlist: [{ appid: 6 }, { appid: 7 }, { appid: 9 }, { appid: 4 }],
+    match,
+    list: {
+      102: hand(102, 'want'),        // played recently: moves to Playing though it's the manager's
+      103: mine(103, 'playing', 3),  // ours, played 90 days ago: leaves Playing
+      105: hand(105, 'playing'),     // the manager's, old: never touched
+      107: hand(107, 'want'),        // wishlisted and already listed by hand: left alone
+      108: mine(108, 'want', 8),     // ours, off the wishlist and not owned: leaves
+      104: mine(104, 'want', 4),     // ours, still wishlisted: stays
+    },
+    dismissed: new Set([106]),
+    now: NOW,
+  });
+  assert.deepEqual(plan.add, [{ igdbId: 101, status: 'playing', steamAppId: 1 }], 'played recently and unlisted: Playing; the dismissed wishlist game stays off');
+  assert.deepEqual(plan.move, [102]);
+  assert.deepEqual(plan.remove.sort(), [103, 108]);
+  assert.equal(plan.fallback, false);
+
+  // Bought (owned, unplayed) after wishlisting: ours stays on Want to play.
+  const bought = planSteamImport({ owned: [g(8, null, 0)], wishlist: [], match, list: { 108: mine(108, 'want', 8) }, dismissed: new Set(), now: NOW });
+  assert.deepEqual(bought.remove, []);
+  // Fallback: an old play moves only the import's own Want to play entries.
+  const fb = planSteamImport({ owned: [g(1, 60), g(2, 70)], wishlist: [], match, list: { 101: hand(101, 'want'), 102: mine(102, 'want', 2) }, dismissed: new Set(), now: NOW });
+  assert.equal(fb.fallback, true);
+  assert.deepEqual(fb.move, [102]);
+  // A wishlist game that is also being played goes to Playing once, not twice.
+  const both = planSteamImport({ owned: [g(6, 1)], wishlist: [{ appid: 6 }], match, list: {}, dismissed: new Set(), now: NOW });
+  assert.deepEqual(both.add, [{ igdbId: 106, status: 'playing', steamAppId: 6 }]);
+  // Our Want to play game, now played: moved (and stays ours, so it can leave later).
+  const started = planSteamImport({ owned: [g(6, 1)], wishlist: [{ appid: 6 }], match, list: { 106: mine(106, 'want', 6) }, dismissed: new Set(), now: NOW });
+  assert.deepEqual([started.add, started.move, started.remove], [[], [106], []]);
+  // A hand change sheds the import's marks, so the game is the manager's from then on.
+  const handSet = listEntry(mine(106, 'want', 6), { status: 'playing', game: { igdbId: 106, name: 'N106', released: null, year: null, cover: null, url: null, platforms: [] } }, new Date(NOW));
+  assert.ok(!('source' in handSet) && !('steamAppId' in handSet));
+  const imp = importEntry({ igdbId: 5, name: 'X' }, 'want', 55, new Date(NOW));
+  assert.deepEqual([imp.source, imp.steamAppId, imp.status, imp.added, imp.since], ['steam', 55, 'want', new Date(NOW).toISOString(), new Date(NOW).toISOString()]);
+
+  // Matches: ask only about the unseen and stale misses.
+  const mh = { 1: { igdbId: 101, at: '2026-01-01T00:00:00Z' }, 2: { igdbId: null, at: new Date(NOW - 2 * 86400000).toISOString() }, 3: { igdbId: null, at: new Date(NOW - 8 * 86400000).toISOString() } };
+  assert.deepEqual(appIdsToMatch([1, 2, 3, 4, 4], mh, NOW), [3, 4], 'a hit never again; a miss after a week; the unseen now');
+
+  // The library: play time by IGDB id; two app ids on one game add up; unmatched played games listed.
+  const lib = libraryDoc([g(1, 5, 30), g(2, 9, 10), { appid: 11, name: 'Remaster', minutes: 20, lastPlayed: daysAgo(1) }, g(9, 3, 7), g(9, 3, 0)], new Map([...match, [11, 101]]), NOW);
+  assert.deepEqual(lib.games[101], { appid: 1, minutes: 50, lastPlayed: daysAgo(1) });
+  assert.deepEqual(lib.games[102], { appid: 2, minutes: 10, lastPlayed: daysAgo(9) });
+  assert.deepEqual(lib.unmatched, [{ appid: 9, name: 'G9' }], 'only played ones');
+}
+
+// ---- Steam import: reading Steam and matching on IGDB (fake hosts) ------------------
+{
+  const steamFake = (owned, wishlist, { status = 200 } = {}) => {
+    const urls = [];
+    const fn = async (url) => {
+      urls.push(url);
+      if (status !== 200) return new Response('{}', { status });
+      if (url.includes('GetOwnedGames')) return new Response(JSON.stringify({ response: { game_count: owned.length, games: owned } }), { status: 200 });
+      if (url.includes('GetWishlist')) return new Response(JSON.stringify({ response: { items: wishlist } }), { status: 200 });
+      throw new Error(`unexpected ${url}`);
+    };
+    return { fn, urls };
+  };
+  const ok = steamFake([{ appid: 70, name: 'Half-Life', playtime_forever: 0, rtime_last_played: 0 }, { appid: 990080, name: 'Hogwarts Legacy', playtime_forever: 3324, rtime_last_played: 1738500000 }, { appid: 5, playtime_forever: 3, rtime_last_played: 86400 }], [{ appid: 39210, priority: 0, date_added: 1678000000 }]);
+  const read = await readSteam({ key: 'K', steamId: '76561197960287930' }, ok.fn);
+  assert.deepEqual(read.owned, [
+    { appid: 70, name: 'Half-Life', minutes: 0, lastPlayed: null },
+    { appid: 990080, name: 'Hogwarts Legacy', minutes: 3324, lastPlayed: 1738500000 },
+    { appid: 5, name: null, minutes: 3, lastPlayed: null },
+  ], "RUN 1's 1970 dates read as unknown");
+  assert.deepEqual(read.wishlist, [{ appid: 39210, added: 1678000000 }]);
+  assert.ok(ok.urls[0].includes('include_played_free_games=1') && ok.urls[0].includes('steamid=76561197960287930'));
+  await assert.rejects(readSteam({ key: 'K', steamId: '76561197960287930' }, steamFake([], []).fn), (e) => /Game details to Public/.test(e.message) && /No list was changed/.test(e.message), 'an empty library is an error');
+  await assert.rejects(readSteam({ key: 'SECRETKEY', steamId: '76561197960287930' }, steamFake([], [], { status: 403 }).fn), (e) => e.status === 503 && /STEAM_API_KEY/.test(e.message) && !e.message.includes('SECRETKEY'));
+  await assert.rejects(readSteam({ key: 'SECRETKEY', steamId: '76561197960287930' }, steamFake([], [], { status: 500 }).fn), (e) => !e.message.includes('SECRETKEY'));
+
+  forgetIgdbToken();
+  const bodies = [];
+  const igdbFake = async (url, init) => {
+    if (url.startsWith('https://id.twitch.tv/')) return new Response(JSON.stringify({ access_token: 'tok', expires_in: 5000000 }), { status: 200 });
+    bodies.push([url, init.body]);
+    if (url.endsWith('/external_games')) return new Response(JSON.stringify([{ id: 1, game: 113112, uid: '1145360' }, { id: 2, game: 999, uid: '1145360' }, { id: 3, game: 7, uid: 'junk' }]), { status: 200 });
+    return new Response(JSON.stringify([{ id: 113112, name: 'Hades', first_release_date: 1600300800, url: 'https://www.igdb.com/games/hades--1', platforms: [{ abbreviation: 'PC' }] }]), { status: 200 });
+  };
+  const cfg = { clientId: 'cid', clientSecret: 'shh' };
+  const m = await steamMatches(cfg, [1145360, 1145360, 70, -1, 1.5], igdbFake);
+  assert.deepEqual([...m], [[1145360, 113112]], 'the first answer for an app id wins; junk uids ignored');
+  assert.equal(bodies[0][1], 'fields game, uid; where external_game_source = 1 & uid = ("1145360","70"); limit 500;', 'numbers only reach the query');
+  const many = Array.from({ length: 1001 }, (_, i) => i + 1);
+  bodies.length = 0;
+  await steamMatches(cfg, many, igdbFake);
+  assert.equal(bodies.length, 3, 'chunks of 500');
+  bodies.length = 0;
+  const det = await gamesByIds(cfg, [113112, 113112, 0], igdbFake);
+  assert.ok(bodies[0][1].includes('where id = (113112); limit 500;'));
+  assert.deepEqual(det.map((d) => [d.igdbId, d.name, d.year, d.platforms]), [[113112, 'Hades', 2020, ['PC']]]);
+  forgetIgdbToken();
+}
+
+// ---- Steam import: the endpoint, against fake Upstash, Steam and IGDB ----------------
+{
+  const savedEnv = { ...process.env };
+  const savedFetch = globalThis.fetch;
+  for (const k of Object.keys(process.env)) if (/^(UPSTASH|KV_|REDIS|STORAGE_|TWITCH_|STEAM_|GAMETIME_)/.test(k)) delete process.env[k];
+  process.env.SESSION_SECRET = 'test-secret';
+  process.env.KV_REST_API_URL = 'https://fake-upstash.test';
+  process.env.KV_REST_API_TOKEN = 'tok';
+  const good = createToken('test-secret');
+  // A small Redis: strings and hashes, the commands store.mjs sends.
+  const kv = new Map();
+  const hash = (k) => { if (!kv.has(k)) kv.set(k, new Map()); return kv.get(k); };
+  const run = ([cmd, key, ...args]) => {
+    switch (cmd) {
+      case 'GET': return kv.has(key) ? kv.get(key) : null;
+      case 'SET': { if (args.includes('NX') && kv.has(key)) return null; kv.set(key, args[0]); return 'OK'; }
+      case 'PTTL': return 60000;
+      case 'DEL': return kv.delete(key) ? 1 : 0;
+      case 'HGETALL': return kv.has(key) ? [...kv.get(key)].flat() : [];
+      case 'HSET': { let n = 0; for (let i = 0; i < args.length; i += 2) { if (!hash(key).has(args[i])) n++; hash(key).set(args[i], args[i + 1]); } return n; }
+      case 'HSETNX': { if (hash(key).has(args[0])) return 0; hash(key).set(args[0], args[1]); return 1; }
+      case 'HDEL': return kv.has(key) && kv.get(key).delete(args[0]) ? 1 : 0;
+      default: throw new Error(`fake redis: ${cmd}`);
+    }
+  };
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    assert.ok(u.startsWith('https://fake-upstash.test'), `only the store goes through global fetch: ${u}`);
+    if (u.includes('/get/')) return new Response(JSON.stringify({ result: run(['GET', decodeURIComponent(u.split('/get/')[1])]) }), { status: 200 });
+    const body = JSON.parse(init.body);
+    if (u.endsWith('/pipeline')) return new Response(JSON.stringify(body.map((c) => ({ result: run(c) }))), { status: 200 });
+    return new Response(JSON.stringify({ result: run(body) }), { status: 200 });
+  };
+  const hget = (k) => Object.fromEntries([...(kv.get(k) || new Map())].map(([f, v]) => [f, JSON.parse(v)]));
+  const nowSec = Math.floor(Date.now() / 1000);
+  let owned = [
+    { appid: 1, name: 'Played lately', playtime_forever: 600, rtime_last_played: nowSec - 3 * 86400 },
+    { appid: 2, name: 'Old', playtime_forever: 900, rtime_last_played: nowSec - 200 * 86400 },
+    { appid: 3, name: 'Never played', playtime_forever: 0, rtime_last_played: 0 },
+  ];
+  let wishlist = [{ appid: 4, priority: 0, date_added: nowSec - 86400 }];
+  let steamCalls = 0; let igdbCalls = 0; let failIgdb = false;
+  const fake = async (url, init) => {
+    if (url.startsWith('https://api.steampowered.com/')) {
+      steamCalls++;
+      if (url.includes('GetOwnedGames')) return new Response(JSON.stringify({ response: { games: owned } }), { status: 200 });
+      return new Response(JSON.stringify({ response: { items: wishlist } }), { status: 200 });
+    }
+    if (url.startsWith('https://id.twitch.tv/')) return new Response(JSON.stringify({ access_token: 'tw', expires_in: 5000000 }), { status: 200 });
+    igdbCalls++;
+    if (failIgdb) return new Response('[]', { status: 500 });
+    if (url.endsWith('/external_games')) {
+      const uids = [...init.body.matchAll(/"(\d+)"/g)].map((x) => x[1]);
+      return new Response(JSON.stringify(uids.filter((u) => u !== '3').map((u) => ({ game: 100 + Number(u), uid: u }))), { status: 200 });
+    }
+    const ids = init.body.match(/where id = \(([^)]*)\)/)[1].split(',').map(Number);
+    return new Response(JSON.stringify(ids.map((id) => ({ id, name: `Game ${id}`, url: 'https://www.igdb.com/games/odd.slug' }))), { status: 200 });
+  };
+  async function call(body, token) {
+    const res = { code: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, end() { return this; }, json(b) { this.body = b; return this; } };
+    await handler({ method: 'POST', query: {}, body: { resource: 'gamesrefresh', ...body }, headers: token ? { authorization: `Bearer ${token}` } : {} }, res, fake);
+    return res;
+  }
+  try {
+    forgetIgdbToken();
+    assert.equal((await call({})).code, 401, 'no login, no schedule secret');
+    assert.equal((await call({}, 'bogus')).code, 401);
+    process.env.GAMETIME_CHECK_SECRET = 'cron-secret';
+    assert.equal((await call({}, 'wrong-secret')).code, 401);
+    assert.equal((await call({}, 'cron-secret')).code, 503, 'the schedule gets in; Steam is not configured yet');
+    process.env.STEAM_API_KEY = 'K';
+    process.env.STEAM_ID = 'not-an-id';
+    assert.match((await call({}, good)).body.error, /STEAM_ID/);
+    process.env.STEAM_ID = '76561197960287930';
+    assert.match((await call({}, good)).body.error, /TWITCH_CLIENT_ID/);
+    process.env.TWITCH_CLIENT_ID = 'cid';
+    process.env.TWITCH_CLIENT_SECRET = 'sec';
+    assert.equal(steamCalls + igdbCalls, 0, 'nothing went out before the checks passed');
+    assert.deepEqual((await call({ action: 'status' }, good)).body, { status: null }, 'status before any run');
+
+    // A hand-placed game and a dismissed one already in the store.
+    hash(GAMES_LIST_KEY).set('102', JSON.stringify({ igdbId: 102, name: 'Mine', status: 'want' }));
+    hash(GAMES_DISMISSED_KEY).set('104', JSON.stringify({ at: 'x' }));
+    const first = await call({}, 'cron-secret');
+    assert.equal(first.code, 200, JSON.stringify(first.body));
+    const list = hget(GAMES_LIST_KEY);
+    assert.equal(list[101].status, 'playing', 'played lately: Playing');
+    assert.equal(list[101].source, 'steam');
+    assert.equal(list[101].steamAppId, 1);
+    assert.equal(list[101].url, null, "an IGDB link the validator refuses costs the link, not the game");
+    assert.equal(list[102].status, 'want', 'old, and the manager’s: untouched');
+    assert.ok(!list[103] && !list[104], 'never played, and dismissed: not listed');
+    assert.deepEqual(first.body.status.added, ['Game 101 (Playing)']);
+    assert.equal(first.body.status.by, 'schedule');
+    assert.equal(first.body.status.matched, 3, 'app ids 1, 2 and 4 matched, 3 not');
+    assert.deepEqual(first.body.games.map((x) => x.igdbId).sort(), [101, 102]);
+    assert.deepEqual(hget(STEAM_MATCH_KEY)[3].igdbId, null, 'a miss is remembered');
+    const lib = JSON.parse(kv.get(STEAM_LIBRARY_KEY));
+    assert.deepEqual(Object.keys(lib.games).sort(), ['101', '102'], 'owned, matched games (never-played 3 is unmatched)');
+    assert.ok(!kv.has(STEAM_LOCK_KEY), 'the lock is released');
+
+    // Second run: nothing new to ask IGDB; the lately-played game ages out; a new wishlist game.
+    igdbCalls = 0;
+    owned = owned.map((x) => (x.appid === 1 ? { ...x, rtime_last_played: nowSec - 45 * 86400 } : x));
+    wishlist = [{ appid: 5 }];
+    const second = await call({}, good);
+    assert.equal(second.code, 200, JSON.stringify(second.body));
+    const l2 = hget(GAMES_LIST_KEY);
+    assert.equal(second.body.status.fallback, true, 'nothing in 30 days');
+    assert.equal(l2[101].status, 'playing', 'the fallback keeps the last played on Playing');
+    assert.equal(l2[105].status, 'want', 'wishlist: Want to play');
+    assert.equal(l2[102].status, 'want', 'a fallback game the manager put on Want to play stays there');
+    assert.deepEqual(second.body.status.moved, []);
+    assert.equal(second.body.status.by, 'admin');
+    assert.equal(igdbCalls, 2, 'one match query (app id 5 only) and one details query');
+
+    // × on an imported game: off, and the next run leaves it off.
+    const x = await (async () => { const res = { code: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } }; await handler({ method: 'POST', query: {}, body: { resource: 'gameslist', action: 'remove', igdbId: 105 }, headers: { authorization: `Bearer ${good}` } }, res); return res; })();
+    assert.equal(x.code, 200);
+    assert.ok(hget(GAMES_DISMISSED_KEY)[105], '× is remembered');
+    await call({}, good);
+    assert.ok(!hget(GAMES_LIST_KEY)[105], 'a dismissed game stays off');
+    // Adding it by hand clears the dismissal.
+    const back = await (async () => { const res = { code: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } }; await handler({ method: 'POST', query: {}, body: { resource: 'gameslist', action: 'set', status: 'want', game: { igdbId: 105, name: 'Game 105' } }, headers: { authorization: `Bearer ${good}` } }, res); return res; })();
+    assert.equal(back.code, 200);
+    assert.ok(!hget(GAMES_DISMISSED_KEY)[105]);
+    assert.ok(!('source' in hget(GAMES_LIST_KEY)[105]), 'and it is the manager’s now');
+
+    // A failure changes no list and is recorded.
+    const before = JSON.stringify(hget(GAMES_LIST_KEY));
+    wishlist = [{ appid: 6 }];
+    failIgdb = true;
+    const failed = await call({}, good);
+    assert.equal(failed.code, 502);
+    assert.equal(JSON.stringify(hget(GAMES_LIST_KEY)), before, 'no list write');
+    const st = (await call({ action: 'status' }, good)).body.status;
+    assert.equal(st.ok, false);
+    assert.match(st.error, /IGDB/);
+    failIgdb = false;
+    // An empty library (private profile) is refused the same way.
+    const keep = owned; owned = [];
+    assert.equal((await call({}, good)).code, 502);
+    assert.equal(JSON.stringify(hget(GAMES_LIST_KEY)), before);
+    owned = keep;
+    // One run at a time.
+    kv.set(STEAM_LOCK_KEY, '1');
+    assert.equal((await call({}, good)).code, 409);
+    assert.ok(kv.has(STEAM_LOCK_KEY), "another run's lock is left alone");
+    kv.delete(STEAM_LOCK_KEY);
+    // Status is login-only: the schedule's secret runs an import instead.
+    assert.equal((await call({ action: 'status' })).code, 401);
+  } finally {
+    forgetIgdbToken();
+    globalThis.fetch = savedFetch;
+    for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
+    Object.assign(process.env, savedEnv);
+  }
+}
+
+// ---- Steam import: the page -------------------------------------------------------
+{
+  assert.ok(/function adminView\(\) \{[\s\S]*?buildSteamCard\(\)[\s\S]*?\n\t\}/.test(html), 'the Admin tab has the Steam card');
+  assert.ok(html.includes("JSON.stringify({ resource: 'gamesrefresh', ...body })"), 'which posts gamesrefresh');
+  assert.ok(html.includes("timeZone: 'America/Chicago'"), 'times in Central, as myTV');
 }
 
 console.log('test-mygames: ok');

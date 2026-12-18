@@ -11,6 +11,9 @@
 //   { action: 'set', game, status }  adds a game, or moves it to `status`
 //   { action: 'remove', igdbId }     takes it off the lists
 //
+// A remove also notes the game in games:dismissed (steamimport.mjs), so the
+// Steam import never puts it back; a `set` clears that.
+//
 // The game's details come from the page's search result (igdb.mjs gameHit),
 // so they are validated here field by field and stored as a copy: a list
 // never asks IGDB again to draw itself. `added` is when the game first went
@@ -72,11 +75,20 @@ export function validateListWrite(body) {
 
 // The entry a `set` stores, given what is stored now (or nothing). Moving to
 // the status it already has changes nothing, so a double tap keeps `since`.
+// A hand change makes the game the manager's: `source` and `steamAppId`
+// (steamimport.mjs's marks) are not carried over, so the import never moves
+// or removes it again.
 export function listEntry(existing, { status, game }, now = new Date()) {
   const at = now.toISOString();
   const keep = existing && typeof existing === 'object' ? existing : null;
   const since = keep && keep.status === status && keep.since ? keep.since : at;
   return { ...game, status, added: (keep && keep.added) || at, since };
+}
+
+// An entry the Steam import adds (steamimport.mjs): marked as its own.
+export function importEntry(game, status, steamAppId, now = new Date()) {
+  const at = now.toISOString();
+  return { ...game, status, added: at, since: at, source: 'steam', steamAppId };
 }
 
 // The hash as the page wants it: readable entries only, newest `since` first.

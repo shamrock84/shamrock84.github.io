@@ -106,6 +106,14 @@ export async function storeHashSet(store, key, field, value) {
   await storePipeline(store, [['HSET', key, field, JSON.stringify(value)]]);
 }
 
+// Sets many fields of one hash in a single HSET ({ field: value }); nothing
+// for an empty object. myGames' Steam import writes its app id matches so.
+export async function storeHashSetMany(store, key, fields) {
+  const flat = Object.entries(fields).flatMap(([f, v]) => [f, JSON.stringify(v)]);
+  if (!flat.length) return;
+  await storePipeline(store, [['HSET', key, ...flat]]);
+}
+
 // Removes one hash field; true if it existed.
 export async function storeHashDelete(store, key, field) {
   const [removed] = await storePipeline(store, [['HDEL', key, field]]);

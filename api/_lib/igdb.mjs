@@ -230,6 +230,40 @@ export async function searchGames(cfg, value, fetchImpl = fetch) {
   };
 }
 
+// The Steam import (steamimport.mjs): IGDB games by Steam app id, through
+// IGDB's external_games (source 1 is Steam: probe-steam RUN 1, which matched
+// 350 of 352). Map appid → IGDB id, hits only; asked in chunks of 500, the
+// most a query returns.
+export const STEAM_SOURCE = 1;
+const IGDB_EXTERNAL_URL = 'https://api.igdb.com/v4/external_games';
+const CHUNK = 500;
+export async function steamMatches(cfg, appids, fetchImpl = fetch) {
+  const ids = [...new Set(appids)].filter((id) => Number.isSafeInteger(id) && id > 0);
+  const out = new Map();
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const chunk = ids.slice(i, i + CHUNK);
+    const rows = await igdbPost(cfg, IGDB_EXTERNAL_URL, `fields game, uid; where external_game_source = ${STEAM_SOURCE} & uid = (${chunk.map((id) => `"${id}"`).join(',')}); limit ${CHUNK};`, fetchImpl);
+    for (const r of rows) {
+      const appid = Number(r && r.uid);
+      if (Number.isSafeInteger(appid) && Number.isSafeInteger(r.game) && !out.has(appid)) out.set(appid, r.game);
+    }
+  }
+  return out;
+}
+
+// Games by IGDB id, shaped as a search hit (gameHit), for the import's new
+// list entries. Ids are numbers only, so nothing reaches the query unescaped.
+export async function gamesByIds(cfg, igdbIds, fetchImpl = fetch) {
+  const ids = [...new Set(igdbIds)].filter((id) => Number.isSafeInteger(id) && id > 0);
+  const out = [];
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const chunk = ids.slice(i, i + CHUNK);
+    const rows = await igdbPost(cfg, IGDB_GAMES_URL, `fields name, slug, url, first_release_date, cover.image_id, platforms.abbreviation, platforms.name, total_rating_count, game_type.type; where id = (${chunk.join(',')}); limit ${CHUNK};`, fetchImpl);
+    out.push(...rows.map(gameHit).filter(Boolean));
+  }
+  return out;
+}
+
 // The store as searchGames wants it, from resolveStore's { url, token }.
 export function igdbStore(store) {
   return store ? { get: (k) => storeGet(store, k), set: (k, v, ttl) => storeSet(store, k, v, ttl) } : null;

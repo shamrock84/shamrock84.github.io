@@ -27,7 +27,10 @@
 		api/fam.js resource=gamesearch, api/_lib/igdb.mjs), and a result goes
 		on Want to play or Playing, the manager's own lists (resource=
 		gameslist, api/_lib/gamelist.mjs, Upstash games:list; public to read,
-		so the lists show logged out). The other cards, one per card myTV has
+		so the lists show logged out). Steam fills them too: the server's
+		import (resource=gamesrefresh, api/_lib/steamimport.mjs) runs on
+		cron-job.org's schedule, and the Admin tab's Steam card shows its last
+		run and runs one now. The other cards, one per card myTV has
 		(Releasing soon, Review, Did not finish, Discover, History), are drawn
 		empty. Everything rides api/fam.js like myTV's Trakt calls (the
 		12-function cap).
@@ -244,6 +247,9 @@
 		.ql-nick, .ql-group { flex: 1 1 7rem; }
 		.ql-style { flex: 0 0 auto; }
 		.ql-row .task-input { width: 100%; min-width: 0; box-sizing: border-box; }
+		.steam-line { margin: 0 0 0.4rem; font-size: 0.88rem; }
+		.steam-names { color: var(--muted); font-size: 0.82rem; }
+		.steam-error { color: var(--ir-text); }
 		.ql-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.8rem; }
 		.ql-errors { color: var(--ir-text); font-size: 0.85rem; margin: 0.5rem 0 0; padding-left: 1.1rem; }
 		.ql-note { color: var(--muted); font-size: 0.8rem; margin: 0.6rem 0 0; }
@@ -1127,7 +1133,96 @@
 		qlDraft = null; // a fresh copy of what is saved each time the tab opens
 		qlErrors = [];
 		qlCardEl = buildQuickLinksCard();
-		return [tasksCardEl, qlCardEl];
+		steamCardEl = buildSteamCard();
+		loadSteamStatus();
+		return [tasksCardEl, qlCardEl, steamCardEl];
+	}
+
+	// ---- Steam import card ------------------------------------------------------
+	// The import itself runs on the server (api/fam.js resource=gamesrefresh,
+	// api/_lib/steamimport.mjs), on cron-job.org's schedule; this card shows
+	// how the last run went and runs one now. A run answers with the whole
+	// list, so the Games tab is current when you switch back.
+	let steamCardEl = null;
+	let steamStatus = null;
+	let steamState = 'idle'; // idle | loading | running
+	let steamError = '';
+	const ctTime = (iso) => new Date(iso).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+	async function steamPost(body) {
+		const res = await fetch(API_URL, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+			body: JSON.stringify({ resource: 'gamesrefresh', ...body }),
+		});
+		const out = await res.json().catch(() => ({}));
+		if (res.status === 401) { expireSession(); return null; }
+		if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+		return out;
+	}
+	async function loadSteamStatus() {
+		if (!isLoggedIn() || steamState === 'running') return;
+		steamState = 'loading';
+		try {
+			const out = await steamPost({ action: 'status' });
+			if (!out) return;
+			steamStatus = out.status || null;
+			steamError = '';
+		} catch (err) {
+			steamError = err.message || String(err);
+		}
+		steamState = 'idle';
+		refreshSteamCard();
+	}
+	async function runSteamImport() {
+		if (!isLoggedIn() || steamState === 'running') return;
+		steamState = 'running';
+		steamError = '';
+		refreshSteamCard();
+		try {
+			const out = await steamPost({});
+			if (!out) return;
+			steamStatus = out.status;
+			if (Array.isArray(out.games)) { games = out.games; gamesError = ''; renderLists(); renderSearch(); }
+			setStatus('Steam import done.', 'ok');
+		} catch (err) {
+			steamError = err.message || String(err);
+			loadSteamStatus();
+		}
+		steamState = 'idle';
+		refreshSteamCard();
+	}
+	function refreshSteamCard() {
+		if (!steamCardEl || !steamCardEl.isConnected) return;
+		const next = buildSteamCard();
+		steamCardEl.replaceWith(next);
+		steamCardEl = next;
+	}
+	function buildSteamCard() {
+		const head = el('h2', { class: 'card-heading', text: 'Steam' });
+		const card = el('div', { class: 'card' }, [head]);
+		makeCollapsible(card, head, 'steam');
+		const st = steamStatus;
+		const lines = [];
+		if (steamState === 'loading' && !st) lines.push(el('p', { class: 'steam-line', text: 'Loading…' }));
+		else if (!st) lines.push(el('p', { class: 'steam-line', text: 'No import has run yet.' }));
+		else if (!st.ok) lines.push(el('p', { class: 'steam-line steam-error', text: `Last import failed ${ctTime(st.at)} (${st.by === 'schedule' ? 'schedule' : 'here'}): ${st.error}` }));
+		else {
+			const n = (a) => (Array.isArray(a) ? a.length : 0);
+			lines.push(el('p', { class: 'steam-line', text: `Last import ${ctTime(st.at)} (${st.by === 'schedule' ? 'schedule' : 'here'}): ${n(st.added)} added, ${n(st.moved)} moved to Playing, ${n(st.removed)} taken off. ${st.matched} of ${st.owned + st.wishlist} Steam games matched on IGDB (${st.owned} owned, ${st.wishlist} wishlisted).` }));
+			if (st.fallback) lines.push(el('p', { class: 'steam-line', text: 'Nothing played on Steam in 30 days, so Playing shows the last 3 you played.' }));
+			for (const [label, names] of [['Added', st.added], ['Moved to Playing', st.moved], ['Taken off', st.removed]]) {
+				if (n(names)) lines.push(el('p', { class: 'steam-line steam-names', text: `${label}: ${names.join('; ')}` }));
+			}
+		}
+		if (steamError) lines.push(el('p', { class: 'steam-line steam-error', text: steamError }));
+		lines.forEach((l) => card.appendChild(l));
+		const btn = el('button', { type: 'button', class: 'task-add-btn', text: steamState === 'running' ? 'Importing…' : 'Import from Steam now' });
+		btn.disabled = steamState === 'running';
+		btn.addEventListener('click', runSteamImport);
+		card.appendChild(el('div', { class: 'ql-actions' }, [btn]));
+		card.appendChild(el('div', { class: 'ql-note', text: 'Playing gets Steam games played in the last 30 days (or the last 3 played), Want to play your Steam wishlist. The import only moves or removes games it added; a game you take off with × stays off.' }));
+		return card;
 	}
 
 	// Coming back to the page (switching apps on a phone or iPad, or restoring
