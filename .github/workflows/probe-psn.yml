@@ -17,12 +17,15 @@ name: Probe PlayStation Network (manual, read-only)
 #
 # The log is public (public repository): it lists game titles and play time.
 #
-# Read-only: about a dozen requests.
+# Optional: TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET (the same Twitch app as
+# Vercel's) for the IGDB matching step; without them it is skipped.
+#
+# Read-only: about a dozen requests to Sony, and with Twitch a few hundred to IGDB.
 on:
   workflow_dispatch:
     inputs:
       categories:
-        description: 'Played-games categories, comma-separated (default ps4_game,ps5_native_game)'
+        description: 'Played-games categories, comma-separated (default: none, which reads the most)'
         required: false
         default: ''
       full:
@@ -56,6 +59,8 @@ jobs:
       - name: Probe PSN
         env:
           PSN_NPSSO: ${{ secrets.PSN_NPSSO }}
+          TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
+          TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
           PROBE_CATEGORIES: ${{ inputs.categories }}
           PROBE_FULL: ${{ inputs.full }}
         run: node scripts/probe-psn.mjs
