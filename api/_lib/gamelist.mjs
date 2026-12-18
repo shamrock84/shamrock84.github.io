@@ -101,8 +101,8 @@ export function withRatings(games, ratings) {
 
 // The entry a `set` stores, given what is stored now (or nothing). Moving to
 // the status it already has changes nothing, so a double tap keeps `since`.
-// A hand change makes the game the manager's: `source` and `steamAppId`
-// (steamimport.mjs's marks) are not carried over, so the import never moves
+// A hand change makes the game the manager's: `source`, `steamAppId` and
+// `psnKey` (the imports' marks) are not carried over, so the import never moves
 // or removes it again.
 export function listEntry(existing, { status, game }, now = new Date()) {
   const at = now.toISOString();
@@ -111,10 +111,13 @@ export function listEntry(existing, { status, game }, now = new Date()) {
   return { ...game, status, added: (keep && keep.added) || at, since };
 }
 
-// An entry the Steam import adds (steamimport.mjs): marked as its own.
-export function importEntry(game, status, steamAppId, now = new Date()) {
+// An entry an import adds (steamimport.mjs's planImport): marked as its own,
+// with where it came from (a Steam app id, or a PlayStation concept key).
+export function importEntry(game, status, ref, now = new Date(), source = 'steam') {
   const at = now.toISOString();
-  return { ...game, status, added: at, since: at, source: 'steam', steamAppId };
+  return source === 'psn'
+    ? { ...game, status, added: at, since: at, source: 'psn', psnKey: ref }
+    : { ...game, status, added: at, since: at, source: 'steam', steamAppId: ref };
 }
 
 // The hash as the page wants it: readable entries only, newest `since` first.

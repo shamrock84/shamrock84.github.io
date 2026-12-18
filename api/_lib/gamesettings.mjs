@@ -1,5 +1,6 @@
 // myGames' settings (mygames.html's Admin tab, Platforms card): which
-// platforms the manager plays on, and whether the Steam import runs. One
+// platforms the manager plays on, and whether the Steam and PlayStation
+// imports run. One
 // small document, `games:settings`, replaced whole on each change (one
 // editor, one card: unlike games:list, no two writers to race). api/fam.js
 // serves it as `resource=gamessettings`: GET public (the shortened platform
@@ -23,7 +24,7 @@ export const GAMES_SETTINGS_KEY = 'games:settings';
 // 12, Xbox 11). PS1, Vita and Steam VR are named but have no id here: that
 // run didn't read theirs, and Discover's lists are new games anyway.
 export const PLATFORM_CHOICES = [
-  { id: 'playstation', label: 'PlayStation', igdb: ['PS5', 'PS4', 'PS3', 'PS2', 'PS1', 'PSP', 'Vita', 'PS VR', 'PS VR2'], ids: [167, 48, 9, 8, 38, 165, 390] },
+  { id: 'playstation', label: 'PlayStation', igdb: ['PS5', 'PS4', 'PS3', 'PS2', 'PS1', 'PSP', 'Vita', 'PS VR', 'PS VR2'], ids: [167, 48, 9, 8, 38, 165, 390], import: 'psnImport' },
   { id: 'steam', label: 'Steam', igdb: ['PC', 'Steam VR'], ids: [6], import: 'steamImport' },
   { id: 'epic', label: 'Epic', igdb: ['PC'], ids: [6] },
   { id: 'switch', label: 'Nintendo Switch', igdb: ['Switch', 'Switch 2'], ids: [130, 508] },
@@ -39,7 +40,7 @@ export function chosenPlatformIds(settings) {
 }
 
 export function defaultSettings() {
-  return { platforms: Object.fromEntries(PLATFORM_CHOICES.map((c) => [c.id, true])), steamImport: true, updatedAt: null };
+  return { platforms: Object.fromEntries(PLATFORM_CHOICES.map((c) => [c.id, true])), steamImport: true, psnImport: true, updatedAt: null };
 }
 
 // What is stored, read leniently: a missing or unreadable field takes its
@@ -51,11 +52,13 @@ export function readSettings(stored) {
     for (const c of PLATFORM_CHOICES) if (typeof stored.platforms[c.id] === 'boolean') out.platforms[c.id] = stored.platforms[c.id];
   }
   if (typeof stored.steamImport === 'boolean') out.steamImport = stored.steamImport;
+  if (typeof stored.psnImport === 'boolean') out.psnImport = stored.psnImport;
   if (typeof stored.updatedAt === 'string') out.updatedAt = stored.updatedAt;
   return out;
 }
 
-// A save from the card: every platform as true/false, and steamImport.
+// A save from the card: every platform as true/false, steamImport, and
+// psnImport (optional, so a page from before it can still save; then on).
 export function validateSettings(body) {
   const s = body && body.settings;
   if (!s || typeof s !== 'object' || Array.isArray(s)) return { error: 'settings must be an object.' };
@@ -66,5 +69,6 @@ export function validateSettings(body) {
   if (unknown.length) return { error: `Unknown platform: ${unknown.join(', ')}.` };
   for (const id of ids) if (typeof p[id] !== 'boolean') return { error: `settings.platforms.${id} must be true or false.` };
   if (typeof s.steamImport !== 'boolean') return { error: 'settings.steamImport must be true or false.' };
-  return { value: { platforms: Object.fromEntries(ids.map((id) => [id, p[id]])), steamImport: s.steamImport } };
+  if (s.psnImport !== undefined && typeof s.psnImport !== 'boolean') return { error: 'settings.psnImport must be true or false.' };
+  return { value: { platforms: Object.fromEntries(ids.map((id) => [id, p[id]])), steamImport: s.steamImport, psnImport: s.psnImport !== false } };
 }

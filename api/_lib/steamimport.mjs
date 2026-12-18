@@ -30,6 +30,13 @@
 // An empty library is an error, never "you own nothing": RUN 1 showed that a
 // private "Game details" setting answers 200 with no games, and believing it
 // would empty Playing. A run that fails changes no list.
+//
+// PlayStation (psnimport.mjs) feeds the same rules: planImport takes every
+// source's played games at once, so "played in the last 30 days" and "the
+// last 3" are across Steam and PlayStation together, and its entries are
+// marked source 'psn'. A source that couldn't be read (or is switched off)
+// is FROZEN: its own entries stay as they are, never removed for want of
+// data, while the other source still runs.
 
 export const STEAM_MATCH_KEY = 'games:steam:match';
 export const STEAM_LIBRARY_KEY = 'games:steam:library';
@@ -88,33 +95,54 @@ export function appIdsToMatch(appids, matchHash, now = Date.now()) {
   });
 }
 
-// The games Playing should hold from Steam: played in the window, newest
-// first; with none, the last FALLBACK_COUNT played. Dismissed games are left
-// out before counting, so the fallback still shows three.
-export function steamPlayingIds(owned, match, dismissed, now = Date.now()) {
-  const played = owned
-    .filter((g) => g.lastPlayed && g.minutes > 0)
-    .map((g) => ({ ...g, igdbId: match.get(g.appid) }))
-    .filter((g) => Number.isSafeInteger(g.igdbId) && !dismissed.has(g.igdbId))
-    .sort((a, b) => b.lastPlayed - a.lastPlayed);
+// Steam's owned games as planImport's plays: matched, played, a real date.
+export function steamPlays(owned, match) {
+  return owned
+    .filter((g) => g.lastPlayed && g.minutes > 0 && Number.isSafeInteger(match.get(g.appid)))
+    .map((g) => ({ igdbId: match.get(g.appid), lastPlayed: g.lastPlayed, source: 'steam', ref: g.appid }));
+}
+
+// The games Playing should hold: played in the window, newest first; with
+// none, the last FALLBACK_COUNT played. One game played on two platforms
+// counts once, by its latest play. Dismissed games are left out before
+// counting, so the fallback still shows three.
+export function playingIds(plays, dismissed, now = Date.now()) {
+  const latest = new Map();
+  for (const p of plays) {
+    if (!Number.isSafeInteger(p.igdbId) || !p.lastPlayed || dismissed.has(p.igdbId)) continue;
+    const prev = latest.get(p.igdbId);
+    if (!prev || p.lastPlayed > prev.lastPlayed) latest.set(p.igdbId, p);
+  }
+  const played = [...latest.values()].sort((a, b) => b.lastPlayed - a.lastPlayed);
   const since = (now - RECENT_DAYS * DAY_MS) / 1000;
   const recent = played.filter((g) => g.lastPlayed >= since);
   const chosen = recent.length ? recent : played.slice(0, FALLBACK_COUNT);
-  return { ids: [...new Set(chosen.map((g) => g.igdbId))], fallback: !recent.length, appidOf: new Map(chosen.map((g) => [g.igdbId, g.appid])) };
+  return { ids: chosen.map((g) => g.igdbId), fallback: !recent.length, from: new Map(chosen.map((g) => [g.igdbId, g])) };
+}
+
+// Steam alone, as before PlayStation (the tests' long-standing shape).
+export function steamPlayingIds(owned, match, dismissed, now = Date.now()) {
+  const r = playingIds(steamPlays(owned, match), dismissed, now);
+  return { ids: r.ids, fallback: r.fallback, appidOf: new Map([...r.from].map(([id, p]) => [id, p.ref])) };
 }
 
 // What a run changes, from what it read. Pure, so every rule above is tested
-// (test-mygames.mjs) without Steam, IGDB or a store.
-//   owned, wishlist: readSteam's; match: Map appid → igdbId (hits only);
-//   list: games:list as { [igdbId]: entry }; dismissed: Set of igdbId.
-// Returns { add: [{ igdbId, status, steamAppId }], move: [igdbId], remove: [igdbId], fallback }.
-export function planSteamImport({ owned, wishlist, match, list, dismissed, now = Date.now() }) {
+// (test-mygames.mjs) without Steam, Sony, IGDB or a store.
+//   plays: [{ igdbId, lastPlayed (s), source, ref }] from every source read
+//     (steamPlays, psnPlays); wishlist: [{ igdbId, ref }] (Steam's);
+//   ownedIds: Set of igdbId Steam owns (a bought wishlist game stays wanted);
+//   list: games:list as { [igdbId]: entry }; dismissed: Set of igdbId;
+//   frozen: Set of sources not read this run (their entries are left alone).
+// Returns { add: [{ igdbId, status, source, ref }], move: [igdbId], remove: [igdbId], fallback }.
+export const IMPORT_SOURCES = ['steam', 'psn'];
+export function planImport({ plays, wishlist = [], ownedIds = new Set(), list, dismissed, frozen = new Set(), now = Date.now() }) {
   const entry = (id) => list[String(id)] || null;
-  const ours = (e) => e && e.source === 'steam';
+  const ours = (e) => !!e && IMPORT_SOURCES.includes(e.source);
+  const live = (e) => ours(e) && !frozen.has(e.source);
   // Beaten and Did not finish games are done: skipped like dismissed ones,
   // so the fallback's three are three games still in play.
   const done = new Set(Object.values(list).filter((e) => e && (e.status === 'beaten' || e.status === 'dropped')).map((e) => e.igdbId));
-  const playing = steamPlayingIds(owned, match, new Set([...dismissed, ...done]), now);
+  const playing = playingIds(plays, new Set([...dismissed, ...done]), now);
   const add = [];
   const move = [];
   const remove = [];
@@ -123,28 +151,36 @@ export function planSteamImport({ owned, wishlist, match, list, dismissed, now =
   for (const id of playing.ids) {
     placed.add(id);
     const e = entry(id);
-    if (!e) add.push({ igdbId: id, status: 'playing', steamAppId: playing.appidOf.get(id) });
+    const p = playing.from.get(id);
+    if (!e) add.push({ igdbId: id, status: 'playing', source: p.source, ref: p.ref });
     else if (e.status === 'want' && (!playing.fallback || ours(e))) move.push(id);
   }
   const wishIds = new Map();
-  for (const w of wishlist) {
-    const id = match.get(w.appid);
-    if (Number.isSafeInteger(id) && !wishIds.has(id)) wishIds.set(id, w.appid);
-  }
-  for (const [id, appid] of wishIds) {
+  for (const w of wishlist) if (Number.isSafeInteger(w.igdbId) && !wishIds.has(w.igdbId)) wishIds.set(w.igdbId, w.ref);
+  for (const [id, ref] of wishIds) {
     if (placed.has(id) || dismissed.has(id) || entry(id)) continue;
     placed.add(id);
-    add.push({ igdbId: id, status: 'want', steamAppId: appid });
+    add.push({ igdbId: id, status: 'want', source: 'steam', ref });
   }
-  const ownedIds = new Set(owned.map((g) => match.get(g.appid)).filter(Number.isSafeInteger));
   const keepPlaying = new Set(playing.ids);
   for (const e of Object.values(list)) {
-    if (!ours(e) || !Number.isSafeInteger(e.igdbId)) continue;
+    if (!live(e) || !Number.isSafeInteger(e.igdbId)) continue;
     if (e.status === 'playing' && !keepPlaying.has(e.igdbId)) remove.push(e.igdbId);
     // Bought (owned) but not yet played: it stays wanted.
-    if (e.status === 'want' && !wishIds.has(e.igdbId) && !ownedIds.has(e.igdbId) && !keepPlaying.has(e.igdbId)) remove.push(e.igdbId);
+    if (e.status === 'want' && e.source === 'steam' && !wishIds.has(e.igdbId) && !ownedIds.has(e.igdbId) && !keepPlaying.has(e.igdbId)) remove.push(e.igdbId);
   }
   return { add, move, remove, fallback: playing.fallback };
+}
+
+// Steam alone (the tests' long-standing shape: add carries steamAppId).
+export function planSteamImport({ owned, wishlist, match, list, dismissed, now = Date.now() }) {
+  const plan = planImport({
+    plays: steamPlays(owned, match),
+    wishlist: wishlist.map((w) => ({ igdbId: match.get(w.appid), ref: w.appid })),
+    ownedIds: new Set(owned.map((g) => match.get(g.appid)).filter(Number.isSafeInteger)),
+    list, dismissed, now,
+  });
+  return { ...plan, add: plan.add.map(({ igdbId, status, ref }) => ({ igdbId, status, steamAppId: ref })) };
 }
 
 // The whole library's play time by IGDB id, for the page (and History later).

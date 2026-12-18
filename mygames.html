@@ -29,10 +29,10 @@
 		(the Finished card) or Did not finish. All four are the manager's own
 		lists (resource=
 		gameslist, api/_lib/gamelist.mjs, Upstash games:list; public to read,
-		so the lists show logged out). Steam fills them too: the server's
-		import (resource=gamesrefresh, api/_lib/steamimport.mjs) runs on
-		cron-job.org's schedule, and the Admin tab's Steam card shows its last
-		run and runs one now. The other cards, one per card myTV has
+		so the lists show logged out). Steam and PlayStation fill them too: the
+		server's import (resource=gamesrefresh, api/_lib/steamimport.mjs and
+		psnimport.mjs) runs on cron-job.org's schedule, and the Admin tab's
+		Imports card shows its last run and runs one now. The other cards, one per card myTV has
 		(History), is drawn empty; Releasing soon was dropped as duplicating
 		Discover's Anticipated, and Did not finish took its place beside Playing. Everything rides api/fam.js like myTV's Trakt calls (the
 		12-function cap).
@@ -1316,7 +1316,7 @@
 			const res = await fetch(API_URL, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
-				body: JSON.stringify({ resource: 'gamessettings', settings: { platforms: gameSettings.platforms, steamImport: gameSettings.steamImport } }),
+				body: JSON.stringify({ resource: 'gamessettings', settings: { platforms: gameSettings.platforms, steamImport: gameSettings.steamImport, psnImport: gameSettings.psnImport !== false } }),
 			});
 			const body = await res.json().catch(() => ({}));
 			if (res.status === 401) { gameSettings = before; settingsSaving = false; expireSession(); return; }
@@ -1366,7 +1366,7 @@
 		}
 		card.appendChild(list);
 		if (settingsError) card.appendChild(el('p', { class: 'steam-line steam-error', text: `Not saved: ${settingsError}` }));
-		card.appendChild(el('div', { class: 'ql-note', text: 'Ticked platforms shorten each game\'s platform line to yours (a game on none of them keeps its full line). Steam and Epic both mean PC: IGDB doesn\'t record which store you bought from. Import runs the Steam import on its schedule; switched off, it changes nothing and games it already added stay.' }));
+		card.appendChild(el('div', { class: 'ql-note', text: 'Ticked platforms shorten each game\'s platform line to yours (a game on none of them keeps its full line). Steam and Epic both mean PC: IGDB doesn\'t record which store you bought from. Import runs that platform\'s import (Steam, PlayStation) on its schedule; switched off, it reads nothing and the games it already added stay.' }));
 		return card;
 	}
 
@@ -1380,9 +1380,9 @@
 		return kept.length ? kept : platforms;
 	}
 
-	// ---- Steam import card ------------------------------------------------------
+	// ---- Imports card (Steam and PlayStation; steam* names from before PSN) -----
 	// The import itself runs on the server (api/fam.js resource=gamesrefresh,
-	// api/_lib/steamimport.mjs), on cron-job.org's schedule; this card shows
+	// api/_lib/steamimport.mjs, psnimport.mjs), on cron-job.org's schedule; this card shows
 	// how the last run went and runs one now. A run answers with the whole
 	// list, so the Games tab is current when you switch back.
 	let steamCardEl = null;
@@ -1426,7 +1426,7 @@
 			if (!out) return;
 			steamStatus = out.status;
 			if (Array.isArray(out.games)) { games = out.games; gamesError = ''; renderLists(); renderSearch(); }
-			setStatus('Steam import done.', 'ok');
+			setStatus('Import done.', 'ok');
 		} catch (err) {
 			steamError = err.message || String(err);
 			loadSteamStatus();
@@ -1441,32 +1441,39 @@
 		steamCardEl = next;
 	}
 	function buildSteamCard() {
-		const head = el('h2', { class: 'card-heading', text: 'Steam' });
+		const head = el('h2', { class: 'card-heading', text: 'Imports' });
 		const card = el('div', { class: 'card' }, [head]);
 		makeCollapsible(card, head, 'steam');
 		const st = steamStatus;
+		const line = (text, cls = '') => el('p', { class: `steam-line${cls ? ` ${cls}` : ''}`, text });
+		const who = (x) => (x.by === 'schedule' ? 'schedule' : 'here');
 		const lines = [];
-		if (steamState === 'loading' && !st) lines.push(el('p', { class: 'steam-line', text: 'Loading…' }));
-		else if (!st) lines.push(el('p', { class: 'steam-line', text: 'No import has run yet.' }));
-		else if (st.off) lines.push(el('p', { class: 'steam-line', text: `Last call ${ctTime(st.at)} (${st.by === 'schedule' ? 'schedule' : 'here'}) did nothing: the import was switched off.` }));
-		else if (!st.ok) lines.push(el('p', { class: 'steam-line steam-error', text: `Last import failed ${ctTime(st.at)} (${st.by === 'schedule' ? 'schedule' : 'here'}): ${st.error}` }));
+		if (steamState === 'loading' && !st) lines.push(line('Loading…'));
+		else if (!st) lines.push(line('No import has run yet.'));
+		else if (st.off) lines.push(line(`Last call ${ctTime(st.at)} (${who(st)}) did nothing: both imports are switched off.`));
+		else if (!st.ok) lines.push(line(`Last import failed ${ctTime(st.at)} (${who(st)}): ${st.error}`, 'steam-error'));
 		else {
 			const n = (a) => (Array.isArray(a) ? a.length : 0);
-			lines.push(el('p', { class: 'steam-line', text: `Last import ${ctTime(st.at)} (${st.by === 'schedule' ? 'schedule' : 'here'}): ${n(st.added)} added, ${n(st.moved)} moved to Playing, ${n(st.removed)} taken off. ${st.matched} of ${st.owned + st.wishlist} Steam games matched on IGDB (${st.owned} owned, ${st.wishlist} wishlisted).` }));
-			if (st.fallback) lines.push(el('p', { class: 'steam-line', text: 'Nothing played on Steam in 30 days, so Playing shows the last 3 you played.' }));
+			lines.push(line(`Last import ${ctTime(st.at)} (${who(st)}): ${n(st.added)} added, ${n(st.moved)} moved to Playing, ${n(st.removed)} taken off.`));
+			// Each source's own line; a status from before PlayStation has Steam's counts at the top.
+			const steam = st.steam || (Number.isFinite(st.owned) ? { ok: true, owned: st.owned, wishlist: st.wishlist, matched: st.matched } : null);
+			if (steam) lines.push(steam.off ? line('Steam: switched off.') : !steam.ok ? line(`Steam: ${steam.error}`, 'steam-error') : line(`Steam: ${steam.matched} of ${steam.owned + steam.wishlist} games matched on IGDB (${steam.owned} owned, ${steam.wishlist} wishlisted).`));
+			const psn = st.psn;
+			if (psn) lines.push(psn.off ? line('PlayStation: switched off.') : !psn.ok ? line(`PlayStation: ${psn.error}`, 'steam-error') : line(`PlayStation: ${psn.matched} of ${psn.played} played games matched on IGDB${psn.waiting ? ` (${psn.waiting} more to look up next run)` : ''}. Apps like Netflix never match, so they stay off the lists.`));
+			if (st.fallback) lines.push(line('Nothing played in 30 days, so Playing shows the last 3 you played.'));
 			for (const [label, names] of [['Added', st.added], ['Moved to Playing', st.moved], ['Taken off', st.removed]]) {
-				if (n(names)) lines.push(el('p', { class: 'steam-line steam-names', text: `${label}: ${names.join('; ')}` }));
+				if (n(names)) lines.push(line(`${label}: ${names.join('; ')}`, 'steam-names'));
 			}
 		}
-		if (steamError) lines.push(el('p', { class: 'steam-line steam-error', text: steamError }));
+		if (steamError) lines.push(line(steamError, 'steam-error'));
 		lines.forEach((l) => card.appendChild(l));
-		const btn = el('button', { type: 'button', class: 'task-add-btn', text: steamState === 'running' ? 'Importing…' : 'Import from Steam now' });
-		const off = !!gameSettings && gameSettings.steamImport === false;
+		const btn = el('button', { type: 'button', class: 'task-add-btn', text: steamState === 'running' ? 'Importing…' : 'Import now' });
+		const off = !!gameSettings && gameSettings.steamImport === false && gameSettings.psnImport === false;
 		btn.disabled = steamState === 'running' || off;
-		if (off) card.appendChild(el('p', { class: 'steam-line', text: 'The Steam import is switched off on the Platforms card.' }));
+		if (off) card.appendChild(line('Both imports are switched off on the Platforms card.'));
 		btn.addEventListener('click', runSteamImport);
 		card.appendChild(el('div', { class: 'ql-actions' }, [btn]));
-		card.appendChild(el('div', { class: 'ql-note', text: 'Playing gets Steam games played in the last 30 days (or the last 3 played); Wishlist gets your Steam wishlist. The import only moves or removes games it added; a game you take off with × stays off.' }));
+		card.appendChild(el('div', { class: 'ql-note', text: 'Playing gets the games you played on Steam or PlayStation in the last 30 days (or the last 3 you played); Wishlist gets your Steam wishlist. The import only moves or removes games it added; a game you take off with × stays off. When PlayStation says the sign-in expired, put a fresh npsso in Vercel\'s PSN_NPSSO.' }));
 		return card;
 	}
 
@@ -1551,7 +1558,7 @@
 			: el('span', { class: 'game-title', text: g.name });
 		const facts = [g.year || 'Unreleased', myPlatforms(g.platforms).join(', ')].filter(Boolean).join(' · ');
 		const main = [title, el('span', { class: 'game-meta', text: facts })];
-		const play = [STATUS_DAY[g.status] && Date.parse(g.since) ? `${STATUS_DAY[g.status]} ${shortDay(Date.parse(g.since))}` : '', steamPlayText(g.steam), extra || ''].filter(Boolean).join(' · ');
+		const play = [STATUS_DAY[g.status] && Date.parse(g.since) ? `${STATUS_DAY[g.status]} ${shortDay(Date.parse(g.since))}` : '', playText(g), extra || ''].filter(Boolean).join(' · ');
 		if (play) main.push(el('span', { class: 'game-meta game-play', text: play }));
 		for (const m of more || []) if (m) main.push(m);
 		const kids = [cover, el('div', { class: 'game-main' }, main)];
@@ -1577,16 +1584,24 @@
 		if (ctYear(d) !== ctYear(new Date())) opts.year = 'numeric';
 		return d.toLocaleString('en-US', opts);
 	}
-	function steamPlayText(st) {
-		if (!st || !(st.minutes > 0)) return '';
-		const parts = [`${playHours(st.minutes)} on Steam`];
-		if (st.lastPlayed) parts.push(`played ${shortDay(st.lastPlayed * 1000)}`);
+	// "55h on Steam · 12h on PlayStation · played Feb 2": each platform's play
+	// time (from the server's import libraries), then the latest play on any.
+	function playText(g) {
+		const on = [['steam', 'Steam'], ['psn', 'PlayStation']].filter(([k]) => g && g[k] && g[k].minutes > 0);
+		if (!on.length) return '';
+		const parts = on.map(([k, label]) => `${playHours(g[k].minutes)} on ${label}`);
+		const last = Math.max(0, ...on.map(([k]) => g[k].lastPlayed || 0));
+		if (last) parts.push(`played ${shortDay(last * 1000)}`);
 		return parts.join(' · ');
 	}
 	// When a game was beaten or given up on (its `since`), on those rows.
 	const STATUS_DAY = { beaten: 'Beaten', dropped: 'Dropped' };
-	// Playing: last played first (Steam's date, else when it went on the list).
-	const playedAt = (g) => (g.steam && g.steam.lastPlayed ? g.steam.lastPlayed * 1000 : Date.parse(g.since) || 0);
+	// Playing: last played first (the latest of Steam's and PlayStation's
+	// dates, else when it went on the list).
+	const playedAt = (g) => {
+		const last = Math.max(0, ...['steam', 'psn'].map((k) => (g[k] && g[k].lastPlayed) || 0));
+		return last ? last * 1000 : Date.parse(g.since) || 0;
+	};
 	// Playing and Did not finish show PAGE_SIZE rows a page, with myTV's
 	// ‹ 1–5 of 20 › pager (fillPaged); Finished, Wishlist and Discover are
 	// strips of tiles (fillStrip).
