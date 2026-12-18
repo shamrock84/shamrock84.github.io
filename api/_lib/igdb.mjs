@@ -14,6 +14,11 @@
 // IGDB (revoked, or the secret rotated) drops the kept token and retries once
 // with a new one; that is safe because a search changes nothing.
 //
+// Rotating the secret (Twitch's "New Secret" retires the old one): paste it
+// into Vercel AND the GitHub Actions secret of the same name (probe-steam.yml
+// matches Steam games on IGDB with it), then ship a commit touching api/, or
+// Vercel's ignoreCommand skips the deploy and keeps the old value.
+//
 // IGDB queries are Apicalypse text, not JSON. The search term is a quoted
 // string in it, so it is escaped (apicalypseString) and the validator caps it;
 // nothing else from the request reaches the query.
