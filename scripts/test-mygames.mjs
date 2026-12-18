@@ -1134,7 +1134,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   for (const id of ['playing-pager', 'dropped-pager']) assert.ok(html.includes(`id="${id}"`), id);
   for (const id of ['beaten-list', 'want-list', 'discover-list']) assert.ok(html.includes(`<div class="strip" id="${id}">`) && html.includes(`data-strip="${id}" data-dir="1"`), `${id} is a strip with arrows`);
   assert.ok(!html.includes('want-pager') && !html.includes('h-upcoming') && !html.includes('Releasing soon</h2>'), 'Releasing soon is gone; Want to play has no pager');
-  assert.ok(html.indexOf('id="h-playing"') < html.indexOf('id="h-dropped"') && html.indexOf('id="h-dropped"') < html.indexOf('id="h-review"'), 'Did not finish sits beside Playing, above Review');
+  assert.ok(html.indexOf('id="h-playing"') < html.indexOf('id="h-dropped"') && html.indexOf('id="h-dropped"') < html.indexOf('id="h-review"'), 'Did not finish sits beside Playing, above Finished');
   assert.ok(/fillStrip\('want-list'/.test(html) && /g\.status === 'want'\s*\? el\('button', \{ type: 'button', class: 'tile-btn', text: '▶/.test(html), "Want to play's tiles start with ▶");
   {
     const wc = { releaseDay: runInNewContext(`${pick('releaseDay')}\nreleaseDay`, {}) };
@@ -1193,7 +1193,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.equal(ids(ctx.shelfRows('dropped')), '[2,3,1]', 'Recent: the server’s order, newest first');
   assert.equal(ids(ctx.shelfRows('beaten')), '[5]');
   ctx.cardView.review = 'rated';
-  assert.equal(ids(ctx.shelfRows('beaten')), '[5,4,3,1]', 'Review’s Top rated view');
+  assert.equal(ids(ctx.shelfRows('beaten')), '[5,4,3,1]', 'Finished’s Top rated view');
   for (const id of ['review-rate-bar', 'playing-rate-bar', 'dropped-rate-bar']) assert.ok(html.includes(`id="${id}"`), id);
   assert.ok(html.includes('data-card="review" data-view="rated"') && html.includes('data-card="dropped" data-view="rating"'), 'the two new toggles');
   assert.ok(html.includes("dropped: { key: 'mygames.droppedView', views: ['recent', 'rating'], start: 'rating'"), 'Did not finish opens on Rating, as myTV');
