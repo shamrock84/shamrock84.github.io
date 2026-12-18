@@ -107,6 +107,17 @@ async function discover() {
   const deep = await q('popularity_primitives', 'fields game_id, value; where popularity_type = 1; sort value desc; limit 500;');
   if (deep && deep.length) console.log(`   values ${deep[0].value} .. ${deep[deep.length - 1].value}`);
 
+  console.log('\n== themes (for leaving adult games out)');
+  const themes = await q('themes', 'fields id, name; limit 100; sort id asc;');
+  console.log(`   ${(themes || []).map((t) => `${t.id} ${t.name}`).join(' | ')}`);
+  if (deep && deep.length) {
+    const ids500 = deep.map((p) => p.game_id).join(',');
+    for (const where of ['themes = (42)', 'themes != (42)', 'themes = !(42)', 'themes = null']) {
+      const rows = await q('games', `fields name, themes, total_rating_count, hypes; where id = (${ids500}) & ${where}; limit 500;`);
+      console.log(`   ${where}: ${rows ? rows.length : 'FAILED'}${rows && where === 'themes = (42)' ? ` -> ${rows.slice(0, 25).map((r) => `${r.name} (${r.total_rating_count ?? 0}r/${r.hypes ?? 0}h)`).join('; ')}` : ''}`);
+    }
+  }
+
   // The card's own lists (igdb.mjs), for the live Platforms settings (public GET).
   const sr = await fetch(`${API_BASE}/api/fam?resource=gamessettings`).then((r) => r.json()).catch(() => null);
   const ids = chosenPlatformIds(readSettings(sr && sr.settings));
