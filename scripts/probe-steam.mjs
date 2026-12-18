@@ -28,7 +28,25 @@
 //      source Steam), so an import can match by id, never by name.
 //
 // RUN log (record what each run settled here, as probe-psn.mjs does):
-//   (none yet)
+//   RUN 1 (2026-12-17/18, the manager's account; IGDB step from the 18th,
+//     once the Twitch secrets were in GitHub): every call answered 200, no
+//     rate-limit headers.
+//     - Profile public (communityvisibilitystate 3). 352 games owned, 101
+//       played, 507.9h in all; playtime_forever is minutes, split per OS and
+//       Steam Deck too. Most played: Hogwarts Legacy 55h, Octopath Traveler
+//       II 42h, Dave the Diver 31h.
+//     - rtime_last_played on 106 games; a few say 1970-01-02, Steam's "never
+//       recorded": ignore any date before Steam kept them. 251 owned games
+//       never played (bundles, giveaways): never list those automatically.
+//     - Nothing played in two weeks, so GetRecentlyPlayedGames and
+//       playtime_2weeks were empty: "playing now" has to come from
+//       rtime_last_played, not the two-week figures.
+//     - Wishlist: 66 items, but only appid, priority (all 0) and date_added;
+//       no names. Names come from IGDB by app id.
+//     - Achievements read fine (Hogwarts Legacy 23 of 45).
+//     - IGDB: Steam is external_game_source 1; 350 of 352 owned games match
+//       by app id (100 of 101 played; the miss is a free prologue). Spot
+//       checks agree. So an import matches by id, never by name.
 
 const STEAM = 'https://api.steampowered.com';
 const IGDB = 'https://api.igdb.com/v4';
