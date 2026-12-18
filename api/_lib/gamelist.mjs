@@ -1,5 +1,5 @@
-// myGames' own lists (mygames.html): which games the manager is Playing and
-// which they Want to play. IGDB (igdb.mjs) is only the catalogue; the lists
+// myGames' own lists (mygames.html): which games the manager is Playing,
+// Wants to play, has Beaten, or gave up on (Did not finish). IGDB (igdb.mjs) is only the catalogue; the lists
 // are ours, in one Upstash hash, `games:list`, one field per game keyed by
 // its IGDB id. A field per game, not one document, so every write is a single
 // HSET or HDEL and two writes can never undo each other (no read-modify-write
@@ -21,7 +21,11 @@
 // status (Want to play's Start sets it, so Playing orders by when started).
 
 export const GAMES_LIST_KEY = 'games:list';
-export const LIST_STATUSES = ['want', 'playing'];
+// want: Want to play; playing: Playing; beaten: Beaten (the Review card);
+// dropped: Did not finish. Only want and playing are ever set by the Steam
+// import; beaten and dropped are always the manager's own (a hand change,
+// so the import's marks are shed and it never moves them again).
+export const LIST_STATUSES = ['want', 'playing', 'beaten', 'dropped'];
 const MAX_NAME = 200;
 const MAX_PLATFORMS = 30;
 const MAX_PLATFORM = 60;
@@ -61,7 +65,7 @@ export function validateGame(g) {
 export function validateListWrite(body) {
   const b = body || {};
   if (b.action === 'set') {
-    if (!LIST_STATUSES.includes(b.status)) return { error: `status must be ${LIST_STATUSES.map((s) => `"${s}"`).join(' or ')}.` };
+    if (!LIST_STATUSES.includes(b.status)) return { error: `status must be one of ${LIST_STATUSES.map((s) => `"${s}"`).join(', ')}.` };
     const { value: game, error } = validateGame(b.game);
     if (error) return { error };
     return { value: { action: 'set', status: b.status, game } };

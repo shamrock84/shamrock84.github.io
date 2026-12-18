@@ -17,7 +17,8 @@
 //     to play entries when they leave the wishlist without being bought.
 //     A game placed or touched by hand is never removed or demoted.
 //   - Nothing the manager took off a list (×, games:dismissed) comes back
-//     on its own; adding it by hand clears that.
+//     on its own; adding it by hand clears that. Games on Beaten or Did not
+//     finish are skipped the same way when choosing Playing.
 //   - Owned but never played games (251 of 352 in RUN 1) are never listed.
 //
 // Matches are kept in games:steam:match (appid → { igdbId | null, at }), so
@@ -110,7 +111,10 @@ export function steamPlayingIds(owned, match, dismissed, now = Date.now()) {
 export function planSteamImport({ owned, wishlist, match, list, dismissed, now = Date.now() }) {
   const entry = (id) => list[String(id)] || null;
   const ours = (e) => e && e.source === 'steam';
-  const playing = steamPlayingIds(owned, match, dismissed, now);
+  // Beaten and Did not finish games are done: skipped like dismissed ones,
+  // so the fallback's three are three games still in play.
+  const done = new Set(Object.values(list).filter((e) => e && (e.status === 'beaten' || e.status === 'dropped')).map((e) => e.igdbId));
+  const playing = steamPlayingIds(owned, match, new Set([...dismissed, ...done]), now);
   const add = [];
   const move = [];
   const remove = [];
