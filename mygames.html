@@ -25,13 +25,15 @@
 
 		Partly a skeleton still. Add a game searches IGDB (logged in only;
 		api/fam.js resource=gamesearch, api/_lib/igdb.mjs), and a result goes
-		on Want to play or Playing, the manager's own lists (resource=
+		on Want to play or Playing; Playing's rows move a game on to Beaten
+		(the Review card) or Did not finish. All four are the manager's own
+		lists (resource=
 		gameslist, api/_lib/gamelist.mjs, Upstash games:list; public to read,
 		so the lists show logged out). Steam fills them too: the server's
 		import (resource=gamesrefresh, api/_lib/steamimport.mjs) runs on
 		cron-job.org's schedule, and the Admin tab's Steam card shows its last
 		run and runs one now. The other cards, one per card myTV has
-		(Releasing soon, Review, Did not finish, Discover, History), are drawn
+		(Releasing soon, Discover, History), are drawn
 		empty. Everything rides api/fam.js like myTV's Trakt calls (the
 		12-function cap).
 
@@ -379,8 +381,8 @@
 	<div id="games-view" style="display: flex; flex-direction: column; gap: 1rem;">
 		<section class="stats" id="stats" aria-label="Totals">
 			<div class="stat"><span class="stat-n" id="stat-playing">—</span><span class="stat-label">Playing</span></div>
-			<div class="stat"><span class="stat-n">—</span><span class="stat-label">Beaten this year</span></div>
-			<div class="stat"><span class="stat-n">—</span><span class="stat-label">Beaten</span></div>
+			<div class="stat"><span class="stat-n" id="stat-beaten-year">—</span><span class="stat-label">Beaten this year</span></div>
+			<div class="stat"><span class="stat-n" id="stat-beaten">—</span><span class="stat-label">Beaten</span></div>
 			<div class="stat"><span class="stat-n" id="stat-want">—</span><span class="stat-label">Want to play</span></div>
 		</section>
 
@@ -411,8 +413,8 @@
 		</div>
 
 		<section class="card" aria-labelledby="h-review">
-			<div class="card-head"><h2 class="card-heading" id="h-review">Review</h2></div>
-			<p class="empty">Games you've beaten, and your top rated, will appear here.</p>
+			<div class="card-head"><h2 class="card-heading" id="h-review">Review</h2><span class="card-note" id="beaten-note"></span></div>
+			<div class="game-list" id="beaten-list"><p class="empty">Loading…</p></div>
 		</section>
 
 		<div class="row row-even">
@@ -421,8 +423,8 @@
 				<div class="game-list" id="want-list"><p class="empty">Loading…</p></div>
 			</section>
 			<section class="card half" aria-labelledby="h-dropped">
-				<div class="card-head"><h2 class="card-heading" id="h-dropped">Did not finish</h2></div>
-				<p class="empty">Games you gave up on will appear here.</p>
+				<div class="card-head"><h2 class="card-heading" id="h-dropped">Did not finish</h2><span class="card-note" id="dropped-note"></span></div>
+				<div class="game-list" id="dropped-list"><p class="empty">Loading…</p></div>
 			</section>
 		</div>
 
@@ -1413,7 +1415,7 @@
 			: el('span', { class: 'game-title', text: g.name });
 		const facts = [g.year || 'Unreleased', myPlatforms(g.platforms).join(', ')].filter(Boolean).join(' · ');
 		const main = [title, el('span', { class: 'game-meta', text: facts })];
-		const play = steamPlayText(g.steam);
+		const play = [STATUS_DAY[g.status] && Date.parse(g.since) ? `${STATUS_DAY[g.status]} ${shortDay(Date.parse(g.since))}` : '', steamPlayText(g.steam)].filter(Boolean).join(' · ');
 		if (play) main.push(el('span', { class: 'game-meta game-play', text: play }));
 		const kids = [cover, el('div', { class: 'game-main' }, main)];
 		if (actions && actions.length) kids.push(el('div', { class: 'game-actions' }, actions));
@@ -1428,23 +1430,29 @@
 		const h = min / 60;
 		return `${h < 10 ? h.toFixed(1).replace(/\.0$/, '') : Math.round(h)}h`;
 	}
+	// "Feb 2", or "Feb 2, 2025" outside this year; Central Time.
+	function ctYear(d) {
+		return d.toLocaleString('en-US', { timeZone: 'America/Chicago', year: 'numeric' });
+	}
+	function shortDay(ms) {
+		const d = new Date(ms);
+		const opts = { timeZone: 'America/Chicago', month: 'short', day: 'numeric' };
+		if (ctYear(d) !== ctYear(new Date())) opts.year = 'numeric';
+		return d.toLocaleString('en-US', opts);
+	}
 	function steamPlayText(st) {
 		if (!st || !(st.minutes > 0)) return '';
 		const parts = [`${playHours(st.minutes)} on Steam`];
-		if (st.lastPlayed) {
-			const d = new Date(st.lastPlayed * 1000);
-			const year = (x) => x.toLocaleString('en-US', { timeZone: 'America/Chicago', year: 'numeric' });
-			const opts = { timeZone: 'America/Chicago', month: 'short', day: 'numeric' };
-			if (year(d) !== year(new Date())) opts.year = 'numeric';
-			parts.push(`played ${d.toLocaleString('en-US', opts)}`);
-		}
+		if (st.lastPlayed) parts.push(`played ${shortDay(st.lastPlayed * 1000)}`);
 		return parts.join(' · ');
 	}
+	// When a game was beaten or given up on (its `since`), on those rows.
+	const STATUS_DAY = { beaten: 'Beaten', dropped: 'Dropped' };
 	// Playing: last played first (Steam's date, else when it went on the list).
 	const playedAt = (g) => (g.steam && g.steam.lastPlayed ? g.steam.lastPlayed * 1000 : Date.parse(g.since) || 0);
 	// A long list shows its first LIST_PAGE rows; the card's button shows all.
 	const LIST_PAGE = 10;
-	const listOpen = { playing: false, want: false };
+	const listOpen = { playing: false, want: false, beaten: false, dropped: false };
 
 	// ---- Playing and Want to play (gameslist) -------------------------------------
 	// The lists are ours in Upstash (api/_lib/gamelist.mjs), not IGDB's: a game
@@ -1455,7 +1463,7 @@
 	let games = null;
 	let gamesError = '';
 	const listBusy = new Set();
-	const LIST_LABEL = { want: 'Want to play', playing: 'Playing' };
+	const LIST_LABEL = { want: 'Want to play', playing: 'Playing', beaten: 'Beaten', dropped: 'Did not finish' };
 	const listed = (id) => (games || []).find((g) => g.igdbId === id) || null;
 
 	async function loadGames() {
@@ -1516,16 +1524,25 @@
 		if (!games) return [];
 		const busy = listBusy.has(g.igdbId);
 		const on = listed(g.igdbId);
-		if (on && on.status === 'playing') return [el('span', { class: 'game-on', text: 'On Playing' })];
-		if (on) return [el('span', { class: 'game-on', text: 'On Want to play' }), gameBtn('Start', () => setListed(g, 'playing'), busy, 'Move to Playing')];
+		if (on && on.status === 'want') return [el('span', { class: 'game-on', text: 'On Want to play' }), gameBtn('Start', () => setListed(g, 'playing'), busy, 'Move to Playing')];
+		if (on) return [el('span', { class: 'game-on', text: `On ${LIST_LABEL[on.status]}` })];
 		return [gameBtn('Want to play', () => setListed(g, 'want'), busy), gameBtn('Playing', () => setListed(g, 'playing'), busy)];
 	}
-	// A list row, logged in: Want to play's Start, and × on both.
+	// A list row, logged in: the moves that list allows, then ×.
+	//   Want to play: Start. Playing: Beaten, Drop (to Did not finish).
+	//   Beaten: Play again. Did not finish: Resume. (Each back to Playing,
+	//   so a wrong tap is one tap to undo.)
 	function listActions(g) {
 		if (!isLoggedIn()) return [];
 		const busy = listBusy.has(g.igdbId);
 		const out = [];
 		if (g.status === 'want') out.push(gameBtn('Start', () => setListed(g, 'playing'), busy, 'Move to Playing'));
+		if (g.status === 'playing') {
+			out.push(gameBtn('Beaten', () => setListed(g, 'beaten'), busy, 'Move to Beaten'));
+			out.push(gameBtn('Drop', () => setListed(g, 'dropped'), busy, 'Move to Did not finish'));
+		}
+		if (g.status === 'beaten') out.push(gameBtn('Play again', () => setListed(g, 'playing'), busy, 'Move back to Playing'));
+		if (g.status === 'dropped') out.push(gameBtn('Resume', () => setListed(g, 'playing'), busy, 'Move back to Playing'));
 		const x = el('button', { type: 'button', class: 'game-remove', text: '×', title: `Take off ${LIST_LABEL[g.status]}`, 'aria-label': `Take ${g.name} off ${LIST_LABEL[g.status]}` });
 		x.disabled = busy;
 		x.addEventListener('click', () => removeListed(g));
@@ -1537,14 +1554,19 @@
 		const shelves = [
 			['playing', 'playing-list', 'playing-note', 'stat-playing', 'Games in progress will appear here.'],
 			['want', 'want-list', 'want-note', 'stat-want', 'Games you mean to start will appear here.'],
+			['beaten', 'beaten-list', 'beaten-note', 'stat-beaten', 'Games you’ve beaten will appear here.'],
+			['dropped', 'dropped-list', 'dropped-note', null, 'Games you gave up on will appear here.'],
 		];
+		// Beaten this year: by when it moved to Beaten, in Central Time.
+		const thisYear = ctYear(new Date());
+		document.getElementById('stat-beaten-year').textContent = games ? String(games.filter((g) => g.status === 'beaten' && Date.parse(g.since) && ctYear(new Date(Date.parse(g.since))) === thisYear).length) : '—';
 		for (const [status, listId, noteId, statId, emptyText] of shelves) {
 			const box = document.getElementById(listId);
 			const rows = (games || []).filter((g) => g.status === status);
 			if (status === 'playing') rows.sort((a, b) => playedAt(b) - playedAt(a) || a.name.localeCompare(b.name));
 			box.textContent = '';
 			document.getElementById(noteId).textContent = games && rows.length ? String(rows.length) : '';
-			document.getElementById(statId).textContent = games ? String(rows.length) : '—';
+			if (statId) document.getElementById(statId).textContent = games ? String(rows.length) : '—';
 			if (!games) { box.appendChild(el('p', { class: `empty${gamesError ? ' error' : ''}`, text: gamesError ? `Couldn't load the list: ${gamesError}` : 'Loading…' })); continue; }
 			if (!rows.length) { box.appendChild(el('p', { class: 'empty', text: emptyText })); continue; }
 			const shown = listOpen[status] ? rows : rows.slice(0, LIST_PAGE);

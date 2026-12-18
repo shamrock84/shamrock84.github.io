@@ -313,7 +313,9 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   }
   assert.equal(validateListWrite({ action: 'set', status: 'want', game: hit }).value.status, 'want');
   assert.equal(validateListWrite({ action: 'set', status: 'playing', game: hit }).value.game.igdbId, 113112);
-  assert.ok(validateListWrite({ action: 'set', status: 'beaten', game: hit }).error, 'only the two lists so far');
+  assert.equal(validateListWrite({ action: 'set', status: 'beaten', game: hit }).value.status, 'beaten');
+  assert.equal(validateListWrite({ action: 'set', status: 'dropped', game: hit }).value.status, 'dropped');
+  assert.ok(validateListWrite({ action: 'set', status: 'finished', game: hit }).error, 'only the four lists');
   assert.ok(validateListWrite({ action: 'set', status: 'want', game: { igdbId: 1 } }).error);
   assert.deepEqual(validateListWrite({ action: 'remove', igdbId: 9 }).value, { action: 'remove', igdbId: 9 });
   assert.ok(validateListWrite({ action: 'remove', igdbId: '9' }).error);
@@ -329,7 +331,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   const started = listEntry(want, { status: 'playing', game: value }, t3);
   assert.deepEqual([started.status, started.added, started.since], ['playing', t1.toISOString(), t3.toISOString()]);
 
-  const order = listGames({ 1: { igdbId: 1, name: 'B', status: 'want', since: '2026-12-01' }, 2: { igdbId: 2, name: 'A', status: 'playing', since: '2026-12-09' }, 3: { igdbId: 3, name: 'C', status: 'want', since: '2026-12-01' }, 4: { igdbId: 4, name: 'Odd', status: 'beaten' }, 5: 'junk', 6: null });
+  const order = listGames({ 1: { igdbId: 1, name: 'B', status: 'want', since: '2026-12-01' }, 2: { igdbId: 2, name: 'A', status: 'playing', since: '2026-12-09' }, 3: { igdbId: 3, name: 'C', status: 'want', since: '2026-12-01' }, 4: { igdbId: 4, name: 'Odd', status: 'abandoned' }, 5: 'junk', 6: null });
   assert.deepEqual(order.map((g) => g.igdbId), [2, 1, 3], 'newest since first, then name; unreadable entries left out');
   assert.deepEqual(listGames({}), []);
 }
@@ -379,7 +381,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     upstashCalls = 0;
     assert.equal((await call('POST', { body: { resource: 'gameslist', action: 'set', status: 'want', game: celeste } })).code, 401, 'a write needs a login');
     assert.equal((await call('POST', { body: { resource: 'gameslist', action: 'set', status: 'want', game: celeste }, token: 'bogus' })).code, 401);
-    const bad = await call('POST', { body: { resource: 'gameslist', action: 'set', status: 'beaten', game: celeste }, token: good });
+    const bad = await call('POST', { body: { resource: 'gameslist', action: 'set', status: 'finished', game: celeste }, token: good });
     assert.equal(bad.code, 400);
     assert.match(bad.body.error, /^Nothing was saved/);
     assert.equal(upstashCalls, 0, 'nothing reached the store before the checks passed');
@@ -480,6 +482,13 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   // Bought (owned, unplayed) after wishlisting: ours stays on Want to play.
   const bought = planSteamImport({ owned: [g(8, null, 0)], wishlist: [], match, list: { 108: mine(108, 'want', 8) }, dismissed: new Set(), now: NOW });
   assert.deepEqual(bought.remove, []);
+  // Beaten and Did not finish are the manager's: a fresh Steam play moves neither.
+  const done = planSteamImport({ owned: [g(1, 1), g(2, 2)], wishlist: [{ appid: 1 }], match, list: { 101: hand(101, 'beaten'), 102: hand(102, 'dropped') }, dismissed: new Set(), now: NOW });
+  assert.deepEqual([done.add, done.move, done.remove], [[], [], []]);
+  // And they don't use up the fallback's three: the next most recent fills in.
+  const refill = planSteamImport({ owned: [g(1, 40), g(2, 50), g(3, 60), g(4, 70)], wishlist: [], match, list: { 101: hand(101, 'beaten') }, dismissed: new Set(), now: NOW });
+  assert.equal(refill.fallback, true);
+  assert.deepEqual(refill.add.map((a) => a.igdbId), [102, 103, 104]);
   // Fallback: an old play moves only the import's own Want to play entries.
   const fb = planSteamImport({ owned: [g(1, 60), g(2, 70)], wishlist: [], match, list: { 101: hand(101, 'want'), 102: mine(102, 'want', 2) }, dismissed: new Set(), now: NOW });
   assert.equal(fb.fallback, true);
@@ -845,7 +854,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   const { runInNewContext } = await import('node:vm');
   const pick = (name) => { const m = html.match(new RegExp(`\\t(function ${name}\\([\\s\\S]*?\\n\\t\\})`)); assert.ok(m, name); return m[1]; };
   const ctx = {};
-  runInNewContext(`${pick('playHours')}\n${pick('steamPlayText')}\nthis.playHours = playHours; this.steamPlayText = steamPlayText;`, ctx);
+  runInNewContext(`${pick('ctYear')}\n${pick('shortDay')}\n${pick('playHours')}\n${pick('steamPlayText')}\nthis.playHours = playHours; this.steamPlayText = steamPlayText; this.shortDay = shortDay;`, ctx);
   assert.equal(ctx.playHours(6), '6m');
   assert.equal(ctx.playHours(60), '1h');
   assert.equal(ctx.playHours(165), '2.8h');
@@ -860,6 +869,23 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   // Central, not UTC: 03:00 UTC on the 5th is still the 4th in Chicago.
   assert.equal(ctx.steamPlayText({ minutes: 90, lastPlayed: Date.parse('2025-03-05T03:00:00Z') / 1000 }), '1.5h on Steam · played Mar 4, 2025');
   assert.ok(html.includes("if (status === 'playing') rows.sort((a, b) => playedAt(b) - playedAt(a)"), 'Playing: last played first');
+  assert.equal(ctx.shortDay(Date.parse('2024-12-18T03:00:00Z')), 'Dec 17, 2024', 'Central, with another year');
+
+  // Beaten and Did not finish: the moves each list allows, and the totals.
+  const la = html.match(/\t(function listActions\([\s\S]*?\n\t\})/)[1];
+  const buttonsFor = (status) => {
+    const made = [];
+    const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: { want: 'Want to play', playing: 'Playing', beaten: 'Beaten', dropped: 'Did not finish' },
+      gameBtn: (text) => { made.push(text); return {}; }, el: (tag, a) => { made.push(a.text); return { addEventListener() {} }; }, setListed() {}, removeListed() {} };
+    runInNewContext(`${la}\nlistActions({ igdbId: 1, name: 'X', status: '${status}' });`, c);
+    return made;
+  };
+  assert.deepEqual(buttonsFor('want'), ['Start', '×']);
+  assert.deepEqual(buttonsFor('playing'), ['Beaten', 'Drop', '×']);
+  assert.deepEqual(buttonsFor('beaten'), ['Play again', '×'], 'a wrong tap is one tap to undo');
+  assert.deepEqual(buttonsFor('dropped'), ['Resume', '×']);
+  for (const id of ['beaten-list', 'dropped-list', 'stat-beaten', 'stat-beaten-year']) assert.ok(html.includes(`id="${id}"`), id);
+  assert.ok(html.includes("g.status === 'beaten' && Date.parse(g.since) && ctYear(new Date(Date.parse(g.since))) === thisYear"), 'Beaten this year counts by the Central year it was beaten');
   assert.ok(html.includes('const LIST_PAGE = 10;') && html.includes('`Show all ${rows.length}`'), 'long lists show ten, then all');
 }
 
