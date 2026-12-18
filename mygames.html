@@ -132,6 +132,16 @@
 		.card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
 		.card-heading { margin: 0; font-size: 1.05rem; color: var(--accent); display: flex; align-items: center; gap: 0.4rem; }
 		.card-note { font-size: 0.8rem; color: var(--muted); }
+		/* Discover's switch (Anticipated / Popular): myTV's small pills, at the
+		   right of the head with the count after it. */
+		.view-toggle { display: inline-flex; gap: 0.3rem; margin-left: auto; }
+		.view-btn {
+			border: 1px solid var(--border); background: var(--card-bg); color: var(--muted);
+			padding: 0.2rem 0.7rem; border-radius: 999px; font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+		}
+		.view-btn:hover:not(.active) { color: var(--accent); border-color: var(--accent); }
+		.view-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; cursor: default; }
+		.view-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 		.empty { font-size: 0.88rem; color: var(--muted); margin: 0; }
 
 		.message { padding: 2rem 0.5rem; text-align: center; color: var(--muted); }
@@ -429,8 +439,15 @@
 		</div>
 
 		<section class="card" aria-labelledby="h-discover">
-			<div class="card-head"><h2 class="card-heading" id="h-discover">Discover</h2></div>
-			<p class="empty">Anticipated and popular games will appear here.</p>
+			<div class="card-head">
+				<h2 class="card-heading" id="h-discover">Discover</h2>
+				<div class="view-toggle" role="group" aria-label="Show in Discover">
+					<button type="button" class="view-btn active" data-view="anticipated" aria-pressed="true">Anticipated</button>
+					<button type="button" class="view-btn" data-view="popular" aria-pressed="false">Popular</button>
+				</div>
+				<span class="card-note" id="discover-note"></span>
+			</div>
+			<div class="game-list" id="discover-list"><p class="empty">Loading…</p></div>
 		</section>
 
 		<section class="card" aria-labelledby="h-history">
@@ -1197,6 +1214,7 @@
 			if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
 			gameSettings = body.settings;
 			setStatus('Platforms saved.', 'ok');
+			loadDiscover(); // its lists are for the ticked platforms
 		} catch (err) {
 			gameSettings = before;
 			settingsError = err.message || String(err);
@@ -1406,7 +1424,7 @@
 		renderSearch();
 	}
 
-	function gameRow(g, actions) {
+	function gameRow(g, actions, extra) {
 		const cover = g.cover
 			? el('img', { class: 'game-cover', src: g.cover, alt: '', loading: 'lazy' })
 			: el('span', { class: 'game-cover', 'aria-hidden': 'true' });
@@ -1415,7 +1433,7 @@
 			: el('span', { class: 'game-title', text: g.name });
 		const facts = [g.year || 'Unreleased', myPlatforms(g.platforms).join(', ')].filter(Boolean).join(' · ');
 		const main = [title, el('span', { class: 'game-meta', text: facts })];
-		const play = [STATUS_DAY[g.status] && Date.parse(g.since) ? `${STATUS_DAY[g.status]} ${shortDay(Date.parse(g.since))}` : '', steamPlayText(g.steam)].filter(Boolean).join(' · ');
+		const play = [STATUS_DAY[g.status] && Date.parse(g.since) ? `${STATUS_DAY[g.status]} ${shortDay(Date.parse(g.since))}` : '', steamPlayText(g.steam), extra || ''].filter(Boolean).join(' · ');
 		if (play) main.push(el('span', { class: 'game-meta game-play', text: play }));
 		const kids = [cover, el('div', { class: 'game-main' }, main)];
 		if (actions && actions.length) kids.push(el('div', { class: 'game-actions' }, actions));
@@ -1452,7 +1470,7 @@
 	const playedAt = (g) => (g.steam && g.steam.lastPlayed ? g.steam.lastPlayed * 1000 : Date.parse(g.since) || 0);
 	// A long list shows its first LIST_PAGE rows; the card's button shows all.
 	const LIST_PAGE = 10;
-	const listOpen = { playing: false, want: false, beaten: false, dropped: false };
+	const listOpen = { playing: false, want: false, beaten: false, dropped: false, discover: false };
 
 	// ---- Playing and Want to play (gameslist) -------------------------------------
 	// The lists are ours in Upstash (api/_lib/gamelist.mjs), not IGDB's: a game
@@ -1577,7 +1595,119 @@
 				box.appendChild(more);
 			}
 		}
+		renderDiscover(); // a game added to a list leaves Discover
 	}
+
+	// ---- Discover (gamesdiscover) ---------------------------------------------------
+	// IGDB's Anticipated (unreleased, most followed) and Popular (most visited
+	// on IGDB now) lists, for the platforms ticked in Admin (api/_lib/
+	// gamesdiscover.mjs; the server caches them 6 hours). Games already on a
+	// list, or marked not interested (−, ours, never IGDB's), are hidden here,
+	// as myTV's chartRows does. Read without a login; Want to play and − need it.
+	let discover = null;
+	let discoverError = '';
+	let discoverIgnored = new Set();
+	const discoverBusy = new Set();
+	const DISCOVER_VIEW_KEY = 'mygames.discoverView';
+	const DISCOVER_NAMES = { anticipated: 'Anticipated', popular: 'Popular' };
+	let discoverView = 'anticipated';
+	try { if (DISCOVER_NAMES[localStorage.getItem(DISCOVER_VIEW_KEY)]) discoverView = localStorage.getItem(DISCOVER_VIEW_KEY); } catch (e) { /* default view */ }
+
+	async function loadDiscover() {
+		try {
+			const res = await fetch(`${API_URL}?resource=gamesdiscover`, { cache: 'no-store' });
+			const body = await res.json().catch(() => ({}));
+			if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+			discover = body;
+			discoverIgnored = new Set(Array.isArray(body.ignored) ? body.ignored : []);
+			discoverError = '';
+		} catch (err) {
+			discoverError = err.message || String(err);
+		}
+		renderDiscover();
+	}
+
+	// A release date as IGDB gives it ("2027-02-23"). IGDB stores a year-only
+	// date as 31 December (probe-igdb RUN 4: dozens of "2027-12-31"), so that
+	// reads as the year alone. A calendar date, so read in UTC, not CT.
+	function releaseText(released) {
+		if (!released) return '';
+		if (released.endsWith('-12-31')) return `Out ${released.slice(0, 4)}`;
+		const d = new Date(`${released}T12:00:00Z`);
+		return `Out ${d.toLocaleString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' })}`;
+	}
+
+	function discoverRows(view) {
+		const rows = discover && Array.isArray(discover[view]) ? discover[view] : [];
+		return rows.filter((g) => !listed(g.igdbId) && !discoverIgnored.has(g.igdbId));
+	}
+
+	async function ignoreDiscover(g, ignore) {
+		if (!isLoggedIn() || discoverBusy.has(g.igdbId)) return;
+		discoverBusy.add(g.igdbId);
+		renderDiscover();
+		try {
+			const res = await fetch(API_URL, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+				body: JSON.stringify({ resource: 'gamesdiscover', action: ignore ? 'ignore' : 'unignore', igdbId: g.igdbId }),
+			});
+			const body = await res.json().catch(() => ({}));
+			if (res.status === 401) { discoverBusy.delete(g.igdbId); expireSession(); return; }
+			if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+			discoverIgnored = new Set(Array.isArray(body.ignored) ? body.ignored : []);
+			setStatus(`${g.name}: hidden from Discover.`, 'ok');
+		} catch (err) {
+			setStatus(`Couldn't save: ${err.message || err}`, 'error');
+		}
+		discoverBusy.delete(g.igdbId);
+		renderDiscover();
+	}
+
+	// Logged in: Want to play, and − (not interested: hidden from Discover).
+	function discoverActions(g) {
+		if (!isLoggedIn() || !games) return [];
+		const busy = listBusy.has(g.igdbId) || discoverBusy.has(g.igdbId);
+		const minus = el('button', { type: 'button', class: 'game-remove', text: '−', title: 'Not interested: hide from Discover', 'aria-label': `Hide ${g.name} from Discover` });
+		minus.disabled = busy;
+		minus.addEventListener('click', () => ignoreDiscover(g, true));
+		return [gameBtn('Want to play', () => setListed(g, 'want'), busy), minus];
+	}
+
+	function renderDiscover() {
+		const box = document.getElementById('discover-list');
+		const note = document.getElementById('discover-note');
+		if (!box) return;
+		document.querySelectorAll('.view-btn[data-view]').forEach((b) => {
+			const on = b.dataset.view === discoverView;
+			b.classList.toggle('active', on);
+			b.setAttribute('aria-pressed', String(on));
+		});
+		box.textContent = '';
+		note.textContent = '';
+		if (!discover) { box.appendChild(el('p', { class: `empty${discoverError ? ' error' : ''}`, text: discoverError ? `Couldn't load Discover: ${discoverError}` : 'Loading…' })); return; }
+		if (!Array.isArray(discover[discoverView])) {
+			box.appendChild(el('p', { class: 'empty error', text: `Couldn't load IGDB's ${DISCOVER_NAMES[discoverView]} list${discover.errors && discover.errors[discoverView] ? `: ${discover.errors[discoverView]}` : '.'}` }));
+			return;
+		}
+		const rows = discoverRows(discoverView);
+		note.textContent = rows.length ? plural(rows.length, 'game') : '';
+		if (!rows.length) { box.appendChild(el('p', { class: 'empty', text: `Nothing new on IGDB's ${DISCOVER_NAMES[discoverView]} list for your platforms.` })); return; }
+		const shown = listOpen.discover ? rows : rows.slice(0, LIST_PAGE);
+		shown.forEach((g) => box.appendChild(gameRow(g, discoverActions(g), discoverView === 'anticipated' ? releaseText(g.released) : '')));
+		if (rows.length > LIST_PAGE) {
+			const more = el('button', { type: 'button', class: 'list-more', text: listOpen.discover ? 'Show fewer' : `Show all ${rows.length}` });
+			more.addEventListener('click', () => { listOpen.discover = !listOpen.discover; renderDiscover(); });
+			box.appendChild(more);
+		}
+	}
+	document.querySelectorAll('.view-btn[data-view]').forEach((b) => b.addEventListener('click', () => {
+		if (b.dataset.view === discoverView) return;
+		discoverView = b.dataset.view;
+		listOpen.discover = false;
+		try { localStorage.setItem(DISCOVER_VIEW_KEY, discoverView); } catch (e) { /* this visit only */ }
+		renderDiscover();
+	}));
 
 	function renderSearch() {
 		const card = document.getElementById('search-card');
@@ -1640,6 +1770,7 @@
 	renderAll();
 	loadGames();
 	loadSettings();
+	loadDiscover();
 	// Not awaited: the bar fills in when it arrives, and a failure just leaves it hidden.
 	// If the page opened on the Admin tab, its Quick Links card was drafted from the
 	// empty list before this arrived: redraft it (unless already edited), or a Save

@@ -9,8 +9,10 @@ name: Probe IGDB game search (manual, read-only)
 # scripts/probe-igdb.mjs's header. Set TWITCH_CLIENT_ID and
 # TWITCH_CLIENT_SECRET in Vercel first.
 #
-# Input: SITE_PASSWORD (repository secret), the Admin login. The Twitch
-# credentials never leave Vercel, so no Twitch secret is needed here.
+# Input: SITE_PASSWORD (repository secret), the Admin login. The search
+# goes through the site, so it needs no Twitch secret; the `discover` mode
+# asks IGDB directly and needs TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET as
+# repository secrets (the same Twitch app as Vercel's).
 #
 # Read-only: one search per query.
 on:

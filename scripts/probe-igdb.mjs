@@ -51,11 +51,28 @@
 //     rule catches it; "hades" fills its last 18 with unrated namesakes.
 //     Each row now also prints IGDB's game type and rating count, so the next
 //     run shows the type names isAddon compares against.
+//   RUN 4 (2026-12-18, DISCOVER mode, for the Discover card): IGDB has 11
+//     popularity types: 1 Visits, 2 Want to Play, 3 Playing, 4 Played (IGDB's
+//     own), 5-10 Steam's (24hr peak players, reviews, top sellers, most
+//     wishlisted upcoming), 34 Twitch hours watched. Visits is "trending now"
+//     (GTA VI, Path of Exile 2, Clair Obscur); Playing and Played are
+//     evergreen (Roblox, GTA V, Minecraft; Witcher 3, Portal 2). 111 of the
+//     500 most visited carry the Erotic theme (42); `themes != (42)` leaves
+//     exactly those out (388 + 111 of 500). Unreleased games by hypes read
+//     well (Fable, The Witcher IV, Intergalactic, God of War Laufey); the
+//     no-date list mixes real games with junk, so it is left out. Platform
+//     ids: PS5 167, PS4 48, PS3 9, PS2 8, PSP 38, PS VR 165, PS VR2 390, PC
+//     6, Switch 130, Switch 2 508, Series X|S 169, Xbox One 49, Xbox 360 12,
+//     Xbox 11. IGDB's year-only dates are 31 December. With 5 ratings or 10
+//     hypes, Popular still showed troll and joke games; now 20 or 25 (and two
+//     oddities remain, for the card's − to hide). IGDB answered 429 to
+//     requests sent back to back, so DISCOVER mode waits 350ms between them.
 
 // DISCOVER mode (PROBE_DISCOVER=true; TWITCH_CLIENT_ID/TWITCH_CLIENT_SECRET
 // secrets in GitHub, the same Twitch app as Vercel's): asks IGDB directly
 // what the Discover card could stand on, since IGDB's docs site is
-// unreachable from the sandbox too. Prints the popularity types, the top
+// unreachable from the sandbox too. It ends with the card's own two lists
+// for the live Platforms settings. Prints the popularity types, the top
 // games of each, the platform ids for the Platforms card's names, and
 // unreleased games by hypes. About 20 requests, one at a time.
 
