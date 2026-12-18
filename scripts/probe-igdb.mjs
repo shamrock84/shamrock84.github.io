@@ -59,7 +59,8 @@
 // games of each, the platform ids for the Platforms card's names, and
 // unreleased games by hypes. About 20 requests, one at a time.
 
-import { igdbQuery, platformName } from '../api/_lib/igdb.mjs';
+import { igdbQuery, platformName, anticipatedGames, popularGames } from '../api/_lib/igdb.mjs';
+import { chosenPlatformIds, readSettings } from '../api/_lib/gamesettings.mjs';
 
 const API_BASE = process.env.MYFFL_API_BASE || 'https://shamrock84-github-io.vercel.app';
 const DEFAULT_QUERIES = ['grand theft auto vi', 'zelda', 'astro bot', 'hades', "baldur's gate 3", 'the last of us'];
@@ -105,6 +106,19 @@ async function discover() {
   console.log('\n== how deep a popularity list goes: type 1, 500 deep, then games on PS5/PS4/PC/Switch');
   const deep = await q('popularity_primitives', 'fields game_id, value; where popularity_type = 1; sort value desc; limit 500;');
   if (deep && deep.length) console.log(`   values ${deep[0].value} .. ${deep[deep.length - 1].value}`);
+
+  // The card's own lists (igdb.mjs), for the live Platforms settings (public GET).
+  const sr = await fetch(`${API_BASE}/api/fam?resource=gamessettings`).then((r) => r.json()).catch(() => null);
+  const ids = chosenPlatformIds(readSettings(sr && sr.settings));
+  console.log(`\n== the card's lists, platforms ${ids.join(',')}`);
+  for (const [label, run] of [['Anticipated', () => anticipatedGames(cfg, ids, nowS)], ['Popular', () => popularGames(cfg, ids)]]) {
+    const t = Date.now();
+    try {
+      const rows = await run();
+      console.log(`\n== ${label}: ${rows.length} games, ${Date.now() - t}ms; no cover ${rows.filter((g) => !g.cover).length}`);
+      for (const g of rows) console.log(`   - ${g.name} (${g.released || 'no date'}) [${g.platforms.join(', ')}] type ${g.gameType ?? '-'}, ratings ${g.ratingCount} #${g.igdbId}`);
+    } catch (e) { console.log(`\n== ${label} FAILED: ${e.message}`); }
+  }
 }
 
 async function main() {

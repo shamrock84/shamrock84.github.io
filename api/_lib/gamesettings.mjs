@@ -17,13 +17,26 @@
 
 export const GAMES_SETTINGS_KEY = 'games:settings';
 
+// `ids` are IGDB's platform ids, for the Discover card's query (probe-igdb
+// RUN 4 read them: PS5 167, PS4 48, PS3 9, PS2 8, PSP 38, PS VR 165, PS VR2
+// 390, PC 6, Switch 130, Switch 2 508, Series X|S 169, Xbox One 49, Xbox 360
+// 12, Xbox 11). PS1, Vita and Steam VR are named but have no id here: that
+// run didn't read theirs, and Discover's lists are new games anyway.
 export const PLATFORM_CHOICES = [
-  { id: 'playstation', label: 'PlayStation', igdb: ['PS5', 'PS4', 'PS3', 'PS2', 'PS1', 'PSP', 'Vita', 'PS VR', 'PS VR2'] },
-  { id: 'steam', label: 'Steam', igdb: ['PC', 'Steam VR'], import: 'steamImport' },
-  { id: 'epic', label: 'Epic', igdb: ['PC'] },
-  { id: 'switch', label: 'Nintendo Switch', igdb: ['Switch', 'Switch 2'] },
-  { id: 'xbox', label: 'Xbox', igdb: ['Xbox Series X|S', 'Xbox One', 'Xbox 360', 'Xbox'] },
+  { id: 'playstation', label: 'PlayStation', igdb: ['PS5', 'PS4', 'PS3', 'PS2', 'PS1', 'PSP', 'Vita', 'PS VR', 'PS VR2'], ids: [167, 48, 9, 8, 38, 165, 390] },
+  { id: 'steam', label: 'Steam', igdb: ['PC', 'Steam VR'], ids: [6], import: 'steamImport' },
+  { id: 'epic', label: 'Epic', igdb: ['PC'], ids: [6] },
+  { id: 'switch', label: 'Nintendo Switch', igdb: ['Switch', 'Switch 2'], ids: [130, 508] },
+  { id: 'xbox', label: 'Xbox', igdb: ['Xbox Series X|S', 'Xbox One', 'Xbox 360', 'Xbox'], ids: [169, 49, 12, 11] },
 ];
+
+// The IGDB platform ids Discover filters on: the ticked platforms', sorted.
+// None ticked counts as all (as the platform lines do: nothing is hidden by
+// an empty choice).
+export function chosenPlatformIds(settings) {
+  const on = PLATFORM_CHOICES.filter((c) => settings && settings.platforms && settings.platforms[c.id]);
+  return [...new Set((on.length ? on : PLATFORM_CHOICES).flatMap((c) => c.ids))].sort((a, b) => a - b);
+}
 
 export function defaultSettings() {
   return { platforms: Object.fromEntries(PLATFORM_CHOICES.map((c) => [c.id, true])), steamImport: true, updatedAt: null };
