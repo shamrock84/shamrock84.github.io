@@ -26,12 +26,13 @@ import { validateGameSearch, apicalypseString, searchQuery, gameHit, searchGames
 import { GAMES_LIST_KEY, validateGame, validateListWrite, listEntry, listGames, importEntry } from '../api/_lib/gamelist.mjs';
 import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, RECENT_DAYS, FALLBACK_COUNT, readSteam, appIdsToMatch, steamPlayingIds, planSteamImport, libraryDoc, validSteamId, withSteamPlay } from '../api/_lib/steamimport.mjs';
 import { steamMatches, gamesByIds } from '../api/_lib/igdb.mjs';
+import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, defaultSettings, readSettings, validateSettings } from '../api/_lib/gamesettings.mjs';
 
 const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
 
 // ---- Admin: the games keys are their own -------------------------------------
 {
-  const games = [GAMES_TASKS_KEY, GAMES_QUICKLINKS_KEY, GAMES_LIST_KEY, STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY];
+  const games = [GAMES_TASKS_KEY, GAMES_QUICKLINKS_KEY, GAMES_LIST_KEY, STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, GAMES_SETTINGS_KEY];
   assert.equal(new Set(games).size, games.length, 'no two games keys alike');
   const others = [TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY, FISH_TRIPS_KEY, FISH_LURES_KEY, BOOKS_TASKS_KEY, BOOKS_QUICKLINKS_KEY, TV_TASKS_KEY, TV_QUICKLINKS_KEY, VIKINGS_TASKS_KEY, VIKINGS_QUICKLINKS_KEY, BANGERS_TASKS_KEY, BANGERS_QUICKLINKS_KEY];
   for (const k of games) assert.ok(!others.includes(k), `${k} is shared with another page`);
@@ -718,6 +719,19 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     assert.equal((await call({}, good)).code, 409);
     assert.ok(kv.has(STEAM_LOCK_KEY), "another run's lock is left alone");
     kv.delete(STEAM_LOCK_KEY);
+    // Switched off on the Platforms card: nothing read, nothing changed, and said so.
+    kv.set(GAMES_SETTINGS_KEY, JSON.stringify({ platforms: {}, steamImport: false }));
+    steamCalls = 0; igdbCalls = 0;
+    const listBefore = JSON.stringify(hget(GAMES_LIST_KEY));
+    const off = await call({}, 'cron-secret');
+    assert.equal(off.code, 200);
+    assert.match(off.body.skipped, /switched off/);
+    assert.equal(steamCalls + igdbCalls, 0, 'Steam and IGDB untouched');
+    assert.equal(JSON.stringify(hget(GAMES_LIST_KEY)), listBefore, 'no list change');
+    const offStatus = (await call({ action: 'status' }, good)).body.status;
+    assert.deepEqual([offStatus.ok, offStatus.off, offStatus.by], [true, true, 'schedule']);
+    kv.set(GAMES_SETTINGS_KEY, JSON.stringify({ steamImport: true }));
+    assert.equal((await call({}, good)).code, 200, 'and back on, it runs');
     // Status is login-only: the schedule's secret runs an import instead.
     assert.equal((await call({ action: 'status' })).code, 401);
   } finally {
@@ -726,6 +740,97 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
     Object.assign(process.env, savedEnv);
   }
+}
+
+// ---- Platforms: settings (api/_lib/gamesettings.mjs) ---------------------------------
+{
+  assert.deepEqual(PLATFORM_CHOICES.map((c) => c.id), ['playstation', 'steam', 'epic', 'switch', 'xbox']);
+  assert.ok(PLATFORM_CHOICES.find((c) => c.id === 'steam').igdb.includes('PC') && PLATFORM_CHOICES.find((c) => c.id === 'epic').igdb.includes('PC'), 'Steam and Epic both mean PC');
+  assert.deepEqual(PLATFORM_CHOICES.filter((c) => c.import).map((c) => [c.id, c.import]), [['steam', 'steamImport']], 'only Steam has an import');
+  // Every IGDB name a choice maps to is one platformName produces.
+  const produced = new Set(['PS5', 'PS4', 'PS3', 'PS2', 'PS1', 'PSP', 'PSV', 'PSVR', 'PSVR2', 'Series X|S', 'XONE', 'X360', 'XBOX', 'Switch', 'Switch 2', 'PC'].map((a) => platformName({ abbreviation: a })));
+  produced.add('Steam VR');
+  for (const c of PLATFORM_CHOICES) for (const n of c.igdb) assert.ok(produced.has(n), `${c.id}: ${n} is a name the search produces`);
+
+  const d = defaultSettings();
+  assert.deepEqual(d, { platforms: { playstation: true, steam: true, epic: true, switch: true, xbox: true }, steamImport: true, updatedAt: null }, 'nothing saved: everything on, as before the card');
+  assert.deepEqual(readSettings(null), d);
+  assert.deepEqual(readSettings({ platforms: { xbox: false, wii: true, steam: 'no' }, steamImport: false, updatedAt: 'T' }), { platforms: { ...d.platforms, xbox: false }, steamImport: false, updatedAt: 'T' }, 'lenient: unknown dropped, bad fields default');
+  const all = { playstation: true, steam: true, epic: false, switch: true, xbox: false };
+  assert.deepEqual(validateSettings({ settings: { platforms: all, steamImport: false } }).value, { platforms: all, steamImport: false });
+  for (const bad of [undefined, {}, { settings: [] }, { settings: { platforms: all } }, { settings: { platforms: { ...all, wii: true }, steamImport: true } }, { settings: { platforms: { ...all, xbox: 1 }, steamImport: true } }, { settings: { platforms: { steam: true }, steamImport: true } }, { settings: { platforms: all, steamImport: 'yes' } }]) {
+    assert.ok(validateSettings(bad).error, JSON.stringify(bad));
+  }
+}
+
+// ---- Platforms: the endpoint ------------------------------------------------------------
+{
+  const savedEnv = { ...process.env };
+  const savedFetch = globalThis.fetch;
+  for (const k of Object.keys(process.env)) if (/^(UPSTASH|KV_|REDIS|STORAGE_)/.test(k)) delete process.env[k];
+  process.env.SESSION_SECRET = 'test-secret';
+  process.env.KV_REST_API_URL = 'https://fake-upstash.test';
+  process.env.KV_REST_API_TOKEN = 'tok';
+  const good = createToken('test-secret');
+  const kv = new Map();
+  let calls = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    calls++;
+    const u = String(url);
+    if (u.includes('/get/')) return new Response(JSON.stringify({ result: kv.get(decodeURIComponent(u.split('/get/')[1])) ?? null }), { status: 200 });
+    const [cmd, key, val] = JSON.parse(init.body);
+    assert.equal(cmd, 'SET'); assert.equal(key, GAMES_SETTINGS_KEY);
+    kv.set(key, val);
+    return new Response(JSON.stringify({ result: 'OK' }), { status: 200 });
+  };
+  async function call(method, { body, token } = {}) {
+    const res = { code: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
+    await handler({ method, query: method === 'GET' ? { resource: 'gamessettings' } : {}, body: { resource: 'gamessettings', ...(body || {}) }, headers: token ? { authorization: `Bearer ${token}` } : {} }, res);
+    return res;
+  }
+  try {
+    const first = await call('GET');
+    assert.equal(first.code, 200, 'GET is public');
+    assert.deepEqual(first.body.settings, defaultSettings());
+    assert.deepEqual(first.body.choices, PLATFORM_CHOICES, 'the choices ride along');
+    const settings = { platforms: { playstation: true, steam: true, epic: false, switch: true, xbox: false }, steamImport: false };
+    calls = 0;
+    assert.equal((await call('POST', { body: { settings } })).code, 401, 'a save needs a login');
+    assert.equal((await call('POST', { body: { settings: { ...settings, steamImport: 'off' } }, token: good })).code, 400);
+    assert.equal(calls, 0, 'nothing reached the store before the checks passed');
+    const saved = await call('POST', { body: { settings }, token: good });
+    assert.equal(saved.code, 200);
+    assert.deepEqual({ ...saved.body.settings, updatedAt: null }, { ...settings, updatedAt: null });
+    assert.ok(saved.body.settings.updatedAt);
+    assert.deepEqual((await call('GET')).body.settings, saved.body.settings, 'read back as saved');
+  } finally {
+    globalThis.fetch = savedFetch;
+    for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
+    Object.assign(process.env, savedEnv);
+  }
+}
+
+// ---- Platforms: the page's platform line, run in a vm --------------------------------------
+{
+  const { runInNewContext } = await import('node:vm');
+  const m = html.match(/\t(function myPlatforms\([\s\S]*?\n\t\})/);
+  assert.ok(m, 'myPlatforms');
+  const ctx = { platformChoices: PLATFORM_CHOICES, gameSettings: null };
+  runInNewContext(`${m[1]}\nthis.myPlatforms = myPlatforms;`, ctx);
+  const sp = ['PS3', 'PS4', 'PC', 'Xbox 360', 'Xbox One', 'Switch'];
+  assert.deepEqual(ctx.myPlatforms(sp), sp, 'no settings: the full line');
+  ctx.gameSettings = { ...defaultSettings() };
+  assert.deepEqual(ctx.myPlatforms(sp), sp, 'nothing saved yet: the full line');
+  ctx.gameSettings = { platforms: { playstation: true, steam: true, epic: false, switch: true, xbox: false }, steamImport: true, updatedAt: 'T' };
+  assert.deepEqual(ctx.myPlatforms(sp), ['PS3', 'PS4', 'PC', 'Switch'], 'saved: only mine');
+  assert.deepEqual(ctx.myPlatforms(['Mac', 'iOS']), ['Mac', 'iOS'], 'none of mine: the full line, never empty');
+  ctx.gameSettings = { platforms: { playstation: false, steam: false, epic: true, switch: false, xbox: false }, steamImport: true, updatedAt: 'T' };
+  assert.deepEqual(ctx.myPlatforms(sp), ['PC'], 'Epic alone still means PC');
+  ctx.gameSettings = { platforms: { playstation: false, steam: false, epic: false, switch: false, xbox: false }, steamImport: true, updatedAt: 'T' };
+  assert.deepEqual(ctx.myPlatforms(sp), sp, 'none ticked: the full line');
+  assert.ok(html.includes("const facts = [g.year || 'Unreleased', myPlatforms(g.platforms).join(', ')]"), 'every row uses it (search and lists)');
+  assert.ok(/function adminView\(\) \{[\s\S]*?buildPlatformsCard\(\)[\s\S]*?\n\t\}/.test(html), 'the Admin tab has the Platforms card');
+  assert.ok(html.includes("fetch(`${API_URL}?resource=gamessettings`, { cache: 'no-store' })"), 'settings read without a login');
 }
 
 // ---- Steam import: the page -------------------------------------------------------

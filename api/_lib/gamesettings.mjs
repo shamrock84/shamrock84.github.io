@@ -1,0 +1,57 @@
+// myGames' settings (mygames.html's Admin tab, Platforms card): which
+// platforms the manager plays on, and whether the Steam import runs. One
+// small document, `games:settings`, replaced whole on each change (one
+// editor, one card: unlike games:list, no two writers to race). api/fam.js
+// serves it as `resource=gamessettings`: GET public (the shortened platform
+// lines show logged out too), POST login-gated.
+//
+// PLATFORM_CHOICES is the one place the choices and their IGDB platform
+// names live; the GET answer carries it, so the page never keeps a copy.
+// The names are igdb.mjs platformName's output. IGDB has a single PC: it
+// can't tell a Steam purchase from an Epic one, so both choices mean PC
+// (and Steam also covers Steam VR). A game none of whose platforms is
+// chosen keeps its full list on the page rather than showing nothing.
+//
+// With nothing saved yet, every platform is on and the Steam import runs:
+// how the site behaved before this card existed.
+
+export const GAMES_SETTINGS_KEY = 'games:settings';
+
+export const PLATFORM_CHOICES = [
+  { id: 'playstation', label: 'PlayStation', igdb: ['PS5', 'PS4', 'PS3', 'PS2', 'PS1', 'PSP', 'Vita', 'PS VR', 'PS VR2'] },
+  { id: 'steam', label: 'Steam', igdb: ['PC', 'Steam VR'], import: 'steamImport' },
+  { id: 'epic', label: 'Epic', igdb: ['PC'] },
+  { id: 'switch', label: 'Nintendo Switch', igdb: ['Switch', 'Switch 2'] },
+  { id: 'xbox', label: 'Xbox', igdb: ['Xbox Series X|S', 'Xbox One', 'Xbox 360', 'Xbox'] },
+];
+
+export function defaultSettings() {
+  return { platforms: Object.fromEntries(PLATFORM_CHOICES.map((c) => [c.id, true])), steamImport: true, updatedAt: null };
+}
+
+// What is stored, read leniently: a missing or unreadable field takes its
+// default, an unknown platform is dropped.
+export function readSettings(stored) {
+  const out = defaultSettings();
+  if (!stored || typeof stored !== 'object') return out;
+  if (stored.platforms && typeof stored.platforms === 'object') {
+    for (const c of PLATFORM_CHOICES) if (typeof stored.platforms[c.id] === 'boolean') out.platforms[c.id] = stored.platforms[c.id];
+  }
+  if (typeof stored.steamImport === 'boolean') out.steamImport = stored.steamImport;
+  if (typeof stored.updatedAt === 'string') out.updatedAt = stored.updatedAt;
+  return out;
+}
+
+// A save from the card: every platform as true/false, and steamImport.
+export function validateSettings(body) {
+  const s = body && body.settings;
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return { error: 'settings must be an object.' };
+  const p = s.platforms;
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return { error: 'settings.platforms must be an object.' };
+  const ids = PLATFORM_CHOICES.map((c) => c.id);
+  const unknown = Object.keys(p).filter((k) => !ids.includes(k));
+  if (unknown.length) return { error: `Unknown platform: ${unknown.join(', ')}.` };
+  for (const id of ids) if (typeof p[id] !== 'boolean') return { error: `settings.platforms.${id} must be true or false.` };
+  if (typeof s.steamImport !== 'boolean') return { error: 'settings.steamImport must be true or false.' };
+  return { value: { platforms: Object.fromEntries(ids.map((id) => [id, p[id]])), steamImport: s.steamImport } };
+}

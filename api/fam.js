@@ -47,6 +47,10 @@
 // STEAM_API_KEY and STEAM_ID Vercel variables): cron-job.org's call with
 // GAMETIME_CHECK_SECRET as a Bearer header, or the Admin tab's button with a
 // login; { action: 'status' } (login) reads the last run's outcome instead.
+// `resource=gamessettings` is the Admin tab's Platforms card
+// (api/_lib/gamesettings.mjs): GET public → { settings, choices }, POST
+// { settings } login-gated, replacing the document whole. Its steamImport
+// switch turns gamesrefresh into a no-op that says so.
 // `resource=tvtrakt` (POST only, login-gated) is myTV's link to Trakt
 // (api/_lib/trakt.mjs; TRAKT_CLIENT_ID Vercel variable, no secret: PKCE):
 // { action: 'start' | 'poll' | 'status' | 'disconnect' } connects the account
@@ -123,6 +127,7 @@ import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from '.
 import { loadShows, publicShows, SHOWS_LAST_KEY, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, restoreWatchedDropped, ignoreAnticipated, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
 import { validateGameSearch, searchGames, igdbStore, steamMatches, gamesByIds } from './_lib/igdb.mjs';
 import { GAMES_LIST_KEY, validateListWrite, validateGame, listEntry, importEntry, listGames } from './_lib/gamelist.mjs';
+import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, readSettings, validateSettings } from './_lib/gamesettings.mjs';
 import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, validSteamId, readSteam, appIdsToMatch, planSteamImport, libraryDoc, withSteamPlay } from './_lib/steamimport.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
@@ -677,6 +682,21 @@ async function handleGamesRefresh(req, res, fetchFn) {
     }
     return;
   }
+  // Switched off on the Platforms card: nothing is read or changed, and the
+  // status says why (the schedule keeps calling; that's harmless).
+  let settings;
+  try {
+    settings = readSettings(await storeGet(store, GAMES_SETTINGS_KEY));
+  } catch (err) {
+    res.status(502).json({ error: `Couldn't reach the store: ${err.message}` });
+    return;
+  }
+  if (!settings.steamImport) {
+    const status = { at: new Date().toISOString(), ok: true, off: true, by: byCron ? 'schedule' : 'admin' };
+    await storeSet(store, STEAM_STATUS_KEY, status).catch(() => {});
+    res.status(200).json({ status, skipped: 'The Steam import is switched off on the Admin tab.' });
+    return;
+  }
   const key = (process.env.STEAM_API_KEY || '').trim();
   const steamId = (process.env.STEAM_ID || '').trim();
   const clientId = (process.env.TWITCH_CLIENT_ID || '').trim();
@@ -751,6 +771,44 @@ async function handleGamesRefresh(req, res, fetchFn) {
   }
 }
 
+// The Platforms card (api/_lib/gamesettings.mjs). Answers carry the choices
+// too, so the page holds no copy of them.
+async function handleGamesSettings(req, res) {
+  if (req.method === 'POST') {
+    if (!process.env.SESSION_SECRET) {
+      res.status(500).json({ error: 'SESSION_SECRET is not configured on this deployment.' });
+      return;
+    }
+    if (!bearerOk(req)) {
+      res.status(401).json({ error: 'Log in again — your session has expired or is invalid.' });
+      return;
+    }
+  }
+  const store = resolveStore(process.env);
+  if (!store) {
+    res.status(500).json({ error: 'No store is configured on this deployment (see resolveStore in api/plans.js).' });
+    return;
+  }
+  try {
+    let settings;
+    if (req.method === 'POST') {
+      const { value, error } = validateSettings(req.body);
+      if (error) {
+        res.status(400).json({ error: `Nothing was saved — ${error}` });
+        return;
+      }
+      settings = { ...value, updatedAt: new Date().toISOString() };
+      await storeSet(store, GAMES_SETTINGS_KEY, settings);
+    } else {
+      settings = readSettings(await storeGet(store, GAMES_SETTINGS_KEY));
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ settings, choices: PLATFORM_CHOICES });
+  } catch (err) {
+    res.status(502).json({ error: `${req.method === 'POST' ? 'Couldn\'t save' : 'Couldn\'t read'} the settings: ${err.message}` });
+  }
+}
+
 export default async function handler(req, res, fetchFn = fetch) {
   if (applyCors(req, res, { methods: 'GET, POST, OPTIONS', headers: 'Content-Type, Authorization' })) return;
   if (req.method !== 'GET' && req.method !== 'POST') {
@@ -792,6 +850,10 @@ export default async function handler(req, res, fetchFn = fetch) {
   }
   if (resource === 'gameslist') {
     await handleGamesList(req, res);
+    return;
+  }
+  if (resource === 'gamessettings') {
+    await handleGamesSettings(req, res);
     return;
   }
   if (resource === 'gamesrefresh') {
