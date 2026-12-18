@@ -1029,9 +1029,9 @@ const play = (id, show, season, number, at, title = `Show ${show}`) => ({ id, wa
   assert.equal(r.query, 'the bear');
   assert.equal(calls[0].path, '/search/show?query=the%20bear&extended=full&limit=10', 'the query is encoded into an allowlisted read');
   assert.deepEqual(plain(r.results), [{ id: 1, slug: 'the-bear', title: 'The Bear', year: 2022, poster: null, tmdb: 136315, country: 'us', status: 'returning series', aired: 38, network: 'FX', overview: 'A chef…' }], 'a result without an id is dropped');
-  await assert.rejects(searchShows({ kv, fetchFn, clientId: 'cid', query: '' }), (e) => e.status === 400);
+  await assert.rejects(searchShows({ kv, fetchFn, clientId: 'cid', query: '', now: NOW }), (e) => e.status === 400);
   // An odd query can't step outside /search/.
-  await searchShows({ kv, fetchFn, clientId: 'cid', query: '../sync/history #x' });
+  await searchShows({ kv, fetchFn, clientId: 'cid', query: '../sync/history #x', now: NOW });
   assert.ok(calls[calls.length - 1].path.startsWith('/search/show?query=%2E%2E%2Fsync%2Fhistory%20%23x&'));
 }
 {
@@ -1055,9 +1055,9 @@ const play = (id, show, season, number, at, title = `Show ${show}`) => ({ id, wa
   const r2 = await addToWatchlist({ kv, fetchFn: again.fetchFn, clientId: 'cid', show: 5, now: NOW });
   assert.equal(r2.added, false);
   assert.equal(r2.model.watchlist.length, 2);
-  await assert.rejects(addToWatchlist({ kv, fetchFn, clientId: 'cid', show: '5' }), (e) => e.status === 400);
+  await assert.rejects(addToWatchlist({ kv, fetchFn, clientId: 'cid', show: '5', now: NOW }), (e) => e.status === 400);
   const unknown = fakeTrakt({ '/sync/watchlist': () => [201, { added: { shows: 0 }, existing: { shows: 0 }, not_found: { shows: [{ ids: { trakt: 7 } }] } }] });
-  await assert.rejects(addToWatchlist({ kv, fetchFn: unknown.fetchFn, clientId: 'cid', show: 7 }), (e) => e.status === 422);
+  await assert.rejects(addToWatchlist({ kv, fetchFn: unknown.fetchFn, clientId: 'cid', show: 7, now: NOW }), (e) => e.status === 422);
 }
 {
   // ✓ S01E01 on a show the model doesn't hold: rebuilt, so it lands on its card.
