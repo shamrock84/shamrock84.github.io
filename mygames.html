@@ -1565,7 +1565,7 @@
 			const rows = (games || []).filter((g) => g.status === status);
 			if (status === 'playing') rows.sort((a, b) => playedAt(b) - playedAt(a) || a.name.localeCompare(b.name));
 			box.textContent = '';
-			document.getElementById(noteId).textContent = games && rows.length ? String(rows.length) : '';
+			document.getElementById(noteId).textContent = games && rows.length ? plural(rows.length, 'game') : '';
 			if (statId) document.getElementById(statId).textContent = games ? String(rows.length) : '—';
 			if (!games) { box.appendChild(el('p', { class: `empty${gamesError ? ' error' : ''}`, text: gamesError ? `Couldn't load the list: ${gamesError}` : 'Loading…' })); continue; }
 			if (!rows.length) { box.appendChild(el('p', { class: 'empty', text: emptyText })); continue; }
