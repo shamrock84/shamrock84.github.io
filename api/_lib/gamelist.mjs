@@ -21,7 +21,7 @@
 // status (Want to play's Start sets it, so Playing orders by when started).
 
 export const GAMES_LIST_KEY = 'games:list';
-// want: Want to play; playing: Playing; beaten: Beaten (the Review card);
+// want: Wishlist (the page's name; once "Want to play"); playing: Playing; beaten: Beaten (the Review card);
 // dropped: Did not finish. Only want and playing are ever set by the Steam
 // import; beaten and dropped are always the manager's own (a hand change,
 // so the import's marks are shed and it never moves them again).

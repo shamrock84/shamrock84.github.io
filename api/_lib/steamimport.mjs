@@ -7,10 +7,10 @@
 // The rules, settled with the manager (2026-12-18):
 //   - Playing gets every matched game played in the last RECENT_DAYS days;
 //     with none, the FALLBACK_COUNT most recently played, whenever that was.
-//     A game played in the window moves there from Want to play, even one the
+//     A game played in the window moves there from Wishlist, even one the
 //     manager placed; a fallback game moves only if the import placed it (an
-//     old play doesn't overrule a hand-made Want to play).
-//   - Want to play gets the Steam wishlist.
+//     old play doesn't overrule a hand-made Wishlist).
+//   - Wishlist gets the Steam wishlist.
 //   - The import adds, moves and removes ONLY its own entries (source
 //     'steam', which a hand change clears; gamelist.mjs listEntry): its
 //     Playing entries leave when they fall out of the rule above, its Want

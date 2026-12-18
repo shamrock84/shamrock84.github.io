@@ -25,7 +25,7 @@
 
 		Partly a skeleton still. Add a game searches IGDB (logged in only;
 		api/fam.js resource=gamesearch, api/_lib/igdb.mjs), and a result goes
-		on Want to play or Playing; Playing's rows move a game on to Beaten
+		on Wishlist or Playing; Playing's rows move a game on to Beaten
 		(the Review card) or Did not finish. All four are the manager's own
 		lists (resource=
 		gameslist, api/_lib/gamelist.mjs, Upstash games:list; public to read,
@@ -33,8 +33,8 @@
 		import (resource=gamesrefresh, api/_lib/steamimport.mjs) runs on
 		cron-job.org's schedule, and the Admin tab's Steam card shows its last
 		run and runs one now. The other cards, one per card myTV has
-		(Releasing soon, Discover, History), are drawn
-		empty. Everything rides api/fam.js like myTV's Trakt calls (the
+		(History), is drawn empty; Releasing soon was dropped as duplicating
+		Discover's Anticipated, and Did not finish took its place beside Playing. Everything rides api/fam.js like myTV's Trakt calls (the
 		12-function cap).
 
 		Logged in, an Admin tab adds the Tasks and Quick Links cards the other
@@ -379,7 +379,7 @@
 		a.game-title:hover { color: var(--accent); text-decoration: underline; }
 		.game-meta { font-size: 0.78rem; color: var(--muted); }
 		/* A row's buttons: on a search result, the two lists; on a list row,
-		   Start (Want to play only) and ×. */
+		   its moves and ×. */
 		.game-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35rem; align-items: center; max-width: 50%; }
 		.game-btn {
 			border: 1px solid var(--accent); background: none; color: var(--accent); border-radius: 999px;
@@ -477,7 +477,7 @@
 			<div class="stat"><span class="stat-n" id="stat-playing">—</span><span class="stat-label">Playing</span></div>
 			<div class="stat"><span class="stat-n" id="stat-beaten-year">—</span><span class="stat-label">Beaten this year</span></div>
 			<div class="stat"><span class="stat-n" id="stat-beaten">—</span><span class="stat-label">Beaten</span></div>
-			<div class="stat"><span class="stat-n" id="stat-want">—</span><span class="stat-label">Want to play</span></div>
+			<div class="stat"><span class="stat-n" id="stat-want">—</span><span class="stat-label">Wishlist</span></div>
 		</section>
 
 		<!-- Add a game: an IGDB search (api/fam.js resource=gamesearch), logged
@@ -502,9 +502,18 @@
 				<div class="pager hidden" id="playing-pager"></div>
 				<div id="playing-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a game"></div>
 			</section>
-			<section class="card half" aria-labelledby="h-upcoming">
-				<div class="card-head"><h2 class="card-heading" id="h-upcoming">Releasing soon</h2></div>
-				<p class="empty">Upcoming releases of the games you follow will appear here.</p>
+			<section class="card half" aria-labelledby="h-dropped">
+				<div class="card-head">
+					<h2 class="card-heading" id="h-dropped">Did not finish</h2>
+					<div class="view-toggle" role="group" aria-label="Order Did not finish">
+						<button type="button" class="view-btn" data-card="dropped" data-view="recent" aria-pressed="false">Recent</button>
+						<button type="button" class="view-btn active" data-card="dropped" data-view="rating" aria-pressed="true">Rating</button>
+					</div>
+					<span class="card-note" id="dropped-note"></span>
+				</div>
+				<div class="game-list" id="dropped-list"><p class="empty">Loading…</p></div>
+				<div class="pager hidden" id="dropped-pager"></div>
+				<div id="dropped-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a game"></div>
 			</section>
 		</div>
 
@@ -525,26 +534,14 @@
 			<div id="review-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a game"></div>
 		</section>
 
-		<div class="row row-even">
-			<section class="card half" aria-labelledby="h-wishlist">
-				<div class="card-head"><h2 class="card-heading" id="h-wishlist">Want to play</h2><span class="card-note" id="want-note"></span></div>
-				<div class="game-list" id="want-list"><p class="empty">Loading…</p></div>
-				<div class="pager hidden" id="want-pager"></div>
-			</section>
-			<section class="card half" aria-labelledby="h-dropped">
-				<div class="card-head">
-					<h2 class="card-heading" id="h-dropped">Did not finish</h2>
-					<div class="view-toggle" role="group" aria-label="Order Did not finish">
-						<button type="button" class="view-btn" data-card="dropped" data-view="recent" aria-pressed="false">Recent</button>
-						<button type="button" class="view-btn active" data-card="dropped" data-view="rating" aria-pressed="true">Rating</button>
-					</div>
-					<span class="card-note" id="dropped-note"></span>
-				</div>
-				<div class="game-list" id="dropped-list"><p class="empty">Loading…</p></div>
-				<div class="pager hidden" id="dropped-pager"></div>
-				<div id="dropped-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a game"></div>
-			</section>
-		</div>
+		<section class="card" aria-labelledby="h-wishlist">
+			<div class="card-head"><h2 class="card-heading" id="h-wishlist">Wishlist</h2><span class="card-note" id="want-note"></span></div>
+			<div class="strip-wrap">
+				<button type="button" class="strip-btn" data-strip="want-list" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
+				<div class="strip" id="want-list"><p class="empty">Loading…</p></div>
+				<button type="button" class="strip-btn" data-strip="want-list" data-dir="1" aria-label="Later in the list" disabled>›</button>
+			</div>
+		</section>
 
 		<section class="card" aria-labelledby="h-discover">
 			<div class="card-head">
@@ -1469,7 +1466,7 @@
 		if (off) card.appendChild(el('p', { class: 'steam-line', text: 'The Steam import is switched off on the Platforms card.' }));
 		btn.addEventListener('click', runSteamImport);
 		card.appendChild(el('div', { class: 'ql-actions' }, [btn]));
-		card.appendChild(el('div', { class: 'ql-note', text: 'Playing gets Steam games played in the last 30 days (or the last 3 played), Want to play your Steam wishlist. The import only moves or removes games it added; a game you take off with × stays off.' }));
+		card.appendChild(el('div', { class: 'ql-note', text: 'Playing gets Steam games played in the last 30 days (or the last 3 played); Wishlist gets your Steam wishlist. The import only moves or removes games it added; a game you take off with × stays off.' }));
 		return card;
 	}
 
@@ -1590,13 +1587,13 @@
 	const STATUS_DAY = { beaten: 'Beaten', dropped: 'Dropped' };
 	// Playing: last played first (Steam's date, else when it went on the list).
 	const playedAt = (g) => (g.steam && g.steam.lastPlayed ? g.steam.lastPlayed * 1000 : Date.parse(g.since) || 0);
-	// Playing, Want to play and Did not finish show PAGE_SIZE rows a page,
-	// with myTV's ‹ 1–5 of 20 › pager (fillPaged); Review and Discover are
+	// Playing and Did not finish show PAGE_SIZE rows a page, with myTV's
+	// ‹ 1–5 of 20 › pager (fillPaged); Review, Wishlist and Discover are
 	// strips of tiles (fillStrip).
 	const PAGE_SIZE = 5;
-	const listPage = { playing: 0, want: 0, dropped: 0 };
+	const listPage = { playing: 0, dropped: 0 };
 
-	// ---- Playing and Want to play (gameslist) -------------------------------------
+	// ---- Playing and Wishlist (gameslist) -------------------------------------
 	// The lists are ours in Upstash (api/_lib/gamelist.mjs), not IGDB's: a game
 	// is stored with the details its search result had. Read without a login;
 	// every change is one POST that answers with the whole list, which the page
@@ -1605,7 +1602,7 @@
 	let games = null;
 	let gamesError = '';
 	const listBusy = new Set();
-	const LIST_LABEL = { want: 'Want to play', playing: 'Playing', beaten: 'Beaten', dropped: 'Did not finish' };
+	const LIST_LABEL = { want: 'Wishlist', playing: 'Playing', beaten: 'Beaten', dropped: 'Did not finish' };
 	const listed = (id) => (games || []).find((g) => g.igdbId === id) || null;
 
 	async function loadGames() {
@@ -1666,12 +1663,12 @@
 		if (!games) return [];
 		const busy = listBusy.has(g.igdbId);
 		const on = listed(g.igdbId);
-		if (on && on.status === 'want') return [el('span', { class: 'game-on', text: 'On Want to play' }), gameBtn('Start', () => setListed(g, 'playing'), busy, 'Move to Playing')];
+		if (on && on.status === 'want') return [el('span', { class: 'game-on', text: 'On Wishlist' }), gameBtn('Start', () => setListed(g, 'playing'), busy, 'Move to Playing')];
 		if (on) return [el('span', { class: 'game-on', text: `On ${LIST_LABEL[on.status]}` })];
-		return [gameBtn('Want to play', () => setListed(g, 'want'), busy), gameBtn('Playing', () => setListed(g, 'playing'), busy)];
+		return [gameBtn('Wishlist', () => setListed(g, 'want'), busy), gameBtn('Playing', () => setListed(g, 'playing'), busy)];
 	}
 	// A list row, logged in: the moves that list allows, then ×.
-	//   Want to play: Start. Playing: Beaten, Drop (to Did not finish).
+	//   Wishlist: Start. Playing: Beaten, Drop (to Did not finish).
 	//   Beaten: Play again. Did not finish: Resume. (Each back to Playing,
 	//   so a wrong tap is one tap to undo.)
 	// On a Review tile (`onTile`): Play again as ↺ and ×, myTV's small round buttons.
@@ -1680,7 +1677,9 @@
 		const busy = listBusy.has(g.igdbId);
 		const out = [];
 		if (onTile) {
-			const again = el('button', { type: 'button', class: 'tile-btn', text: '↺', title: 'Play again: back to Playing', 'aria-label': `Play ${g.name} again` });
+			const again = g.status === 'want'
+				? el('button', { type: 'button', class: 'tile-btn', text: '▶\uFE0E', title: 'Start: move to Playing', 'aria-label': `Start ${g.name}` })
+				: el('button', { type: 'button', class: 'tile-btn', text: '↺', title: 'Play again: back to Playing', 'aria-label': `Play ${g.name} again` });
 			const x = el('button', { type: 'button', class: 'tile-btn ignore', text: '×', title: `Take off ${LIST_LABEL[g.status]}`, 'aria-label': `Take ${g.name} off ${LIST_LABEL[g.status]}` });
 			again.disabled = busy; x.disabled = busy;
 			again.addEventListener('click', () => setListed(g, 'playing'));
@@ -1764,7 +1763,7 @@
 	}
 	// A tile's buttons sit in one row; none, no row.
 	const tileActions = (btns) => (btns.length ? [el('div', { class: 'tile-actions' }, btns)] : []);
-	for (const id of ['beaten-list', 'discover-list']) {
+	for (const id of ['beaten-list', 'want-list', 'discover-list']) {
 		const track = document.getElementById(id);
 		track.addEventListener('scroll', () => updateStrip(id), { passive: true });
 		document.querySelectorAll(`.strip-btn[data-strip="${id}"]`).forEach((btn) => {
@@ -1798,6 +1797,12 @@
 				...(g.status === 'beaten' ? tileActions(listActions(g, true)) : []),
 				el('span', { class: 'tile-meta', text: g.status !== 'beaten' ? LIST_LABEL[g.status] : Date.parse(g.since) ? ctDayShort(Date.parse(g.since)) : '' }),
 			]);
+			// Wishlist's tiles: ▶ and ×, then when it's out (unreleased: the
+			// day, as Anticipated shows it; else the year).
+			else if (status === 'want') fillStrip('want-list', games ? rows : [], empty, (g) => [
+				...tileActions(listActions(g, true)),
+				el('span', { class: 'tile-meta', text: wantWhen(g) }),
+			]);
 			else fillPaged(status, games ? rows : [], (g) => gameRow(g, listActions(g), '', RATE_HOME[status] ? [starsLine(g, status, true)] : []), empty);
 		}
 		renderRateBar();
@@ -1805,7 +1810,7 @@
 	}
 
 	// The rows each card shows, in its order.
-	//   Playing: last played first. Want to play: newest first (the server's).
+	//   Playing: last played first. Wishlist: newest first (the server's).
 	//   Review: Beaten (last beaten first) or Top rated (every rated game, any
 	//   list, best first). Did not finish: Recent (last dropped first) or
 	//   Rating (best first, unrated last); the chosen button again reverses.
@@ -1837,7 +1842,7 @@
 			return (worstFirst ? x - y : y - x) || a.i - b.i;
 		}).map((x) => x.g);
 	}
-	// The cards with a rating bar, and the rows each holds (Want to play has
+	// The cards with a rating bar, and the rows each holds (Wishlist has
 	// none, as myTV's Want to watch).
 	const RATE_HOME = { review: () => shelfRows('beaten'), playing: () => shelfRows('playing'), dropped: () => shelfRows('dropped') };
 	const RATE_BAR_EL = Object.fromEntries(Object.keys(RATE_HOME).map((id) => [id, document.getElementById(`${id}-rate-bar`)]));
@@ -1955,7 +1960,7 @@
 	// on IGDB now) lists, for the platforms ticked in Admin (api/_lib/
 	// gamesdiscover.mjs; the server caches them 6 hours). Games already on a
 	// list, or marked not interested (−, ours, never IGDB's), are hidden here,
-	// as myTV's chartRows does. Read without a login; Want to play and − need it.
+	// as myTV's chartRows does. Read without a login; Wishlist and − need it.
 	let discover = null;
 	let discoverError = '';
 	let discoverIgnored = new Set();
@@ -1986,6 +1991,12 @@
 		if (released.endsWith('-12-31')) return released.slice(0, 4);
 		const [y, m, d] = released.split('-');
 		return `${m}/${d}/${y.slice(2)}`;
+	}
+	// When a Wishlist game is out: not yet, the day IGDB has (Dec 31 = a
+	// year-only date, shown as the year); out, its year; no date, "TBA".
+	function wantWhen(g) {
+		if (!g.released) return 'TBA';
+		return Date.parse(g.released) > Date.now() ? `Out ${releaseDay(g.released)}` : String(g.year || g.released.slice(0, 4));
 	}
 	function ctDayShort(ms) {
 		return new Date(ms).toLocaleString('en-US', { timeZone: 'America/Chicago', month: '2-digit', day: '2-digit', year: '2-digit' });
@@ -2018,11 +2029,11 @@
 		renderDiscover();
 	}
 
-	// Logged in: Want to play, and − (not interested: hidden from Discover).
+	// Logged in: Wishlist, and − (not interested: hidden from Discover).
 	function discoverActions(g) {
 		if (!isLoggedIn() || !games) return [];
 		const busy = listBusy.has(g.igdbId) || discoverBusy.has(g.igdbId);
-		const plus = el('button', { type: 'button', class: 'tile-btn', text: '+', title: 'Add to Want to play', 'aria-label': `Add ${g.name} to Want to play` });
+		const plus = el('button', { type: 'button', class: 'tile-btn', text: '+', title: 'Add to Wishlist', 'aria-label': `Add ${g.name} to Wishlist` });
 		const minus = el('button', { type: 'button', class: 'tile-btn ignore', text: '−', title: 'Not interested: hide from Discover', 'aria-label': `Hide ${g.name} from Discover` });
 		plus.disabled = busy; minus.disabled = busy;
 		plus.addEventListener('click', () => setListed(g, 'want'));

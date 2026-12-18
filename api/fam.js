@@ -761,7 +761,7 @@ async function handleGamesRefresh(req, res, fetchFn) {
       const value = validateGame(hit).value || (hit && validateGame({ ...hit, cover: null, url: null }).value);
       if (!value) { done.skipped.push(a.igdbId); continue; }
       // HSETNX: a game placed by hand meanwhile wins.
-      if (await storeHashSetNew(store, GAMES_LIST_KEY, String(a.igdbId), importEntry(value, a.status, a.steamAppId, now))) done.added.push(`${value.name} (${a.status === 'playing' ? 'Playing' : 'Want to play'})`);
+      if (await storeHashSetNew(store, GAMES_LIST_KEY, String(a.igdbId), importEntry(value, a.status, a.steamAppId, now))) done.added.push(`${value.name} (${a.status === 'playing' ? 'Playing' : 'Wishlist'})`);
     }
     for (const id of plan.move) {
       const e = list[String(id)];
