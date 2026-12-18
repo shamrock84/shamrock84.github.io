@@ -24,7 +24,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { validateGameSearch, apicalypseString, searchQuery, gameHit, searchGames, forgetIgdbToken, IGDB_TOKEN_KEY, SEARCH_RESULTS, SEARCH_FETCH, isAddon, platformName, rankHits, nameQuery, NAME_FETCH } from '../api/_lib/igdb.mjs';
 import { GAMES_LIST_KEY, validateGame, validateListWrite, listEntry, listGames, importEntry } from '../api/_lib/gamelist.mjs';
-import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, RECENT_DAYS, FALLBACK_COUNT, readSteam, appIdsToMatch, steamPlayingIds, planSteamImport, libraryDoc, validSteamId } from '../api/_lib/steamimport.mjs';
+import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, RECENT_DAYS, FALLBACK_COUNT, readSteam, appIdsToMatch, steamPlayingIds, planSteamImport, libraryDoc, validSteamId, withSteamPlay } from '../api/_lib/steamimport.mjs';
 import { steamMatches, gamesByIds } from '../api/_lib/igdb.mjs';
 
 const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
@@ -504,6 +504,15 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.deepEqual(lib.games[101], { appid: 1, minutes: 50, lastPlayed: daysAgo(1) });
   assert.deepEqual(lib.games[102], { appid: 2, minutes: 10, lastPlayed: daysAgo(9) });
   assert.deepEqual(lib.unmatched, [{ appid: 9, name: 'G9' }], 'only played ones');
+
+  // Play time on the lists: copied in, never stored; none without a library.
+  const listed = [{ igdbId: 101, name: 'A' }, { igdbId: 555, name: 'PS game' }];
+  const withPlay = withSteamPlay(listed, lib);
+  assert.deepEqual(withPlay[0].steam, { minutes: 50, lastPlayed: daysAgo(1) });
+  assert.ok(!('steam' in withPlay[1]), 'a game Steam lacks gets nothing');
+  assert.ok(!('steam' in listed[0]), 'the stored entry is not touched');
+  assert.equal(withSteamPlay(listed, null), listed);
+  assert.equal(withSteamPlay(listed, { games: 'junk' }), listed);
 }
 
 // ---- Steam import: reading Steam and matching on IGDB (fake hosts) ------------------
@@ -651,6 +660,11 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     assert.equal(first.body.status.by, 'schedule');
     assert.equal(first.body.status.matched, 3, 'app ids 1, 2 and 4 matched, 3 not');
     assert.deepEqual(first.body.games.map((x) => x.igdbId).sort(), [101, 102]);
+    assert.equal(first.body.games.find((x) => x.igdbId === 101).steam.minutes, 600, 'the run answers with play time');
+    const pub = await (async () => { const res = { code: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } }; await handler({ method: 'GET', query: { resource: 'gameslist' }, body: {}, headers: {} }, res); return res; })();
+    assert.equal(pub.code, 200);
+    assert.deepEqual(pub.body.games.find((x) => x.igdbId === 102).steam, { minutes: 900, lastPlayed: nowSec - 200 * 86400 }, 'and so does the public read');
+    assert.ok(!('steam' in hget(GAMES_LIST_KEY)[101]), 'play time is never stored on the entry');
     assert.deepEqual(hget(STEAM_MATCH_KEY)[3].igdbId, null, 'a miss is remembered');
     const lib = JSON.parse(kv.get(STEAM_LIBRARY_KEY));
     assert.deepEqual(Object.keys(lib.games).sort(), ['101', '102'], 'owned, matched games (never-played 3 is unmatched)');
@@ -719,6 +733,29 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.ok(/function adminView\(\) \{[\s\S]*?buildSteamCard\(\)[\s\S]*?\n\t\}/.test(html), 'the Admin tab has the Steam card');
   assert.ok(html.includes("JSON.stringify({ resource: 'gamesrefresh', ...body })"), 'which posts gamesrefresh');
   assert.ok(html.includes("timeZone: 'America/Chicago'"), 'times in Central, as myTV');
+}
+
+// ---- Play time and long lists: the page's own functions, run in a vm ----------------
+{
+  const { runInNewContext } = await import('node:vm');
+  const pick = (name) => { const m = html.match(new RegExp(`\\t(function ${name}\\([\\s\\S]*?\\n\\t\\})`)); assert.ok(m, name); return m[1]; };
+  const ctx = {};
+  runInNewContext(`${pick('playHours')}\n${pick('steamPlayText')}\nthis.playHours = playHours; this.steamPlayText = steamPlayText;`, ctx);
+  assert.equal(ctx.playHours(6), '6m');
+  assert.equal(ctx.playHours(60), '1h');
+  assert.equal(ctx.playHours(165), '2.8h');
+  assert.equal(ctx.playHours(3324), '55h');
+  assert.equal(ctx.steamPlayText(null), '');
+  assert.equal(ctx.steamPlayText({ minutes: 0, lastPlayed: 1738500000 }), '', 'never played: nothing');
+  assert.equal(ctx.steamPlayText({ minutes: 3324, lastPlayed: null }), '55h on Steam');
+  assert.equal(ctx.steamPlayText({ minutes: 3324, lastPlayed: Date.parse('2025-02-02T18:00:00Z') / 1000 }), '55h on Steam · played Feb 2, 2025', 'another year shows the year');
+  const thisYear = new Date().toLocaleString('en-US', { timeZone: 'America/Chicago', year: 'numeric' });
+  const t = Date.parse(`${thisYear}-03-04T18:00:00Z`) / 1000;
+  assert.equal(ctx.steamPlayText({ minutes: 90, lastPlayed: t }), '1.5h on Steam · played Mar 4', 'this year leaves it out');
+  // Central, not UTC: 03:00 UTC on the 5th is still the 4th in Chicago.
+  assert.equal(ctx.steamPlayText({ minutes: 90, lastPlayed: Date.parse('2025-03-05T03:00:00Z') / 1000 }), '1.5h on Steam · played Mar 4, 2025');
+  assert.ok(html.includes("if (status === 'playing') rows.sort((a, b) => playedAt(b) - playedAt(a)"), 'Playing: last played first');
+  assert.ok(html.includes('const LIST_PAGE = 10;') && html.includes('`Show all ${rows.length}`'), 'long lists show ten, then all');
 }
 
 console.log('test-mygames: ok');
