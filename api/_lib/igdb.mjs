@@ -280,14 +280,18 @@ export async function gamesByIds(cfg, igdbIds, fetchImpl = fetch) {
 //   GTA VI, Path of Exile 2, Clair Obscur). Type 3 "Playing" was the other
 //   candidate but is evergreen (Roblox, GTA V, Minecraft). Visits also lifts
 //   browser and phone games and obscurities (a chemistry quiz, "Sedap!"), so
-//   a game needs the chosen platforms, and either 5 ratings or 10 hypes.
-// Both drop add-ons (isAddon) and filter platforms by IGDB id in the query,
-// so every row shown is on a platform the manager ticked.
+//   a game needs the chosen platforms, and either 20 ratings or 25 hypes
+//   (5 and 10 let through a school-shooting troll game and joke games).
+// Both leave out IGDB's Erotic theme (42) in the query: 111 of the 500 most
+// visited carried it, many with a few ratings (`themes != (42)` drops exactly
+// those, RUN 4). Both drop add-ons (isAddon) and filter platforms by IGDB id
+// in the query, so every row shown is on a platform the manager ticked.
 export const DISCOVER_SHOW = 50;
 export const POPULAR_TYPE = 1;
+export const EROTIC_THEME = 42;
 const POPULAR_DEPTH = 500;
 const DISCOVER_FIELDS = 'fields name, slug, url, first_release_date, cover.image_id, platforms.abbreviation, platforms.name, total_rating_count, game_type.type, hypes';
-const platformWhere = (ids) => (ids.length ? ` & platforms = (${ids.join(',')})` : '');
+const platformWhere = (ids) => `${ids.length ? ` & platforms = (${ids.join(',')})` : ''} & themes != (${EROTIC_THEME})`;
 const cleanIds = (ids) => [...new Set(ids)].filter((id) => Number.isSafeInteger(id) && id > 0);
 
 export function anticipatedQuery(platformIds, nowSeconds) {
@@ -299,7 +303,7 @@ export async function anticipatedGames(cfg, platformIds, nowSeconds, fetchImpl =
 }
 
 // A Visits game worth showing: rated by a few, or followed before release.
-export const popularEnough = (row) => (Number(row.total_rating_count) || 0) >= 5 || (Number(row.hypes) || 0) >= 10;
+export const popularEnough = (row) => (Number(row.total_rating_count) || 0) >= 20 || (Number(row.hypes) || 0) >= 25;
 export async function popularGames(cfg, platformIds, fetchImpl = fetch) {
   const prims = await igdbQuery(cfg, 'popularity_primitives', `fields game_id, value; where popularity_type = ${POPULAR_TYPE}; sort value desc; limit ${POPULAR_DEPTH};`, fetchImpl);
   const order = cleanIds(prims.map((p) => p && p.game_id));
