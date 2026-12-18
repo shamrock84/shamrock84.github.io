@@ -904,7 +904,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   const la = html.match(/\t(function listActions\([\s\S]*?\n\t\})/)[1];
   const buttonsFor = (status) => {
     const made = [];
-    const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: { want: 'Want to play', playing: 'Playing', beaten: 'Beaten', dropped: 'Did not finish' },
+    const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: { want: 'Wishlist', playing: 'Playing', beaten: 'Beaten', dropped: 'Did not finish' },
       gameBtn: (text) => { made.push(text); return {}; }, el: (tag, a) => { made.push(a.text); return { addEventListener() {} }; }, setListed() {}, removeListed() {} };
     runInNewContext(`${la}\nlistActions({ igdbId: 1, name: 'X', status: '${status}' });`, c);
     return made;
