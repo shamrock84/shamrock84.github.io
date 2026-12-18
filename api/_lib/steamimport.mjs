@@ -5,10 +5,12 @@
 // or the Admin tab's button (login), one run at a time (STEAM_LOCK_KEY).
 //
 // The rules, settled with the manager (2026-12-18):
-//   - Playing gets every matched game played in the last RECENT_DAYS days;
-//     with none, the FALLBACK_COUNT most recently played, whenever that was.
+//   - Playing gets every matched game played in the last RECENT_DAYS days,
+//     and never fewer than FALLBACK_COUNT: with fewer played in the window,
+//     it is topped up with the most recently played, whenever that was (the
+//     manager, 2026-12-18: one game in the window left Playing nearly empty).
 //     A game played in the window moves there from Wishlist, even one the
-//     manager placed; a fallback game moves only if the import placed it (an
+//     manager placed; a top-up game moves only if the import placed it (an
 //     old play doesn't overrule a hand-made Wishlist).
 //   - Wishlist gets the Steam wishlist.
 //   - The import adds, moves and removes ONLY its own entries (source
@@ -102,10 +104,11 @@ export function steamPlays(owned, match) {
     .map((g) => ({ igdbId: match.get(g.appid), lastPlayed: g.lastPlayed, source: 'steam', ref: g.appid }));
 }
 
-// The games Playing should hold: played in the window, newest first; with
-// none, the last FALLBACK_COUNT played. One game played on two platforms
-// counts once, by its latest play. Dismissed games are left out before
-// counting, so the fallback still shows three.
+// The games Playing should hold: played in the window, newest first, topped
+// up to FALLBACK_COUNT with the latest played before it. One game played on
+// two platforms counts once, by its latest play. Dismissed games are left
+// out before counting, so the top-up still makes three. `fallback` is true
+// when a top-up was needed; `recent` holds the ones played in the window.
 export function playingIds(plays, dismissed, now = Date.now()) {
   const latest = new Map();
   for (const p of plays) {
@@ -116,8 +119,9 @@ export function playingIds(plays, dismissed, now = Date.now()) {
   const played = [...latest.values()].sort((a, b) => b.lastPlayed - a.lastPlayed);
   const since = (now - RECENT_DAYS * DAY_MS) / 1000;
   const recent = played.filter((g) => g.lastPlayed >= since);
-  const chosen = recent.length ? recent : played.slice(0, FALLBACK_COUNT);
-  return { ids: chosen.map((g) => g.igdbId), fallback: !recent.length, from: new Map(chosen.map((g) => [g.igdbId, g])) };
+  // `played` is newest first, so the window's games are its head.
+  const chosen = played.slice(0, Math.max(recent.length, FALLBACK_COUNT));
+  return { ids: chosen.map((g) => g.igdbId), fallback: recent.length < FALLBACK_COUNT, recent: new Set(recent.map((g) => g.igdbId)), from: new Map(chosen.map((g) => [g.igdbId, g])) };
 }
 
 // Steam alone, as before PlayStation (the tests' long-standing shape).
@@ -153,7 +157,7 @@ export function planImport({ plays, wishlist = [], ownedIds = new Set(), list, d
     const e = entry(id);
     const p = playing.from.get(id);
     if (!e) add.push({ igdbId: id, status: 'playing', source: p.source, ref: p.ref });
-    else if (e.status === 'want' && (!playing.fallback || ours(e))) move.push(id);
+    else if (e.status === 'want' && (playing.recent.has(id) || ours(e))) move.push(id);
   }
   const wishIds = new Map();
   for (const w of wishlist) if (Number.isSafeInteger(w.igdbId) && !wishIds.has(w.igdbId)) wishIds.set(w.igdbId, w.ref);

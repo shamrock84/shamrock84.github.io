@@ -473,9 +473,12 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   const match = new Map([[1, 101], [2, 102], [3, 103], [4, 104], [5, 105], [6, 106], [7, 107], [8, 108]]);
   const g = (appid, d, minutes = 60) => ({ appid, name: `G${appid}`, minutes, lastPlayed: d == null ? null : daysAgo(d) });
 
-  // Played in the window: all of them, newest first; old ones don't count.
+  // Played in the window: all of them, newest first, topped up to three.
   let p = steamPlayingIds([g(1, 40), g(2, 3), g(3, 29), g(9, 1)], match, new Set(), NOW);
-  assert.deepEqual(p.ids, [102, 103], 'the last 30 days, newest first; unmatched left out');
+  assert.deepEqual(p.ids, [102, 103, 101], 'the last 30 days, newest first, topped up to 3 with the latest before; unmatched left out');
+  assert.equal(p.fallback, true, 'a top-up was needed');
+  p = steamPlayingIds([g(1, 40), g(2, 3), g(3, 29), g(4, 10), g(5, 20)], match, new Set(), NOW);
+  assert.deepEqual(p.ids, [102, 104, 105, 103], 'three or more in the window: all of them, no top-up');
   assert.equal(p.fallback, false);
   // None in the window: the last three played, however long ago.
   p = steamPlayingIds([g(1, 45), g(2, 120), g(3, 60), g(4, 400), g(5, null), g(6, 50, 0)], match, new Set(), NOW);
@@ -496,7 +499,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     match,
     list: {
       102: hand(102, 'want'),        // played recently: moves to Playing though it's the manager's
-      103: mine(103, 'playing', 3),  // ours, played 90 days ago: leaves Playing
+      103: mine(103, 'playing', 3),  // ours, played 90 days ago: stays, as the third (top-up)
       105: hand(105, 'playing'),     // the manager's, old: never touched
       107: hand(107, 'want'),        // wishlisted and already listed by hand: left alone
       108: mine(108, 'want', 8),     // ours, off the wishlist and not owned: leaves
@@ -507,8 +510,14 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   });
   assert.deepEqual(plan.add, [{ igdbId: 101, status: 'playing', steamAppId: 1 }], 'played recently and unlisted: Playing; the dismissed wishlist game stays off');
   assert.deepEqual(plan.move, [102]);
-  assert.deepEqual(plan.remove.sort(), [103, 108]);
-  assert.equal(plan.fallback, false);
+  assert.deepEqual(plan.remove.sort(), [108]);
+  assert.equal(plan.fallback, true);
+  // A top-up game on the manager's Wishlist stays there (an old play doesn't overrule it); a recent one moves.
+  const top = planSteamImport({ owned: [g(1, 2), g(2, 200)], wishlist: [], match, list: { 102: hand(102, 'want') }, dismissed: new Set(), now: NOW });
+  assert.deepEqual([top.add.map((a) => a.igdbId), top.move], [[101], []]);
+  // With three played in the window, an old import entry leaves.
+  const full = planSteamImport({ owned: [g(1, 2), g(2, 5), g(4, 6), g(3, 90)], wishlist: [], match, list: { 103: mine(103, 'playing', 3) }, dismissed: new Set(), now: NOW });
+  assert.deepEqual(full.remove, [103]);
 
   // Bought (owned, unplayed) after wishlisting: ours stays on Want to play.
   const bought = planSteamImport({ owned: [g(8, null, 0)], wishlist: [], match, list: { 108: mine(108, 'want', 8) }, dismissed: new Set(), now: NOW });
@@ -871,10 +880,15 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   };
   const both = planImport({ plays, list, dismissed: new Set(), now });
   assert.deepEqual(both.add, [{ igdbId: 2, status: 'playing', source: 'psn', ref: '22' }, { igdbId: 3, status: 'playing', source: 'steam', ref: 33 }], 'played in 30 days on either; a game on both counts once, by its latest play');
-  assert.deepEqual(both.remove.sort(), [1, 4], 'both sources’ own stale entries go; the manager’s stays');
-  assert.equal(both.fallback, false);
+  assert.deepEqual(both.remove.sort(), [4], 'PlayStation’s stale entry goes; Steam’s is the top-up to 3; the manager’s stays');
+  assert.equal(both.fallback, true);
+  const busy = planImport({ plays: [...plays, { igdbId: 9, lastPlayed: nowS - day, source: 'psn', ref: '99' }], list, dismissed: new Set(), now });
+  assert.deepEqual(busy.remove.sort(), [1, 4], 'three played in the window: both sources’ stale entries go');
+  assert.equal(busy.fallback, false);
   const psnDown = planImport({ plays: plays.filter((p) => p.source === 'steam'), list, dismissed: new Set(), frozen: new Set(['psn']), now });
-  assert.deepEqual(psnDown.remove, [1], 'PlayStation unread: its entries are left alone');
+  assert.deepEqual(psnDown.remove, [], 'PlayStation unread: its entries are left alone');
+  const psnDownBusy = planImport({ plays: [...plays.filter((p) => p.source === 'steam'), { igdbId: 10, lastPlayed: nowS - day, source: 'steam', ref: 10 }, { igdbId: 12, lastPlayed: nowS - 2 * day, source: 'steam', ref: 12 }], list, dismissed: new Set(), frozen: new Set(['psn']), now });
+  assert.deepEqual(psnDownBusy.remove, [1], 'only Steam’s own stale entry goes');
   const old = planImport({ plays: [
     { igdbId: 1, lastPlayed: nowS - 40 * day, source: 'steam', ref: 11 },
     { igdbId: 6, lastPlayed: nowS - 41 * day, source: 'psn', ref: '66' },
@@ -981,11 +995,11 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     assert.equal(first.code, 200, JSON.stringify(first.body));
     assert.deepEqual(sony, ['https://ca.account.sony.com/api/authz/v3/oauth/authorize', 'https://ca.account.sony.com/api/authz/v3/oauth/token', 'https://m.np.playstation.com/api/gamelist/v2/users/me/titles'], 'three Sony requests: sign in, one page');
     const list = hget(GAMES_LIST_KEY);
-    assert.deepEqual(Object.keys(list).sort(), ['5000'], 'the recent PlayStation game only (Steam’s and PS4’s are old; Netflix never matched)');
+    assert.deepEqual(Object.keys(list).sort(), ['5000', '5002', '7000'], 'the recent PlayStation game, topped up to 3 with the old PS4 and Steam ones; Netflix never matched');
     assert.deepEqual([list[5000].status, list[5000].source, list[5000].psnKey], ['playing', 'psn', '500']);
     assert.deepEqual(first.body.status.psn, { ok: true, played: 3, matched: 2, waiting: 0 });
     assert.equal(first.body.status.steam.ok, true);
-    assert.equal(first.body.status.fallback, false);
+    assert.equal(first.body.status.fallback, true, 'one played in 30 days: topped up');
     assert.deepEqual(first.body.games.find((x) => x.igdbId === 5000).psn, { minutes: 600, lastPlayed: nowSec - 2 * 86400 }, 'the run answers with PlayStation play time');
     assert.equal(hget(PSN_MATCH_KEY)[501].igdbId, null, 'the app’s miss is remembered (it had its name turn)');
     assert.equal(hget(PSN_MATCH_KEY)[500].by, 'concept');
