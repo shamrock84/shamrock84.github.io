@@ -248,6 +248,11 @@
 		.ql-style { flex: 0 0 auto; }
 		.ql-row .task-input { width: 100%; min-width: 0; box-sizing: border-box; }
 		.steam-line { margin: 0 0 0.4rem; font-size: 0.88rem; }
+		.platform-list { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 0.4rem; }
+		.platform-row { display: flex; align-items: center; gap: 1rem; font-size: 0.9rem; }
+		.platform-row label { display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; }
+		.platform-play { min-width: 10rem; }
+		.platform-import { color: var(--muted); font-size: 0.85rem; }
 		.steam-names { color: var(--muted); font-size: 0.82rem; }
 		.steam-error { color: var(--ir-text); }
 		.ql-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.8rem; }
@@ -1140,9 +1145,110 @@
 		qlDraft = null; // a fresh copy of what is saved each time the tab opens
 		qlErrors = [];
 		qlCardEl = buildQuickLinksCard();
+		platformsCardEl = buildPlatformsCard();
 		steamCardEl = buildSteamCard();
 		loadSteamStatus();
-		return [tasksCardEl, qlCardEl, steamCardEl];
+		return [tasksCardEl, qlCardEl, platformsCardEl, steamCardEl];
+	}
+
+	// ---- Platforms card ---------------------------------------------------------
+	// Which platforms the manager plays on, and the Steam import's switch
+	// (api/fam.js resource=gamessettings, api/_lib/gamesettings.mjs, which
+	// also sends the choices). Each change saves at once; a failed save puts
+	// the card back as it was and says why.
+	let gameSettings = null;
+	let platformChoices = [];
+	let settingsSaving = false;
+	let settingsError = '';
+	let platformsCardEl = null;
+
+	async function loadSettings() {
+		try {
+			const res = await fetch(`${API_URL}?resource=gamessettings`, { cache: 'no-store' });
+			const body = await res.json().catch(() => ({}));
+			if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+			gameSettings = body.settings;
+			platformChoices = Array.isArray(body.choices) ? body.choices : [];
+		} catch (err) {
+			settingsError = err.message || String(err); // the lists just keep IGDB's full platform lines
+		}
+		renderLists();
+		renderSearch();
+		refreshPlatformsCard();
+		refreshSteamCard();
+	}
+	async function saveSettings(next) {
+		if (!isLoggedIn() || settingsSaving) return;
+		const before = gameSettings;
+		gameSettings = { ...gameSettings, ...next };
+		settingsSaving = true;
+		settingsError = '';
+		refreshPlatformsCard();
+		try {
+			const res = await fetch(API_URL, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+				body: JSON.stringify({ resource: 'gamessettings', settings: { platforms: gameSettings.platforms, steamImport: gameSettings.steamImport } }),
+			});
+			const body = await res.json().catch(() => ({}));
+			if (res.status === 401) { gameSettings = before; settingsSaving = false; expireSession(); return; }
+			if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+			gameSettings = body.settings;
+			setStatus('Platforms saved.', 'ok');
+		} catch (err) {
+			gameSettings = before;
+			settingsError = err.message || String(err);
+		}
+		settingsSaving = false;
+		renderLists();
+		renderSearch();
+		refreshPlatformsCard();
+		refreshSteamCard();
+	}
+	function refreshPlatformsCard() {
+		if (!platformsCardEl || !platformsCardEl.isConnected) return;
+		const next = buildPlatformsCard();
+		platformsCardEl.replaceWith(next);
+		platformsCardEl = next;
+	}
+	function buildPlatformsCard() {
+		const head = el('h2', { class: 'card-heading', text: 'Platforms' });
+		const card = el('div', { class: 'card' }, [head]);
+		makeCollapsible(card, head, 'platforms');
+		if (!gameSettings || !platformChoices.length) {
+			card.appendChild(el('p', { class: `steam-line${settingsError ? ' steam-error' : ''}`, text: settingsError ? `Couldn't load the settings: ${settingsError}` : 'Loading…' }));
+			return card;
+		}
+		const list = el('div', { class: 'platform-list' });
+		for (const c of platformChoices) {
+			const box = el('input', { type: 'checkbox', id: `plat-${c.id}` });
+			box.checked = !!gameSettings.platforms[c.id];
+			box.disabled = settingsSaving;
+			box.addEventListener('change', () => saveSettings({ platforms: { ...gameSettings.platforms, [c.id]: box.checked } }));
+			const row = el('div', { class: 'platform-row' }, [el('label', { class: 'platform-play', for: `plat-${c.id}` }, [box, el('span', { text: c.label })])]);
+			if (c.import) {
+				const sw = el('input', { type: 'checkbox', id: `plat-${c.id}-import` });
+				sw.checked = !!gameSettings[c.import];
+				sw.disabled = settingsSaving;
+				sw.addEventListener('change', () => saveSettings({ [c.import]: sw.checked }));
+				row.appendChild(el('label', { class: 'platform-import', for: `plat-${c.id}-import` }, [sw, el('span', { text: 'Import' })]));
+			}
+			list.appendChild(row);
+		}
+		card.appendChild(list);
+		if (settingsError) card.appendChild(el('p', { class: 'steam-line steam-error', text: `Not saved: ${settingsError}` }));
+		card.appendChild(el('div', { class: 'ql-note', text: 'Ticked platforms shorten each game\'s platform line to yours (a game on none of them keeps its full line). Steam and Epic both mean PC: IGDB doesn\'t record which store you bought from. Import runs the Steam import on its schedule; switched off, it changes nothing and games it already added stay.' }));
+		return card;
+	}
+
+	// A game's platform line: only the ones the manager plays on, once a
+	// choice is saved; IGDB's full list before that, or when none match.
+	function myPlatforms(platforms) {
+		if (!gameSettings || !gameSettings.updatedAt || !platformChoices.length) return platforms;
+		const mine = new Set(platformChoices.filter((c) => gameSettings.platforms[c.id]).flatMap((c) => c.igdb));
+		if (!mine.size) return platforms;
+		const kept = platforms.filter((p) => mine.has(p));
+		return kept.length ? kept : platforms;
 	}
 
 	// ---- Steam import card ------------------------------------------------------
@@ -1213,6 +1319,7 @@
 		const lines = [];
 		if (steamState === 'loading' && !st) lines.push(el('p', { class: 'steam-line', text: 'Loading…' }));
 		else if (!st) lines.push(el('p', { class: 'steam-line', text: 'No import has run yet.' }));
+		else if (st.off) lines.push(el('p', { class: 'steam-line', text: `Last call ${ctTime(st.at)} (${st.by === 'schedule' ? 'schedule' : 'here'}) did nothing: the import was switched off.` }));
 		else if (!st.ok) lines.push(el('p', { class: 'steam-line steam-error', text: `Last import failed ${ctTime(st.at)} (${st.by === 'schedule' ? 'schedule' : 'here'}): ${st.error}` }));
 		else {
 			const n = (a) => (Array.isArray(a) ? a.length : 0);
@@ -1225,7 +1332,9 @@
 		if (steamError) lines.push(el('p', { class: 'steam-line steam-error', text: steamError }));
 		lines.forEach((l) => card.appendChild(l));
 		const btn = el('button', { type: 'button', class: 'task-add-btn', text: steamState === 'running' ? 'Importing…' : 'Import from Steam now' });
-		btn.disabled = steamState === 'running';
+		const off = !!gameSettings && gameSettings.steamImport === false;
+		btn.disabled = steamState === 'running' || off;
+		if (off) card.appendChild(el('p', { class: 'steam-line', text: 'The Steam import is switched off on the Platforms card.' }));
 		btn.addEventListener('click', runSteamImport);
 		card.appendChild(el('div', { class: 'ql-actions' }, [btn]));
 		card.appendChild(el('div', { class: 'ql-note', text: 'Playing gets Steam games played in the last 30 days (or the last 3 played), Want to play your Steam wishlist. The import only moves or removes games it added; a game you take off with × stays off.' }));
@@ -1302,7 +1411,7 @@
 		const title = g.url
 			? el('a', { class: 'game-title', href: g.url, target: '_blank', rel: 'noopener', text: g.name })
 			: el('span', { class: 'game-title', text: g.name });
-		const facts = [g.year || 'Unreleased', g.platforms.join(', ')].filter(Boolean).join(' · ');
+		const facts = [g.year || 'Unreleased', myPlatforms(g.platforms).join(', ')].filter(Boolean).join(' · ');
 		const main = [title, el('span', { class: 'game-meta', text: facts })];
 		const play = steamPlayText(g.steam);
 		if (play) main.push(el('span', { class: 'game-meta game-play', text: play }));
@@ -1508,6 +1617,7 @@
 
 	renderAll();
 	loadGames();
+	loadSettings();
 	// Not awaited: the bar fills in when it arrives, and a failure just leaves it hidden.
 	// If the page opened on the Admin tab, its Quick Links card was drafted from the
 	// empty list before this arrived: redraft it (unless already edited), or a Save
