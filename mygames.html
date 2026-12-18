@@ -344,6 +344,13 @@
 		}
 		.game-remove:hover:not(:disabled) { background: var(--chip-bg); color: var(--ir-text); }
 		.game-remove:disabled { opacity: 0.5; cursor: default; }
+		.game-play { color: var(--accent); }
+		.list-more {
+			align-self: center; margin-top: 0.5rem; border: none; background: none; color: var(--accent);
+			font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; padding: 0.3rem 0.6rem; border-radius: 999px;
+		}
+		.list-more:hover { background: var(--chip-bg); }
+		.list-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 		.game-on { font-size: 0.78rem; color: var(--muted); white-space: nowrap; }
 	</style>
 	<script src="/analytics.js" async></script>
@@ -1296,10 +1303,39 @@
 			? el('a', { class: 'game-title', href: g.url, target: '_blank', rel: 'noopener', text: g.name })
 			: el('span', { class: 'game-title', text: g.name });
 		const facts = [g.year || 'Unreleased', g.platforms.join(', ')].filter(Boolean).join(' · ');
-		const kids = [cover, el('div', { class: 'game-main' }, [title, el('span', { class: 'game-meta', text: facts })])];
+		const main = [title, el('span', { class: 'game-meta', text: facts })];
+		const play = steamPlayText(g.steam);
+		if (play) main.push(el('span', { class: 'game-meta game-play', text: play }));
+		const kids = [cover, el('div', { class: 'game-main' }, main)];
 		if (actions && actions.length) kids.push(el('div', { class: 'game-actions' }, actions));
 		return el('div', { class: 'game-row' }, kids);
 	}
+
+	// Steam's play time on a list row (api/_lib/steamimport.mjs withSteamPlay):
+	// "55h on Steam · played Feb 2". Dates in Central Time, as myTV's; the
+	// year only when it isn't this one. Nothing for a game never played.
+	function playHours(min) {
+		if (min < 60) return `${min}m`;
+		const h = min / 60;
+		return `${h < 10 ? h.toFixed(1).replace(/\.0$/, '') : Math.round(h)}h`;
+	}
+	function steamPlayText(st) {
+		if (!st || !(st.minutes > 0)) return '';
+		const parts = [`${playHours(st.minutes)} on Steam`];
+		if (st.lastPlayed) {
+			const d = new Date(st.lastPlayed * 1000);
+			const year = (x) => x.toLocaleString('en-US', { timeZone: 'America/Chicago', year: 'numeric' });
+			const opts = { timeZone: 'America/Chicago', month: 'short', day: 'numeric' };
+			if (year(d) !== year(new Date())) opts.year = 'numeric';
+			parts.push(`played ${d.toLocaleString('en-US', opts)}`);
+		}
+		return parts.join(' · ');
+	}
+	// Playing: last played first (Steam's date, else when it went on the list).
+	const playedAt = (g) => (g.steam && g.steam.lastPlayed ? g.steam.lastPlayed * 1000 : Date.parse(g.since) || 0);
+	// A long list shows its first LIST_PAGE rows; the card's button shows all.
+	const LIST_PAGE = 10;
+	const listOpen = { playing: false, want: false };
 
 	// ---- Playing and Want to play (gameslist) -------------------------------------
 	// The lists are ours in Upstash (api/_lib/gamelist.mjs), not IGDB's: a game
@@ -1396,12 +1432,19 @@
 		for (const [status, listId, noteId, statId, emptyText] of shelves) {
 			const box = document.getElementById(listId);
 			const rows = (games || []).filter((g) => g.status === status);
+			if (status === 'playing') rows.sort((a, b) => playedAt(b) - playedAt(a) || a.name.localeCompare(b.name));
 			box.textContent = '';
 			document.getElementById(noteId).textContent = games && rows.length ? String(rows.length) : '';
 			document.getElementById(statId).textContent = games ? String(rows.length) : '—';
 			if (!games) { box.appendChild(el('p', { class: `empty${gamesError ? ' error' : ''}`, text: gamesError ? `Couldn't load the list: ${gamesError}` : 'Loading…' })); continue; }
 			if (!rows.length) { box.appendChild(el('p', { class: 'empty', text: emptyText })); continue; }
-			rows.forEach((g) => box.appendChild(gameRow(g, listActions(g))));
+			const shown = listOpen[status] ? rows : rows.slice(0, LIST_PAGE);
+			shown.forEach((g) => box.appendChild(gameRow(g, listActions(g))));
+			if (rows.length > LIST_PAGE) {
+				const more = el('button', { type: 'button', class: 'list-more', text: listOpen[status] ? 'Show fewer' : `Show all ${rows.length}` });
+				more.addEventListener('click', () => { listOpen[status] = !listOpen[status]; renderLists(); });
+				box.appendChild(more);
+			}
 		}
 	}
 

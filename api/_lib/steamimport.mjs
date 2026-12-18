@@ -158,3 +158,15 @@ export function libraryDoc(owned, match, now = Date.now()) {
   }
   return { at: new Date(now).toISOString(), games, unmatched };
 }
+
+// The lists with Steam's play time on each game that has it (the page's
+// "55h on Steam · played Feb 2"), from the library doc the last import wrote.
+// Copies only: the stored entries never hold play time, which changes daily.
+export function withSteamPlay(games, library) {
+  const lib = library && library.games && typeof library.games === 'object' ? library.games : null;
+  if (!lib) return games;
+  return games.map((g) => {
+    const s = lib[String(g.igdbId)];
+    return s && Number.isFinite(s.minutes) ? { ...g, steam: { minutes: s.minutes, lastPlayed: Number.isFinite(s.lastPlayed) ? s.lastPlayed : null } } : g;
+  });
+}

@@ -123,7 +123,7 @@ import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from '.
 import { loadShows, publicShows, SHOWS_LAST_KEY, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, restoreWatchedDropped, ignoreAnticipated, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
 import { validateGameSearch, searchGames, igdbStore, steamMatches, gamesByIds } from './_lib/igdb.mjs';
 import { GAMES_LIST_KEY, validateListWrite, validateGame, listEntry, importEntry, listGames } from './_lib/gamelist.mjs';
-import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, validSteamId, readSteam, appIdsToMatch, planSteamImport, libraryDoc } from './_lib/steamimport.mjs';
+import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, validSteamId, readSteam, appIdsToMatch, planSteamImport, libraryDoc, withSteamPlay } from './_lib/steamimport.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
@@ -639,8 +639,10 @@ async function handleGamesList(req, res) {
       await storeHashSet(store, GAMES_DISMISSED_KEY, String(write.igdbId), { at: new Date().toISOString() });
     }
     const [hash] = await storeHashGetAll(store, [GAMES_LIST_KEY]);
+    // Play time rides along; without it the lists still come back.
+    const library = await storeGet(store, STEAM_LIBRARY_KEY).catch(() => null);
     res.setHeader('Cache-Control', 'no-store');
-    res.status(200).json({ games: listGames(hash) });
+    res.status(200).json({ games: withSteamPlay(listGames(hash), library) });
   } catch (err) {
     res.status(502).json({ error: `${write ? 'Couldn\'t save' : 'Couldn\'t read'} the games list: ${err.message}` });
   }
@@ -739,7 +741,7 @@ async function handleGamesRefresh(req, res, fetchFn) {
     await storeSet(store, STEAM_STATUS_KEY, status);
     const [after] = await storeHashGetAll(store, [GAMES_LIST_KEY]);
     res.setHeader('Cache-Control', 'no-store');
-    res.status(200).json({ status, games: listGames(after) });
+    res.status(200).json({ status, games: withSteamPlay(listGames(after), libraryDoc(steam.owned, match, now.getTime())) });
   } catch (err) {
     const message = err.status ? err.message : `Couldn't finish the Steam import: ${err.message}`;
     await storeSet(store, STEAM_STATUS_KEY, { at: now.toISOString(), ok: false, by: byCron ? 'schedule' : 'admin', error: message }).catch(() => {});
