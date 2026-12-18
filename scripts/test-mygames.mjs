@@ -426,6 +426,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.ok(/fetch\(`\$\{API_URL\}\?resource=gameslist`, \{ cache: 'no-store' \}\)/.test(html), 'the read sends no login (public)');
   assert.ok(/function listActions\(g\) \{\s*if \(!isLoggedIn\(\)\) return \[\];/.test(html), 'list rows have no buttons logged out');
   assert.ok(/function renderAll\(\) \{[\s\S]*?renderLists\(\);[\s\S]*?\n\t\}/.test(html), 'renderAll repaints the lists on log in and out');
+  assert.ok(/function renderLists\(\) \{[\s\S]*?getElementById\(noteId\)\.textContent = games && rows\.length \? plural\(rows\.length, 'game'\) : ''/.test(html), 'each card’s count reads “N games”, not a bare number');
   for (const id of ['playing-list', 'want-list', 'stat-playing', 'stat-want']) assert.ok(html.includes(`id="${id}"`), id);
 }
 
