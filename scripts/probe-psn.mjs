@@ -65,6 +65,22 @@
 //       list: 63 PS3, the Vita ones, and PS4/PS5 games whose two names differ
 //       ("Grounded" vs "Grounded PS4® & PS5®"). Matching by name is
 //       unreliable.
+//   RUN 2 (2026-12-18, same NPSSO as RUN 1, a day later): sign-in still
+//     works; tokens as RUN 1 (1 hour / 10 days, no rotation). No categories
+//     param: 358 titles, 342 games by concept.
+//     - IGDB matches by CONCEPT ID: source 36 "Playstation Store US" (16,030
+//       entries) keeps the concept id as `uid` (its url is
+//       store.playstation.com/en-us/concept/<id>). 308 of 342 games matched
+//       that way (89% of play time). Title ids (CUSA…/PPSA…, with or without
+//       _00) match nothing. No other PlayStation source.
+//     - Of the other 34, an exact cleaned name on a PlayStation platform found
+//       one game for 15 and none for 19; never several. The 19 are nearly all
+//       apps (Netflix 244h, Prime Video 221h, IGN, Hulu, YouTube, Disney+…),
+//       which is why only 90% of play time matches; real games left:
+//       Unmechanical: Extended, Invasion!, Marathon Server Slam, PlayStation
+//       VR Demo Disc.
+//     - Spot check of the 12 most played id matches: all right (Dragon Age:
+//       Inquisition, The Witcher 3, Baldur's Gate 3, Elden Ring…).
 
 const AUTH_BASE = 'https://ca.account.sony.com/api/authz/v3/oauth';
 const CLIENT_ID = '09515159-7237-4370-9b40-3806e67c0891';
