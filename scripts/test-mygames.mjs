@@ -23,7 +23,7 @@ import { TASKS_KEY as VIKINGS_TASKS_KEY, QUICKLINKS_KEY as VIKINGS_QUICKLINKS_KE
 import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KEY } from '../api/bangers.js';
 import { createToken } from '../api/_lib/auth.mjs';
 import { validateGameSearch, apicalypseString, searchQuery, gameHit, searchGames, forgetIgdbToken, IGDB_TOKEN_KEY, SEARCH_RESULTS, SEARCH_FETCH, isAddon, platformName, rankHits, nameQuery, NAME_FETCH } from '../api/_lib/igdb.mjs';
-import { GAMES_LIST_KEY, validateGame, validateListWrite, listEntry, listGames, importEntry } from '../api/_lib/gamelist.mjs';
+import { GAMES_LIST_KEY, GAMES_RATINGS_KEY, validateGame, validateListWrite, listEntry, listGames, importEntry, withRatings } from '../api/_lib/gamelist.mjs';
 import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, RECENT_DAYS, FALLBACK_COUNT, readSteam, appIdsToMatch, steamPlayingIds, planSteamImport, libraryDoc, validSteamId, withSteamPlay } from '../api/_lib/steamimport.mjs';
 import { steamMatches, gamesByIds } from '../api/_lib/igdb.mjs';
 import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, defaultSettings, readSettings, validateSettings, chosenPlatformIds } from '../api/_lib/gamesettings.mjs';
@@ -349,12 +349,18 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   let upstashCalls = 0;
   let failWrites = false;
   const dismissedLog = [];
+  const ratings = new Map();
   globalThis.fetch = async (url, init) => {
     assert.ok(String(url).startsWith('https://fake-upstash.test'), `only the store is called: ${url}`);
     upstashCalls++;
     const commands = JSON.parse(init.body);
     const out = commands.map(([cmd, key, field, val]) => {
       if (key === GAMES_DISMISSED_KEY) { if (failWrites) return { error: 'ERR boom' }; dismissedLog.push([cmd, field]); return { result: 1 }; }
+      if (key === GAMES_RATINGS_KEY) {
+        if (cmd === 'HGETALL') return { result: [...ratings].flat() };
+        if (cmd === 'HSET') { ratings.set(field, val); return { result: 1 }; }
+        if (cmd === 'HDEL') return { result: ratings.delete(field) ? 1 : 0 };
+      }
       assert.equal(key, GAMES_LIST_KEY);
       if (cmd === 'HGETALL') return { result: [...hash].flat() };
       if (failWrites) return { error: 'ERR boom' };
@@ -408,6 +414,26 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     assert.equal((await call('POST', { body: { resource: 'gameslist', action: 'remove', igdbId: 999 }, token: good })).code, 200, 'removing what is not there is fine');
     assert.deepEqual(dismissedLog.filter(([c]) => c === 'HSET').map(([, f]) => f), ['113112', '999'], 'every × is remembered for the Steam import');
     assert.ok(dismissedLog.some(([c, f]) => c === 'HDEL' && f === '3'), 'and a hand add clears it');
+
+    // Ratings: one field per game in their own hash, joined onto every answer.
+    upstashCalls = 0;
+    assert.equal((await call('POST', { body: { resource: 'gameslist', action: 'rate', igdbId: 3, rating: 9 } })).code, 401, 'rating needs a login');
+    for (const bad of [11, -1, 4.5, '8', null]) assert.equal((await call('POST', { body: { resource: 'gameslist', action: 'rate', igdbId: 3, rating: bad }, token: good })).code, 400, String(bad));
+    assert.equal(upstashCalls, 0);
+    const notListed = await call('POST', { body: { resource: 'gameslist', action: 'rate', igdbId: 999, rating: 8 }, token: good });
+    assert.equal(notListed.code, 404, 'only a game on a list');
+    assert.equal(ratings.size, 0);
+    r = await call('POST', { body: { resource: 'gameslist', action: 'rate', igdbId: 3, rating: 9 }, token: good });
+    assert.equal(r.code, 200);
+    assert.equal(r.body.games.find((g) => g.igdbId === 3).rating, 9);
+    assert.equal(JSON.parse(hash.get('3')).rating, undefined, 'never stored on the entry');
+    assert.equal(JSON.parse(ratings.get('3')).rating, 9);
+    r = await call('POST', { body: { resource: 'gameslist', action: 'set', status: 'beaten', game: celeste }, token: good });
+    assert.equal(r.body.games.find((g) => g.igdbId === 3).rating, 9, 'a move keeps it');
+    assert.equal((await call('GET', { query: { resource: 'gameslist' } })).body.games[0].rating, 9, 'logged out, the stars show');
+    r = await call('POST', { body: { resource: 'gameslist', action: 'rate', igdbId: 3, rating: 0 }, token: good });
+    assert.equal(r.body.games[0].rating, undefined, '0 clears');
+    assert.equal(ratings.size, 0, 'cleared is gone, not stored as 0');
 
     failWrites = true;
     const failed = await call('POST', { body: { resource: 'gameslist', action: 'remove', igdbId: 3 }, token: good });
@@ -871,7 +897,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.equal(ctx.steamPlayText({ minutes: 90, lastPlayed: t }), '1.5h on Steam · played Mar 4', 'this year leaves it out');
   // Central, not UTC: 03:00 UTC on the 5th is still the 4th in Chicago.
   assert.equal(ctx.steamPlayText({ minutes: 90, lastPlayed: Date.parse('2025-03-05T03:00:00Z') / 1000 }), '1.5h on Steam · played Mar 4, 2025');
-  assert.ok(html.includes("if (status === 'playing') rows.sort((a, b) => playedAt(b) - playedAt(a)"), 'Playing: last played first');
+  assert.ok(html.includes("if (status === 'playing') return rows.sort((a, b) => playedAt(b) - playedAt(a)"), 'Playing: last played first');
   assert.equal(ctx.shortDay(Date.parse('2024-12-18T03:00:00Z')), 'Dec 17, 2024', 'Central, with another year');
 
   // Beaten and Did not finish: the moves each list allows, and the totals.
@@ -1115,6 +1141,54 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.equal(cc.coverEl({ name: 'The Witcher IV' }, false).text, 'W', 'a row: the initial, past "The"');
   assert.equal(cc.coverEl({ name: 'The Witcher IV' }, true).text, 'The Witcher IV', 'a tile: the name');
   assert.equal(cc.coverEl({ name: 'X', cover: 'https://images.igdb.com/a.jpg' }, true).tag, 'img');
+}
+
+// ---- Ratings: validation and the join ----------------------------------------------------
+{
+  assert.deepEqual(validateListWrite({ action: 'rate', igdbId: 5, rating: 10 }).value, { action: 'rate', igdbId: 5, rating: 10 });
+  assert.deepEqual(validateListWrite({ action: 'rate', igdbId: 5, rating: 0 }).value, { action: 'rate', igdbId: 5, rating: 0 }, '0 clears');
+  for (const bad of [{ action: 'rate', igdbId: 5 }, { action: 'rate', igdbId: 0, rating: 5 }, { action: 'rate', igdbId: 5, rating: 10.5 }]) assert.ok(validateListWrite(bad).error, JSON.stringify(bad));
+  assert.equal(GAMES_RATINGS_KEY, 'games:ratings');
+  const g = [{ igdbId: 1, name: 'A' }, { igdbId: 2, name: 'B' }, { igdbId: 3, name: 'C' }];
+  assert.deepEqual(withRatings(g, { 1: { rating: 7 }, 2: { rating: 0 }, 3: { rating: 'x' }, 9: { rating: 4 } }).map((x) => x.rating), [7, undefined, undefined], 'only a real 1–10 joins');
+  assert.deepEqual(withRatings(g, null), g);
+}
+
+// ---- Ratings: the page, run in a vm ---------------------------------------------------------
+{
+  const { runInNewContext } = await import('node:vm');
+  const pick = (name) => { const m = html.match(new RegExp(`\\t(function ${name}\\([\\s\\S]*?\\n\\t\\})`)); assert.ok(m, name); return m[1]; };
+  const ctx = { cardView: { review: 'beaten', dropped: 'rating' }, cardReverse: { dropped: false }, playedAt: () => 0 };
+  runInNewContext(`${pick('stars')}\n${pick('topRated')}\n${pick('byRating')}\n${pick('shelfRows')}\nthis.stars = stars; this.topRated = topRated; this.byRating = byRating; this.shelfRows = shelfRows;`, ctx);
+  assert.equal(ctx.stars(9), '★★★★½', 'myTV’s look');
+  assert.equal(ctx.stars(10), '★★★★★');
+  assert.equal(ctx.stars(1), '½');
+  assert.equal(ctx.stars(0), '');
+  const ids = (rows) => JSON.stringify(rows.map((g) => g.igdbId));
+  ctx.games = [
+    { igdbId: 2, name: 'B', status: 'dropped', since: '2026-12-03' },
+    { igdbId: 3, name: 'C', status: 'dropped', since: '2026-12-02', rating: 8 },
+    { igdbId: 1, name: 'A', status: 'dropped', since: '2026-12-01', rating: 4 },
+    { igdbId: 4, name: 'D', status: 'playing', since: '2026-12-04', rating: 8 },
+    { igdbId: 5, name: 'E', status: 'beaten', since: '2026-12-05', rating: 10 },
+  ];
+  assert.equal(ids(ctx.topRated(ctx.games)), '[5,4,3,1]', 'every rated game on any list, best first; a tie goes to the latest moved');
+  assert.equal(ids(ctx.shelfRows('dropped')), '[3,1,2]', 'Rating: best first, unrated last');
+  ctx.cardReverse.dropped = true;
+  assert.equal(ids(ctx.shelfRows('dropped')), '[1,3,2]', 'reversed: worst first, unrated still last');
+  ctx.cardView.dropped = 'recent';
+  assert.equal(ids(ctx.shelfRows('dropped')), '[1,3,2]', 'Recent reversed: oldest first (the list comes newest first)');
+  ctx.cardReverse.dropped = false;
+  assert.equal(ids(ctx.shelfRows('dropped')), '[2,3,1]', 'Recent: the server’s order, newest first');
+  assert.equal(ids(ctx.shelfRows('beaten')), '[5]');
+  ctx.cardView.review = 'rated';
+  assert.equal(ids(ctx.shelfRows('beaten')), '[5,4,3,1]', 'Review’s Top rated view');
+  for (const id of ['review-rate-bar', 'playing-rate-bar', 'dropped-rate-bar']) assert.ok(html.includes(`id="${id}"`), id);
+  assert.ok(html.includes('data-card="review" data-view="rated"') && html.includes('data-card="dropped" data-view="rating"'), 'the two new toggles');
+  assert.ok(html.includes("dropped: { key: 'mygames.droppedView', views: ['recent', 'rating'], start: 'rating'"), 'Did not finish opens on Rating, as myTV');
+  assert.ok(html.includes("discover: { key: 'mygames.discoverView'"), 'Discover keeps the view it remembered');
+  assert.ok(html.includes("writeList(g.igdbId, { action: 'rate', igdbId: g.igdbId, rating: value }"), 'a rating goes through the list write (one at a time per game)');
+  assert.ok(/const RATE_HOME = \{ review: [^}]*playing: [^}]*dropped: [^}]*\};/.test(html) && !/const RATE_HOME = \{[^}]*want:/.test(html), 'Want to play has no stars, as myTV’s Want to watch');
 }
 
 console.log('test-mygames: ok');

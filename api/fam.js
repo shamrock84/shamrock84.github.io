@@ -42,7 +42,9 @@
 // results } }. `resource=gameslist` is the manager's own lists (Playing, Want
 // to play; api/_lib/gamelist.mjs, one Upstash hash `games:list`): GET is
 // public, POST { action: 'set', game, status } | { action: 'remove', igdbId }
-// is login-gated, and every answer is the whole list, { games }.
+// | { action: 'rate', igdbId, rating } (0–10, 0 clears; `games:ratings`) is
+// login-gated, and every answer is the whole list, { games }, each game with
+// its rating.
 // `resource=gamesrefresh` (POST) is the Steam import (api/_lib/steamimport.mjs;
 // STEAM_API_KEY and STEAM_ID Vercel variables): cron-job.org's call with
 // GAMETIME_CHECK_SECRET as a Bearer header, or the Admin tab's button with a
@@ -130,7 +132,7 @@ import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib
 import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
 import { loadShows, publicShows, SHOWS_LAST_KEY, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, restoreWatchedDropped, ignoreAnticipated, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
 import { validateGameSearch, searchGames, igdbStore, steamMatches, gamesByIds } from './_lib/igdb.mjs';
-import { GAMES_LIST_KEY, validateListWrite, validateGame, listEntry, importEntry, listGames } from './_lib/gamelist.mjs';
+import { GAMES_LIST_KEY, GAMES_RATINGS_KEY, validateListWrite, validateGame, listEntry, importEntry, listGames, withRatings } from './_lib/gamelist.mjs';
 import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, readSettings, validateSettings, chosenPlatformIds } from './_lib/gamesettings.mjs';
 import { DISCOVER_CACHE_KEY, DISCOVER_IGNORED_KEY, discoverKey, discoverFresh, buildDiscover, ignoredIds, validateDiscoverWrite } from './_lib/gamesdiscover.mjs';
 import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, validSteamId, readSteam, appIdsToMatch, planSteamImport, libraryDoc, withSteamPlay } from './_lib/steamimport.mjs';
@@ -643,16 +645,24 @@ async function handleGamesList(req, res) {
       await storeHashSet(store, GAMES_LIST_KEY, String(write.game.igdbId), listEntry(hash[String(write.game.igdbId)], write));
       // Placed by hand: the Steam import may see it again.
       await storeHashDelete(store, GAMES_DISMISSED_KEY, String(write.game.igdbId));
+    } else if (write && write.action === 'rate') {
+      const [hash] = await storeHashGetAll(store, [GAMES_LIST_KEY]);
+      if (!hash[String(write.igdbId)]) {
+        res.status(404).json({ error: 'Nothing was saved — that game is on none of your lists.' });
+        return;
+      }
+      if (write.rating) await storeHashSet(store, GAMES_RATINGS_KEY, String(write.igdbId), { rating: write.rating, at: new Date().toISOString() });
+      else await storeHashDelete(store, GAMES_RATINGS_KEY, String(write.igdbId));
     } else if (write) {
       await storeHashDelete(store, GAMES_LIST_KEY, String(write.igdbId));
       // Taken off by hand: the Steam import never puts it back.
       await storeHashSet(store, GAMES_DISMISSED_KEY, String(write.igdbId), { at: new Date().toISOString() });
     }
-    const [hash] = await storeHashGetAll(store, [GAMES_LIST_KEY]);
+    const [hash, ratings] = await storeHashGetAll(store, [GAMES_LIST_KEY, GAMES_RATINGS_KEY]);
     // Play time rides along; without it the lists still come back.
     const library = await storeGet(store, STEAM_LIBRARY_KEY).catch(() => null);
     res.setHeader('Cache-Control', 'no-store');
-    res.status(200).json({ games: withSteamPlay(listGames(hash), library) });
+    res.status(200).json({ games: withRatings(withSteamPlay(listGames(hash), library), ratings) });
   } catch (err) {
     res.status(502).json({ error: `${write ? 'Couldn\'t save' : 'Couldn\'t read'} the games list: ${err.message}` });
   }
@@ -764,9 +774,9 @@ async function handleGamesRefresh(req, res, fetchFn) {
     }
     const status = { at: now.toISOString(), ok: true, by: byCron ? 'schedule' : 'admin', owned: steam.owned.length, wishlist: steam.wishlist.length, matched: [...steam.owned, ...steam.wishlist].filter((g) => match.has(g.appid)).length, fallback: plan.fallback, ...done };
     await storeSet(store, STEAM_STATUS_KEY, status);
-    const [after] = await storeHashGetAll(store, [GAMES_LIST_KEY]);
+    const [after, ratings] = await storeHashGetAll(store, [GAMES_LIST_KEY, GAMES_RATINGS_KEY]);
     res.setHeader('Cache-Control', 'no-store');
-    res.status(200).json({ status, games: withSteamPlay(listGames(after), libraryDoc(steam.owned, match, now.getTime())) });
+    res.status(200).json({ status, games: withRatings(withSteamPlay(listGames(after), libraryDoc(steam.owned, match, now.getTime())), ratings) });
   } catch (err) {
     const message = err.status ? err.message : `Couldn't finish the Steam import: ${err.message}`;
     await storeSet(store, STEAM_STATUS_KEY, { at: now.toISOString(), ok: false, by: byCron ? 'schedule' : 'admin', error: message }).catch(() => {});
