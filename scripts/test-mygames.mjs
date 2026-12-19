@@ -1234,10 +1234,10 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     runInNewContext(`${la}\nlistActions({ igdbId: 1, name: 'X', status: '${status}' });`, c);
     return made;
   };
-  assert.deepEqual(buttonsFor('want'), ['Start', '×']);
-  assert.deepEqual(buttonsFor('playing'), ['Finished', 'Drop', '×']);
-  assert.deepEqual(buttonsFor('beaten'), ['Play again', '×'], 'a wrong tap is one tap to undo');
-  assert.deepEqual(buttonsFor('dropped'), ['Resume', '×']);
+  assert.deepEqual(buttonsFor('want'), ['Start', '−']);
+  assert.deepEqual(buttonsFor('playing'), ['✓', '×'], 'Playing: ✓ and × move it, no remove');
+  assert.deepEqual(buttonsFor('beaten'), ['Play again', '−'], 'a wrong tap is one tap to undo');
+  assert.deepEqual(buttonsFor('dropped'), ['↺', '−'], 'Did not finish: ↺ and the remove −');
   // On a tile: Wishlist's × takes it off; Finished's × moves it to Did not finish at the last play.
   {
     const tile = (g) => {
@@ -1258,6 +1258,50 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     t = tile({ igdbId: 1, name: 'X', status: 'want' });
     t.made[1].click();
     assert.deepEqual(t.c.sent, ['remove'], 'Wishlist × still takes it off');
+    // A Playing row: ✓ and × move it, dated the last play (null = now).
+    const row = (g) => {
+      const made = [];
+      const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: {},
+        el: (tag, a) => { const b = { text: a.text, addEventListener(_, f) { b.click = f; } }; made.push(b); return b; },
+        gameBtn: (text) => { made.push({ text }); return {}; },
+        setListed: (...a) => { c.sent = a.slice(1); }, removeListed: () => { c.sent = ['remove']; } };
+      runInNewContext(`${la}\nlistActions(${JSON.stringify(g)}, false);`, c);
+      return { made, c };
+    };
+    const p = row({ igdbId: 2, name: 'Y', status: 'playing', steam: { lastPlayed: 1761400000 } });
+    p.made[0].click();
+    assert.deepEqual(p.c.sent, ['beaten', new Date(1761400000 * 1000).toISOString()], 'Playing ✓: Finished at the last play');
+    p.made[1].click();
+    assert.deepEqual(p.c.sent, ['dropped', new Date(1761400000 * 1000).toISOString()], 'Playing ×: Did not finish at the last play');
+    // Did not finish: ↺ back to Playing; × removes only once confirmed.
+    for (const yes of [false, true]) {
+      const d = (() => {
+        const made = [];
+        const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: {}, window: { confirm: (m) => { c.asked = m; return yes; } },
+          el: (tag, a) => { const b = { text: a.text, addEventListener(_, f) { b.click = f; } }; made.push(b); return b; },
+          setListed: (...a) => { c.sent = a.slice(1); }, removeListed: () => { c.sent = ['remove']; } };
+        runInNewContext(`${la}\nlistActions({ igdbId: 4, name: 'W', status: 'dropped' }, false);`, c);
+        return { made, c };
+      })();
+      d.made[0].click();
+      assert.deepEqual(d.c.sent, ['playing'], '↺ resumes');
+      d.c.sent = null;
+      d.made[1].click();
+      assert.ok(/Permanently remove W from all lists/.test(d.c.asked), 'asks first');
+      assert.deepEqual(d.c.sent, yes ? ['remove'] : null, yes ? 'confirmed: removed' : 'cancelled: nothing sent');
+    }
+    // Wishlist tiles from the Steam import link to the Steam store page.
+    {
+      const sl = html.match(/\t(function steamLink\([\s\S]*?\n\t\})/)[1];
+      const link = (g, logged = true) => { const c = { isLoggedIn: () => logged, el: (tag, a) => ({ tag, ...a }) }; runInNewContext(`${sl}\nthis.out = steamLink(${JSON.stringify(g)});`, c); return c.out; };
+      assert.equal(link({ steamAppId: 1145360 }).href, 'https://store.steampowered.com/app/1145360/');
+      assert.equal(link({ steamAppId: 1145360 }, false), null, 'logged out: none');
+      assert.equal(link({ name: 'hand-added' }), null, 'no Steam app id: none');
+      assert.equal(link({ steamAppId: '1/../x' }), null, 'only a whole number');
+    }
+    const q = row({ igdbId: 3, name: 'Z', status: 'playing' });
+    q.made[0].click();
+    assert.deepEqual(q.c.sent, ['beaten', null], 'never played: now');
   }
   // The Library's ▶ and ✓: hidden where the game already is; ✓ sends the last play.
   {

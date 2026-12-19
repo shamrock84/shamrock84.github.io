@@ -444,6 +444,8 @@
 		/* Always two lines tall, so the buttons and dates under every tile line up. */
 		.tile-title { font-size: 0.7rem; font-weight: 600; line-height: 1.25; min-height: 2.5em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 		.tile-meta { font-size: 0.65rem; color: var(--muted); }
+		.tile-store { color: var(--accent); text-decoration: none; }
+		.tile-store:hover { text-decoration: underline; }
 		/* A tile's buttons: small round ones under the title (myTV's + and −). */
 		.tile-actions { display: flex; gap: 0.3rem; }
 		.tile-btn { flex: none; width: 1.5rem; height: 1.5rem; padding: 0 0 0.1rem; border-radius: 999px; border: 1.5px solid var(--accent); background: var(--card-bg); color: var(--accent); font: inherit; font-size: 0.9rem; font-weight: 700; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
@@ -1721,11 +1723,17 @@
 		return [gameBtn('Wishlist', () => setListed(g, 'want'), busy), gameBtn('Playing', () => setListed(g, 'playing'), busy)];
 	}
 	// A list row, logged in: the moves that list allows, then ×.
-	//   Wishlist: Start. Playing: Finished, Drop (to Did not finish).
-	//   Finished: Play again. Did not finish: Resume. (Each back to Playing,
-	//   so a wrong tap is one tap to undo.)
+	//   Playing: ✓ (to Finished) and × (to Did not finish), the Library's
+	//   round buttons, each dated the last time it was played (now if never);
+	//   no × that takes it off the lists.
+	//   Did not finish: ↺ (Resume, back to Playing) and − (take it off every
+	//   list), behind a confirm, since the imports
+	//   then never add it back (games:dismissed).
+	//   Wishlist: Start. Finished: Play again. (Each back to Playing, so a
+	//   wrong tap is one tap to undo.)
 	// On a tile (`onTile`), myTV's small round buttons: a Wishlist tile has ▶
-	// (Start) and × (take it off); a Finished tile has ↺ (Play again) and ×,
+	// (Start) and − (take it off; − always removes, as Discover's − hides,
+	// and × always means Did not finish); a Finished tile has ↺ (Play again) and ×,
 	// which moves it to Did not finish, dated the last time it was played (as
 	// the Library's ×), and never takes it off the lists.
 	function listActions(g, onTile) {
@@ -1740,20 +1748,33 @@
 			const last = Math.max(0, (g.steam && g.steam.lastPlayed) || 0, (g.psn && g.psn.lastPlayed) || 0);
 			const x = drop
 				? el('button', { type: 'button', class: 'tile-btn ignore', text: '×', title: 'Move to Did not finish', 'aria-label': `Did not finish ${g.name}` })
-				: el('button', { type: 'button', class: 'tile-btn ignore', text: '×', title: `Take off ${LIST_LABEL[g.status]}`, 'aria-label': `Take ${g.name} off ${LIST_LABEL[g.status]}` });
+				: el('button', { type: 'button', class: 'tile-btn ignore', text: '−', title: `Take off ${LIST_LABEL[g.status]}`, 'aria-label': `Take ${g.name} off ${LIST_LABEL[g.status]}` });
 			again.disabled = busy; x.disabled = busy;
 			again.addEventListener('click', () => setListed(g, 'playing'));
 			x.addEventListener('click', () => (drop ? setListed(g, 'dropped', last ? new Date(last * 1000).toISOString() : null) : removeListed(g)));
 			return [again, x];
 		}
-		if (g.status === 'want') out.push(gameBtn('Start', () => setListed(g, 'playing'), busy, 'Move to Playing'));
 		if (g.status === 'playing') {
-			out.push(gameBtn('Finished', () => setListed(g, 'beaten'), busy, 'Move to Finished'));
-			out.push(gameBtn('Drop', () => setListed(g, 'dropped'), busy, 'Move to Did not finish'));
+			const last = Math.max(0, (g.steam && g.steam.lastPlayed) || 0, (g.psn && g.psn.lastPlayed) || 0);
+			const lastIso = last ? new Date(last * 1000).toISOString() : null;
+			const done = el('button', { type: 'button', class: 'tile-btn', text: '✓', title: 'Move to Finished', 'aria-label': `Finished ${g.name}` });
+			const drop = el('button', { type: 'button', class: 'tile-btn', text: '×', title: 'Move to Did not finish', 'aria-label': `Did not finish ${g.name}` });
+			done.disabled = busy; drop.disabled = busy;
+			done.addEventListener('click', () => setListed(g, 'beaten', lastIso));
+			drop.addEventListener('click', () => setListed(g, 'dropped', lastIso));
+			return [done, drop];
 		}
+		if (g.status === 'dropped') {
+			const resume = el('button', { type: 'button', class: 'tile-btn', text: '↺', title: 'Resume: back to Playing', 'aria-label': `Resume ${g.name}` });
+			const x = el('button', { type: 'button', class: 'tile-btn ignore', text: '−', title: 'Permanently remove from all lists', 'aria-label': `Permanently remove ${g.name} from all lists` });
+			resume.disabled = busy; x.disabled = busy;
+			resume.addEventListener('click', () => setListed(g, 'playing'));
+			x.addEventListener('click', () => { if (window.confirm(`Permanently remove ${g.name} from all lists?`)) removeListed(g); });
+			return [resume, x];
+		}
+		if (g.status === 'want') out.push(gameBtn('Start', () => setListed(g, 'playing'), busy, 'Move to Playing'));
 		if (g.status === 'beaten') out.push(gameBtn('Play again', () => setListed(g, 'playing'), busy, 'Move back to Playing'));
-		if (g.status === 'dropped') out.push(gameBtn('Resume', () => setListed(g, 'playing'), busy, 'Move back to Playing'));
-		const x = el('button', { type: 'button', class: 'game-remove', text: '×', title: `Take off ${LIST_LABEL[g.status]}`, 'aria-label': `Take ${g.name} off ${LIST_LABEL[g.status]}` });
+		const x = el('button', { type: 'button', class: 'game-remove', text: '−', title: `Take off ${LIST_LABEL[g.status]}`, 'aria-label': `Take ${g.name} off ${LIST_LABEL[g.status]}` });
 		x.disabled = busy;
 		x.addEventListener('click', () => removeListed(g));
 		out.push(x);
@@ -1859,11 +1880,14 @@
 				el('span', { class: 'tile-meta', text: g.status !== 'beaten' ? LIST_LABEL[g.status] : Date.parse(g.since) ? ctDayShort(Date.parse(g.since)) : '' }),
 			]);
 			// Wishlist's tiles: ▶ and ×, then when it's out (unreleased: the
-			// day, as Anticipated shows it; else the year).
+			// day, as Anticipated shows it; else the year), then (logged in, a
+			// game the Steam import added) a link to its Steam store page, where
+			// it can come off the Steam wishlist: Valve's API can't do that.
 			else if (status === 'want') fillStrip('want-list', games ? rows : [], empty, (g) => [
 				...tileActions(listActions(g, true)),
 				el('span', { class: 'tile-meta', text: wantWhen(g) }),
-			]);
+				steamLink(g),
+			].filter(Boolean));
 			else fillPaged(status, games ? rows : [], (g) => gameRow(g, listActions(g), '', RATE_HOME[status] ? [starsLine(g, status, true)] : []), empty);
 		}
 		renderRateBar();
@@ -2184,6 +2208,10 @@
 	}
 	// When a Wishlist game is out: not yet, the day IGDB has (Dec 31 = a
 	// year-only date, shown as the year); out, its year; no date, "TBA".
+	function steamLink(g) {
+		if (!isLoggedIn() || !Number.isSafeInteger(g.steamAppId) || g.steamAppId <= 0) return null;
+		return el('a', { class: 'tile-meta tile-store', href: `https://store.steampowered.com/app/${g.steamAppId}/`, target: '_blank', rel: 'noopener', text: 'Steam ↗', title: 'Open on Steam (to take it off your Steam wishlist)' });
+	}
 	function wantWhen(g) {
 		if (!g.released) return 'TBA';
 		return Date.parse(g.released) > Date.now() ? `Out ${releaseDay(g.released)}` : String(g.year || g.released.slice(0, 4));
@@ -2223,7 +2251,7 @@
 	function discoverActions(g) {
 		if (!isLoggedIn() || !games) return [];
 		const busy = listBusy.has(g.igdbId) || discoverBusy.has(g.igdbId);
-		const plus = el('button', { type: 'button', class: 'tile-btn', text: '+', title: 'Add to Wishlist', 'aria-label': `Add ${g.name} to Wishlist` });
+		const plus = el('button', { type: 'button', class: 'tile-btn', text: '♥\uFE0E', title: 'Add to Wishlist', 'aria-label': `Add ${g.name} to Wishlist` });
 		const minus = el('button', { type: 'button', class: 'tile-btn ignore', text: '−', title: 'Not interested: hide from Discover', 'aria-label': `Hide ${g.name} from Discover` });
 		plus.disabled = busy; minus.disabled = busy;
 		plus.addEventListener('click', () => setListed(g, 'want'));
