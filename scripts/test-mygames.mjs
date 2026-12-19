@@ -30,7 +30,7 @@ import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, defaultSettings, readSettings, va
 import { anticipatedQuery, anticipatedGames, popularGames, popularEnough, DISCOVER_SHOW, POPULAR_TYPE, EROTIC_THEME, igdbQuery } from '../api/_lib/igdb.mjs';
 import { PSN_MATCH_KEY, PSN_LIBRARY_KEY, PSN_STORE_SOURCE, NAME_LOOKUPS_PER_RUN, durationMinutes, groupTitles, cleanName, keysToMatch, psnMatches, psnPlays, psnLibraryDoc, withPsnPlay } from '../api/_lib/psnimport.mjs';
 import { planImport, playingIds } from '../api/_lib/steamimport.mjs';
-import { EPIC_TOKEN_KEY, EPIC_MATCH_KEY, EPIC_LIBRARY_KEY, validEpicCode, epicKind, isToolTitle, cleanEpicName, normName, pickEpicMatch, epicKeysToMatch, catalogToFetch, epicLibraryDoc, exchangeEpicCode } from '../api/_lib/epicimport.mjs';
+import { EPIC_TOKEN_KEY, EPIC_MATCH_KEY, EPIC_LIBRARY_KEY, validEpicCode, epicKind, isToolTitle, cleanEpicName, normName, pickEpicMatch, epicKeysToMatch, epicNameVariants, MATCH_VERSION, catalogToFetch, epicLibraryDoc, exchangeEpicCode } from '../api/_lib/epicimport.mjs';
 import { LIBRARY_DETAILS_KEY, DETAILS_MAX_AGE_DAYS, detailIdsToFetch, detailEntry, buildLibrary } from '../api/_lib/gameslibrary.mjs';
 import { DISCOVER_CACHE_KEY, DISCOVER_IGNORED_KEY, DISCOVER_MAX_AGE_MS, discoverKey, discoverFresh, buildDiscover, ignoredIds, validateDiscoverWrite } from '../api/_lib/gamesdiscover.mjs';
 
@@ -1696,11 +1696,15 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   const match = {
     a: { title: 'A', kind: 'game', igdbId: 10, at: 'x' },
     b: { title: 'B', kind: 'game', igdbId: 10, at: 'x' },
-    c: { title: 'C', kind: 'game', igdbId: null, at: new Date(now - 86400000).toISOString() },
+    c: { title: 'C', kind: 'game', igdbId: null, at: new Date(now - 86400000).toISOString(), v: MATCH_VERSION },
     d: { title: 'D', kind: 'dlc' },
   };
   assert.deepEqual(epicKeysToMatch(records, { ...match, c: { ...match.c, at: '2020-01-01' }, e: { kind: 'game', title: 'E' } }, now).map((r) => r.key), ['c'], 'an old miss is asked again; DLC never');
   assert.deepEqual(epicKeysToMatch(records, match, now), [], 'a fresh miss waits');
+  assert.deepEqual(epicKeysToMatch(records, { ...match, c: { ...match.c, v: undefined } }, now).map((r) => r.key), ['c'], "a fresh miss from the older matcher (IGDB's search, which matched nothing) is asked again at once");
+  assert.deepEqual(epicNameVariants('Deus Ex - Mankind Divided'), ['Deus Ex - Mankind Divided', 'Deus Ex: Mankind Divided']);
+  assert.deepEqual(epicNameVariants('Dragon Age™: Inquisition – Game of the Year Edition'), ['Dragon Age: Inquisition – Game of the Year Edition', 'Dragon Age: Inquisition: Game of the Year Edition', 'Dragon Age - Inquisition – Game of the Year Edition', 'Dragon Age: Inquisition'], 'Epic\'s own spelling first, then cleaned; four at most');
+  assert.deepEqual(epicNameVariants('Control'), ['Control']);
   const doc = epicLibraryDoc(records, match, now);
   assert.deepEqual(doc.games, { 10: { key: 'b', acquired: '2020-01-01' } }, 'one entry per IGDB game, its earliest acquisition');
   assert.deepEqual([doc.owned, doc.unmatched], [3, 1], 'DLC is not counted');
@@ -1786,8 +1790,14 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     if (u.startsWith('https://id.twitch.tv/')) return new Response(JSON.stringify({ access_token: 'tw', expires_in: 5000000 }), { status: 200 });
     if (u.endsWith('/multiquery')) {
       epicCalls.push('igdb:multiquery');
-      const names = [...init.body.matchAll(/query games "(g\d+)" \{[^]*?search "([^"]*)"/g)];
-      return new Response(JSON.stringify(names.map(([, n, term]) => ({ name: n, result: term === 'Deus Ex - Mankind Divided' ? [{ id: 77, name: 'Deus Ex: Mankind Divided', total_rating_count: 500 }] : [{ id: 78, name: 'Something Else' }] }))), { status: 200 });
+      assert.ok(!/\bsearch\b/.test(init.body), "never IGDB's search: inside a multiquery it answers []");
+      const qs = [...init.body.matchAll(/query games "(g\d+)" \{([^}]*)\}/g)];
+      const igdbGames = [{ id: 77, name: 'Deus Ex: Mankind Divided', total_rating_count: 500 }, { id: 78, name: 'Something Else' }];
+      return new Response(JSON.stringify(qs.map(([, n, q]) => {
+        assert.match(q, /& platforms = \(6\)/);
+        const asked = [...q.matchAll(/name ~ "([^"]*)"/g)].map((m) => m[1].toLowerCase());
+        return { name: n, result: igdbGames.filter((x) => asked.includes(x.name.toLowerCase())) };
+      })), { status: 200 });
     }
     if (u.endsWith('/games')) {
       epicCalls.push('igdb:games');

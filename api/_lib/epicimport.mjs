@@ -25,13 +25,18 @@
 //     Playing or Wishlist (planImport never sees them).
 //   - Matching (RUN 2–3): IGDB's Epic Games Store source (26) keys its uid by
 //     the STORE page's id, which the library and catalog never give, so
-//     matching is BY NAME: IGDB's search on PC, a candidate whose name equals
-//     the cleaned title with punctuation dropped (RUN 2's misses were mostly
-//     "Deus Ex - Mankind Divided" vs "Deus Ex: Mankind Divided"), edition
-//     words stripped (cleanEpicName); among several, the one IGDB lists on the
-//     Epic store, then the most rated. Tools and builds (editors, soundtracks,
-//     PTR, beta) are skipped. Ten lookups ride one IGDB multiquery request, at
-//     most LOOKUPS_PER_RUN a run; a miss is retried after NO_MATCH_RETRY_DAYS.
+//     matching is BY NAME: exact names on PC (`name ~`, case-insensitive),
+//     asked in the spellings epicNameVariants makes (edition words stripped
+//     by cleanEpicName; " - " and ": " swapped, RUN 2's misses being mostly
+//     "Deus Ex - Mankind Divided" vs "Deus Ex: Mankind Divided"), then
+//     pickEpicMatch compares with punctuation dropped; among several, the one
+//     IGDB lists on the Epic store, then the most rated. NOT IGDB's `search`:
+//     inside a multiquery it answers [] for every query (the first real
+//     import matched 0 of 118), and alone it ranks badly ("Control" isn't in
+//     its top 5 for "Control"). Tools and builds (editors, soundtracks, PTR,
+//     beta) are skipped. Ten lookups ride one IGDB multiquery request, at
+//     most LOOKUPS_PER_RUN a run; a miss is retried after NO_MATCH_RETRY_DAYS,
+//     and at once when it was asked by an older matcher (MATCH_VERSION).
 //
 // games:epic:match is a hash, catalogItemId → { title, kind, igdbId?, at? }:
 // kind 'game' | 'dlc' | 'other' from the catalog; igdbId (or null, a miss) and
@@ -47,6 +52,9 @@ export const EPIC_LIBRARY_KEY = 'games:epic:library';
 export const EPIC_STORE_SOURCE = 26; // IGDB's "Epic Games Store" (probe-epic RUN 1)
 export const CATALOG_PER_RUN = 150;
 export const LOOKUPS_PER_RUN = 120; // 12 multiquery requests
+// Bumped when matching changes, so misses from the older matcher are asked
+// again at once (version 1, IGDB's search, matched nothing).
+export const MATCH_VERSION = 2;
 const PC_PLATFORM = 6;
 const MAX_PAGES = 20; // 2,000 records; a cap so a paging bug can't hammer Epic
 const DAY_MS = 86400000;
@@ -189,6 +197,18 @@ export function cleanEpicName(title) {
     .trim();
 }
 
+// The exact names to ask IGDB for: as Epic spells it (marks dropped),
+// cleaned, and each with " - " and ": " swapped. At most four.
+export function epicNameVariants(title) {
+  const plain = String(title || '').replace(/[™®©]/g, '').replace(/\s+/g, ' ').trim();
+  const out = [];
+  for (const n of [plain, cleanEpicName(title)]) {
+    if (!n) continue;
+    out.push(n, n.replace(/\s+[-–—]\s+/g, ': '), n.replace(/:\s+/g, ' - '));
+  }
+  return [...new Set(out)].slice(0, 4);
+}
+
 // For comparing names: letters and digits only, accents and case dropped,
 // "&" as "and" ("Deus Ex - Mankind Divided" = "Deus Ex: Mankind Divided").
 export function normName(s) {
@@ -217,7 +237,7 @@ export function epicKeysToMatch(records, matchHash, now = Date.now()) {
     seen.add(r.key);
     const m = matchHash[r.key];
     if (!m || m.kind !== 'game' || Number.isSafeInteger(m.igdbId)) return false;
-    return !(Date.parse(m.at) > retryBefore);
+    return m.v !== MATCH_VERSION || !(Date.parse(m.at) > retryBefore);
   });
 }
 
@@ -230,8 +250,8 @@ export async function epicMatches(cfg, games, fetchImpl = fetch, { max = LOOKUPS
   for (let i = 0; i < todo.length && Date.now() < deadline; i += 10) {
     const chunk = todo.slice(i, i + 10);
     const queries = chunk.map((g, j) => {
-      const name = cleanEpicName(g.title) || g.title;
-      return `query games "g${j}" { fields id, name, total_rating_count, external_games.external_game_source; search ${apicalypseString(name)}; where platforms = (${PC_PLATFORM}); limit 20; };`;
+      const names = epicNameVariants(g.title).map((n) => `name ~ ${apicalypseString(n)}`).join(' | ');
+      return `query games "g${j}" { fields id, name, total_rating_count, external_games.external_game_source; where (${names}) & platforms = (${PC_PLATFORM}); limit 10; };`;
     });
     if (i && gapMs) await new Promise((r) => setTimeout(r, gapMs));
     const out = await igdbQuery(cfg, 'multiquery', queries.join('\n'), fetchImpl);
