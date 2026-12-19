@@ -9,8 +9,9 @@
 // shows the lists logged out, as myTV shows its shelves), every POST is
 // login-gated:
 //   { action: 'set', game, status }  adds a game, or moves it to `status`
-//     (+ `since` for Beaten only: when it was finished, as an ISO time; the
-//     Library's ✓ sends the last time it was played)
+//     (+ `since` for Beaten and Did not finish only: when it was finished or
+//     given up, as an ISO time; the Library's ✓ and × send the last time it
+//     was played)
 //   { action: 'remove', igdbId }     takes it off the lists
 //
 // A remove also notes the game in games:dismissed (steamimport.mjs), so the
@@ -71,11 +72,12 @@ export function validateListWrite(body) {
     const { value: game, error } = validateGame(b.game);
     if (error) return { error };
     if (b.since == null) return { value: { action: 'set', status: b.status, game } };
-    // A past finish (the Library's ✓: the last time it was played). Only for
-    // Beaten, whose `since` is the date shown and counted ("Beaten this
-    // year"); never in the future, never before 1990.
+    // A past finish or drop (the Library's ✓ and ×: the last time it was
+    // played). Only for Beaten and Did not finish, whose `since` is the date
+    // shown (and, for Beaten, counted in "Beaten this year"); never in the
+    // future, never before 1990.
     const t = typeof b.since === 'string' ? Date.parse(b.since) : NaN;
-    if (b.status !== 'beaten') return { error: 'since can only be sent with status "beaten".' };
+    if (b.status !== 'beaten' && b.status !== 'dropped') return { error: 'since can only be sent with status "beaten" or "dropped".' };
     if (!Number.isFinite(t) || t > Date.now() + 60000 || t < Date.UTC(1990, 0, 1)) return { error: 'since must be a past ISO time.' };
     return { value: { action: 'set', status: b.status, game, since: new Date(t).toISOString() } };
   }
