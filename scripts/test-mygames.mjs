@@ -1290,6 +1290,15 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
       assert.ok(/Permanently remove W from all lists/.test(d.c.asked), 'asks first');
       assert.deepEqual(d.c.sent, yes ? ['remove'] : null, yes ? 'confirmed: removed' : 'cancelled: nothing sent');
     }
+    // Wishlist tiles from the Steam import link to the Steam store page.
+    {
+      const sl = html.match(/\t(function steamLink\([\s\S]*?\n\t\})/)[1];
+      const link = (g, logged = true) => { const c = { isLoggedIn: () => logged, el: (tag, a) => ({ tag, ...a }) }; runInNewContext(`${sl}\nthis.out = steamLink(${JSON.stringify(g)});`, c); return c.out; };
+      assert.equal(link({ steamAppId: 1145360 }).href, 'https://store.steampowered.com/app/1145360/');
+      assert.equal(link({ steamAppId: 1145360 }, false), null, 'logged out: none');
+      assert.equal(link({ name: 'hand-added' }), null, 'no Steam app id: none');
+      assert.equal(link({ steamAppId: '1/../x' }), null, 'only a whole number');
+    }
     const q = row({ igdbId: 3, name: 'Z', status: 'playing' });
     q.made[0].click();
     assert.deepEqual(q.c.sent, ['beaten', null], 'never played: now');
