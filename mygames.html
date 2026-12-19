@@ -2082,10 +2082,11 @@
 	// Finished, dated the last time it was played (now if never), so "Finished
 	// this year" counts it in the year it was really finished, and × on Did
 	// not finish, dated the same way (it never takes a game off the lists,
-	// unlike the × on a list row). Each hides when the game is already there; any one
-	// adds a game that's on no list.
+	// unlike the × on a list row). A game already on Playing, Finished or Did
+	// not finish gets none (move it from that list's own row); one on no list,
+	// or on Wishlist, gets all three, and any one adds or moves it.
 	function libraryActions(g, on) {
-		if (!isLoggedIn() || !games) return [];
+		if (!isLoggedIn() || !games || (on && on.status !== 'want')) return [];
 		const busy = listBusy.has(g.igdbId);
 		const out = [];
 		const btn = (text, title, label, click) => {
@@ -2094,11 +2095,11 @@
 			b.addEventListener('click', click);
 			out.push(b);
 		};
-		if (!on || on.status !== 'playing') btn('▶\uFE0E', 'Move to Playing', `Play ${g.name}`, () => setListed(g, 'playing'));
+		btn('▶\uFE0E', 'Move to Playing', `Play ${g.name}`, () => setListed(g, 'playing'));
 		const last = lastPlayOf(g);
 		const lastIso = last ? new Date(last * 1000).toISOString() : null;
-		if (!on || on.status !== 'beaten') btn('✓', last ? `Move to Finished, finished ${shortDay(last * 1000)}` : 'Move to Finished', `Finished ${g.name}`, () => setListed(g, 'beaten', lastIso));
-		if (!on || on.status !== 'dropped') btn('×', last ? `Move to Did not finish, dropped ${shortDay(last * 1000)}` : 'Move to Did not finish', `Did not finish ${g.name}`, () => setListed(g, 'dropped', lastIso));
+		btn('✓', last ? `Move to Finished, finished ${shortDay(last * 1000)}` : 'Move to Finished', `Finished ${g.name}`, () => setListed(g, 'beaten', lastIso));
+		btn('×', last ? `Move to Did not finish, dropped ${shortDay(last * 1000)}` : 'Move to Did not finish', `Did not finish ${g.name}`, () => setListed(g, 'dropped', lastIso));
 		return out;
 	}
 	function renderLibrary() {
