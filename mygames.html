@@ -1724,7 +1724,10 @@
 	//   Wishlist: Start. Playing: Finished, Drop (to Did not finish).
 	//   Finished: Play again. Did not finish: Resume. (Each back to Playing,
 	//   so a wrong tap is one tap to undo.)
-	// On a Finished tile (`onTile`): Play again as ↺ and ×, myTV's small round buttons.
+	// On a tile (`onTile`), myTV's small round buttons: a Wishlist tile has ▶
+	// (Start) and × (take it off); a Finished tile has ↺ (Play again) and ×,
+	// which moves it to Did not finish, dated the last time it was played (as
+	// the Library's ×), and never takes it off the lists.
 	function listActions(g, onTile) {
 		if (!isLoggedIn()) return [];
 		const busy = listBusy.has(g.igdbId);
@@ -1733,10 +1736,14 @@
 			const again = g.status === 'want'
 				? el('button', { type: 'button', class: 'tile-btn', text: '▶\uFE0E', title: 'Start: move to Playing', 'aria-label': `Start ${g.name}` })
 				: el('button', { type: 'button', class: 'tile-btn', text: '↺', title: 'Play again: back to Playing', 'aria-label': `Play ${g.name} again` });
-			const x = el('button', { type: 'button', class: 'tile-btn ignore', text: '×', title: `Take off ${LIST_LABEL[g.status]}`, 'aria-label': `Take ${g.name} off ${LIST_LABEL[g.status]}` });
+			const drop = g.status === 'beaten';
+			const last = Math.max(0, (g.steam && g.steam.lastPlayed) || 0, (g.psn && g.psn.lastPlayed) || 0);
+			const x = drop
+				? el('button', { type: 'button', class: 'tile-btn ignore', text: '×', title: 'Move to Did not finish', 'aria-label': `Did not finish ${g.name}` })
+				: el('button', { type: 'button', class: 'tile-btn ignore', text: '×', title: `Take off ${LIST_LABEL[g.status]}`, 'aria-label': `Take ${g.name} off ${LIST_LABEL[g.status]}` });
 			again.disabled = busy; x.disabled = busy;
 			again.addEventListener('click', () => setListed(g, 'playing'));
-			x.addEventListener('click', () => removeListed(g));
+			x.addEventListener('click', () => (drop ? setListed(g, 'dropped', last ? new Date(last * 1000).toISOString() : null) : removeListed(g)));
 			return [again, x];
 		}
 		if (g.status === 'want') out.push(gameBtn('Start', () => setListed(g, 'playing'), busy, 'Move to Playing'));
