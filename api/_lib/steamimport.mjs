@@ -19,7 +19,7 @@
 //     to play entries when they leave the wishlist without being bought.
 //     A game placed or touched by hand is never removed or demoted.
 //   - Nothing the manager took off a list (×, games:dismissed) comes back
-//     on its own; adding it by hand clears that. Games on Beaten or Did not
+//     on its own; adding it by hand clears that. Games on Finished or Did not
 //     finish are skipped the same way when choosing Playing.
 //   - Owned but never played games (251 of 352 in RUN 1) are never listed.
 //
@@ -143,7 +143,7 @@ export function planImport({ plays, wishlist = [], ownedIds = new Set(), list, d
   const entry = (id) => list[String(id)] || null;
   const ours = (e) => !!e && IMPORT_SOURCES.includes(e.source);
   const live = (e) => ours(e) && !frozen.has(e.source);
-  // Beaten and Did not finish games are done: skipped like dismissed ones,
+  // Finished and Did not finish games are done: skipped like dismissed ones,
   // so the fallback's three are three games still in play.
   const done = new Set(Object.values(list).filter((e) => e && (e.status === 'beaten' || e.status === 'dropped')).map((e) => e.igdbId));
   const playing = playingIds(plays, new Set([...dismissed, ...done]), now);
