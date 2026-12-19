@@ -1460,7 +1460,7 @@
 			if (steam) lines.push(steam.off ? line('Steam: switched off.') : !steam.ok ? line(`Steam: ${steam.error}`, 'steam-error') : line(`Steam: ${steam.matched} of ${steam.owned + steam.wishlist} games matched on IGDB (${steam.owned} owned, ${steam.wishlist} wishlisted).`));
 			const psn = st.psn;
 			if (psn) lines.push(psn.off ? line('PlayStation: switched off.') : !psn.ok ? line(`PlayStation: ${psn.error}`, 'steam-error') : line(`PlayStation: ${psn.matched} of ${psn.played} played games matched on IGDB${psn.waiting ? ` (${psn.waiting} more to look up next run)` : ''}. Apps like Netflix never match, so they stay off the lists.`));
-			if (st.fallback) lines.push(line('Nothing played in 30 days, so Playing shows the last 3 you played.'));
+			if (st.fallback) lines.push(line('Fewer than 3 games played in 30 days, so Playing is topped up with the last ones you played.'));
 			for (const [label, names] of [['Added', st.added], ['Moved to Playing', st.moved], ['Taken off', st.removed]]) {
 				if (n(names)) lines.push(line(`${label}: ${names.join('; ')}`, 'steam-names'));
 			}
@@ -1473,7 +1473,7 @@
 		if (off) card.appendChild(line('Both imports are switched off on the Platforms card.'));
 		btn.addEventListener('click', runSteamImport);
 		card.appendChild(el('div', { class: 'ql-actions' }, [btn]));
-		card.appendChild(el('div', { class: 'ql-note', text: 'Playing gets the games you played on Steam or PlayStation in the last 30 days (or the last 3 you played); Wishlist gets your Steam wishlist. The import only moves or removes games it added; a game you take off with × stays off. When PlayStation says the sign-in expired, put a fresh npsso in Vercel\'s PSN_NPSSO.' }));
+		card.appendChild(el('div', { class: 'ql-note', text: 'Playing gets the games you played on Steam or PlayStation in the last 30 days, and at least 3 (topped up with the last ones you played); Wishlist gets your Steam wishlist. The import only moves or removes games it added; a game you take off with × stays off. When PlayStation says the sign-in expired, put a fresh npsso in Vercel\'s PSN_NPSSO.' }));
 		return card;
 	}
 
