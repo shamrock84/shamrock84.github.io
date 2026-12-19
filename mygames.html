@@ -309,6 +309,9 @@
 		.platform-import { color: var(--muted); font-size: 0.85rem; }
 		.steam-names { color: var(--muted); font-size: 0.82rem; }
 		.steam-error { color: var(--ir-text); }
+		.epic-box { margin-top: 0.8rem; }
+		.epic-box .task-add-row { margin: 0.4rem 0 0; }
+		.epic-box .ql-actions { margin-top: 0; }
 		.ql-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.8rem; }
 		.ql-errors { color: var(--ir-text); font-size: 0.85rem; margin: 0.5rem 0 0; padding-left: 1.1rem; }
 		.ql-note { color: var(--muted); font-size: 0.8rem; margin: 0.6rem 0 0; }
@@ -591,6 +594,7 @@
 					<button type="button" class="view-btn active" data-card="libplat" data-view="all" aria-pressed="true">All</button>
 					<button type="button" class="view-btn" data-card="libplat" data-view="psn" aria-pressed="false">PlayStation</button>
 					<button type="button" class="view-btn" data-card="libplat" data-view="steam" aria-pressed="false">Steam</button>
+					<button type="button" class="view-btn" data-card="libplat" data-view="epic" aria-pressed="false">Epic</button>
 				</div>
 				<input type="search" id="library-filter" class="library-filter" placeholder="Filter by name" aria-label="Filter the Library by name" autocomplete="off">
 				<label class="library-played"><input type="checkbox" id="library-played"> Played only</label>
@@ -1351,7 +1355,7 @@
 			const res = await fetch(API_URL, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
-				body: JSON.stringify({ resource: 'gamessettings', settings: { platforms: gameSettings.platforms, steamImport: gameSettings.steamImport, psnImport: gameSettings.psnImport !== false } }),
+				body: JSON.stringify({ resource: 'gamessettings', settings: { platforms: gameSettings.platforms, steamImport: gameSettings.steamImport, psnImport: gameSettings.psnImport !== false, epicImport: gameSettings.epicImport !== false } }),
 			});
 			const body = await res.json().catch(() => ({}));
 			if (res.status === 401) { gameSettings = before; settingsSaving = false; expireSession(); return; }
@@ -1424,6 +1428,12 @@
 	let steamStatus = null;
 	let steamState = 'idle'; // idle | loading | running
 	let steamError = '';
+	// Epic's sign-in (api/_lib/epicimport.mjs): the server keeps the token and
+	// says only whether one is kept; the code box shows until it is.
+	let epicConnected = null;
+	let epicBusy = false;
+	let epicError = '';
+	const EPIC_CODE_URL = 'https://www.epicgames.com/id/api/redirect?clientId=34a02cf8f4414e29b15921876da36f9a&responseType=code';
 	const ctTime = (iso) => new Date(iso).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 	async function steamPost(body) {
@@ -1444,6 +1454,7 @@
 			const out = await steamPost({ action: 'status' });
 			if (!out) return;
 			steamStatus = out.status || null;
+			if (typeof out.epicConnected === 'boolean') epicConnected = out.epicConnected;
 			steamError = '';
 		} catch (err) {
 			steamError = err.message || String(err);
@@ -1470,6 +1481,50 @@
 		steamState = 'idle';
 		refreshSteamCard();
 	}
+	async function epicSignIn(code) {
+		if (!isLoggedIn() || epicBusy) return;
+		epicBusy = true;
+		epicError = '';
+		refreshSteamCard();
+		try {
+			const out = await steamPost(code === null ? { action: 'epic-disconnect' } : { action: 'epic-connect', code: code.replace(/["\s]/g, '') });
+			if (out) {
+				epicConnected = out.epicConnected;
+				setStatus(epicConnected ? 'Signed in to Epic. The next import reads your Epic library.' : 'Signed out of Epic.', 'ok');
+			}
+		} catch (err) {
+			epicError = err.message || String(err);
+		}
+		epicBusy = false;
+		refreshSteamCard();
+	}
+	// The Epic part of the Imports card: the code box until signed in, then
+	// Sign out. Never shows the token (the page never has it).
+	function epicBox() {
+		const box = el('div', { class: 'epic-box' });
+		if (epicConnected === null) return box;
+		if (epicConnected) {
+			const out = el('button', { type: 'button', class: 'game-btn', text: 'Sign out of Epic' });
+			out.disabled = epicBusy;
+			out.addEventListener('click', () => { if (window.confirm('Sign out of Epic? The Library keeps your Epic games until you sign in again.')) epicSignIn(null); });
+			box.appendChild(el('div', { class: 'ql-actions' }, [el('span', { class: 'steam-line', text: 'Epic: signed in.' }), out]));
+		} else {
+			box.appendChild(el('p', { class: 'steam-line' }, [
+				document.createTextNode('Epic: not signed in. Signed in at epicgames.com, open '),
+				el('a', { href: EPIC_CODE_URL, target: '_blank', rel: 'noopener', text: 'this page' }),
+				document.createTextNode(', copy the authorizationCode value, and paste it here straight away (it lasts a few minutes).'),
+			]));
+			const input = el('input', { type: 'text', class: 'task-input', placeholder: 'authorizationCode', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Epic authorization code' });
+			const go = el('button', { type: 'button', class: 'task-add-btn', text: epicBusy ? 'Signing in…' : 'Sign in' });
+			go.disabled = epicBusy;
+			const send = () => { if (input.value.trim()) epicSignIn(input.value); };
+			go.addEventListener('click', send);
+			input.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
+			box.appendChild(el('div', { class: 'task-add-row' }, [input, go]));
+		}
+		if (epicError) box.appendChild(el('p', { class: 'steam-line steam-error', text: epicError }));
+		return box;
+	}
 	function refreshSteamCard() {
 		if (!steamCardEl || !steamCardEl.isConnected) return;
 		const next = buildSteamCard();
@@ -1486,7 +1541,7 @@
 		const lines = [];
 		if (steamState === 'loading' && !st) lines.push(line('Loading…'));
 		else if (!st) lines.push(line('No import has run yet.'));
-		else if (st.off) lines.push(line(`Last call ${ctTime(st.at)} (${who(st)}) did nothing: both imports are switched off.`));
+		else if (st.off) lines.push(line(`Last call ${ctTime(st.at)} (${who(st)}) did nothing: every import is switched off.`));
 		else if (!st.ok) lines.push(line(`Last import failed ${ctTime(st.at)} (${who(st)}): ${st.error}`, 'steam-error'));
 		else {
 			const n = (a) => (Array.isArray(a) ? a.length : 0);
@@ -1496,6 +1551,8 @@
 			if (steam) lines.push(steam.off ? line('Steam: switched off.') : !steam.ok ? line(`Steam: ${steam.error}`, 'steam-error') : line(`Steam: ${steam.matched} of ${steam.owned + steam.wishlist} games matched on IGDB (${steam.owned} owned, ${steam.wishlist} wishlisted).`));
 			const psn = st.psn;
 			if (psn) lines.push(psn.off ? line('PlayStation: switched off.') : !psn.ok ? line(`PlayStation: ${psn.error}`, 'steam-error') : line(`PlayStation: ${psn.matched} of ${psn.played} played games matched on IGDB${psn.waiting ? ` (${psn.waiting} more to look up next run)` : ''}. Apps like Netflix never match, so they stay off the lists.`));
+			const epic = st.epic;
+			if (epic) lines.push(epic.off ? line('Epic: switched off.') : epic.notConnected ? line('Epic: not signed in yet (below).') : !epic.ok ? line(`Epic: ${epic.error}`, 'steam-error') : line(`Epic: ${epic.matched} of ${epic.owned} games matched on IGDB${epic.waiting ? ` (${epic.waiting} more to look up next run)` : ''}. They go in the Library only.`));
 			if (st.fallback) lines.push(line('Fewer than 3 games played in 30 days, so Playing is topped up with the last ones you played.'));
 			for (const [label, names] of [['Added', st.added], ['Moved to Playing', st.moved], ['Taken off', st.removed]]) {
 				if (n(names)) lines.push(line(`${label}: ${names.join('; ')}`, 'steam-names'));
@@ -1504,12 +1561,13 @@
 		if (steamError) lines.push(line(steamError, 'steam-error'));
 		lines.forEach((l) => card.appendChild(l));
 		const btn = el('button', { type: 'button', class: 'task-add-btn', text: steamState === 'running' ? 'Importing…' : 'Import now' });
-		const off = !!gameSettings && gameSettings.steamImport === false && gameSettings.psnImport === false;
+		const off = !!gameSettings && gameSettings.steamImport === false && gameSettings.psnImport === false && gameSettings.epicImport === false;
 		btn.disabled = steamState === 'running' || off;
-		if (off) card.appendChild(line('Both imports are switched off on the Platforms card.'));
+		if (off) card.appendChild(line('Every import is switched off on the Platforms card.'));
+		card.appendChild(epicBox());
 		btn.addEventListener('click', runSteamImport);
 		card.appendChild(el('div', { class: 'ql-actions' }, [btn]));
-		card.appendChild(el('div', { class: 'ql-note', text: 'Playing gets the games you played on Steam or PlayStation in the last 30 days, and at least 3 (topped up with the last ones you played); Wishlist gets your Steam wishlist. The import only moves or removes games it added; a game you take off with × stays off. When PlayStation says the sign-in expired, put a fresh npsso in Vercel\'s PSN_NPSSO.' }));
+		card.appendChild(el('div', { class: 'ql-note', text: 'Playing gets the games you played on Steam or PlayStation in the last 30 days, and at least 3 (topped up with the last ones you played); Wishlist gets your Steam wishlist; Epic games go in the Library only (Epic keeps no play time for games you play through another launcher). The import only moves or removes games it added; a game you take off with × stays off. When PlayStation says the sign-in expired, put a fresh npsso in Vercel\'s PSN_NPSSO.' }));
 		return card;
 	}
 
@@ -2000,7 +2058,7 @@
 		discover: { key: 'mygames.discoverView', views: ['anticipated', 'popular'] },
 		dropped: { key: 'mygames.droppedView', views: ['recent', 'rating'], start: 'rating', orders: { recent: ['Most recent first', 'Oldest first'], rating: ['Best first', 'Worst first'] } },
 		library: { key: 'mygames.libraryView', views: ['recent', 'played', 'released', 'rated', 'name'], orders: { recent: ['Most recently played first', 'Least recently played first'], played: ['Most hours first', 'Fewest hours first'], released: ['Newest first', 'Oldest first'], rated: ["Best IGDB rating first", "Worst IGDB rating first"], mine: ['My best first', 'My worst first'] } },
-		libplat: { key: 'mygames.libraryPlatform', views: ['all', 'psn', 'steam'] },
+		libplat: { key: 'mygames.libraryPlatform', views: ['all', 'psn', 'steam', 'epic'] },
 	};
 	const cardView = {}, cardReverse = {};
 	for (const [card, { key, views, start, orders }] of Object.entries(CARD_VIEWS)) {
@@ -2143,14 +2201,15 @@
 		if (!library) empty = el('p', { class: `empty${libraryError ? ' error' : ''}`, text: libraryError ? `Couldn't load the Library: ${libraryError}` : 'Loading…' });
 		else {
 			rows = libraryRows(libraryFiltered(library, cardView.libplat, libraryPlayedEl.checked, libraryFilterEl.value), cardView.library, cardReverse.library, (g) => { const on = listed(g.igdbId); return on ? on.rating : null; });
-			empty = el('p', { class: 'empty', text: library.length ? 'No game in the Library matches.' : 'Games from your Steam and PlayStation libraries appear here after an import (Admin → Imports).' });
+			empty = el('p', { class: 'empty', text: library.length ? 'No game in the Library matches.' : 'Games from your Steam, PlayStation and Epic libraries appear here after an import (Admin → Imports).' });
 		}
 		const size = libraryPageSize();
 		note.textContent = library ? `${plural(rows.length, 'game')}${rows.length !== library.length ? ` of ${library.length}` : ''}${libraryMissing ? ` · ${libraryMissing} still loading from IGDB` : ''}` : '';
 		fillPaged('library', rows, (g) => {
 			const on = listed(g.igdbId);
 			const live = on ? { ...g, rating: on.rating } : { ...g, rating: null };
-			const bits = [on ? `On ${LIST_LABEL[on.status]}` : '', Number.isFinite(g.rating) ? `IGDB ${g.rating}` : ''].filter(Boolean).join(' · ');
+			// Epic has no play time (epicimport.mjs), so an Epic game says where it is.
+			const bits = [on ? `On ${LIST_LABEL[on.status]}` : '', g.epic ? 'Epic library' : '', Number.isFinite(g.rating) ? `IGDB ${g.rating}` : ''].filter(Boolean).join(' · ');
 			return gameRow({ ...live, status: null }, libraryActions(g, on), bits, live.rating ? [el('span', { class: 'stars', 'aria-label': `${live.rating / 2} stars`, text: stars(live.rating) })] : []);
 		}, empty, size);
 		// Two columns, filled down the left first: the rows are split in half

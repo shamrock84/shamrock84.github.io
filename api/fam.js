@@ -49,12 +49,16 @@
 // (api/_lib/steamimport.mjs, psnimport.mjs; STEAM_API_KEY, STEAM_ID and
 // PSN_NPSSO Vercel variables): cron-job.org's call with
 // GAMETIME_CHECK_SECRET as a Bearer header, or the Admin tab's button with a
-// login; { action: 'status' } (login) reads the last run's outcome instead.
+// login; { action: 'status' } (login) reads the last run's outcome instead
+// (and whether Epic is signed in). { action: 'epic-connect', code } (login)
+// exchanges Epic's one-time code and keeps only the refresh token
+// (api/_lib/epicimport.mjs); { action: 'epic-disconnect' } forgets it. Epic
+// feeds the Library only, never the lists.
 // `resource=gamessettings` is the Admin tab's Platforms card
 // (api/_lib/gamesettings.mjs): GET public → { settings, choices }, POST
-// { settings } login-gated, replacing the document whole. Its steamImport and
-// psnImport switches leave that source out of gamesrefresh (both off: a
-// no-op that says so).
+// { settings } login-gated, replacing the document whole. Its steamImport,
+// psnImport and epicImport switches leave that source out of gamesrefresh
+// (all off: a no-op that says so).
 // `resource=gameslibrary` (GET, public) is the Library card
 // (api/_lib/gameslibrary.mjs): every game in the imported libraries with
 // IGDB's details, its play time, rating and list → { games, missing }. It
@@ -143,6 +147,7 @@ import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, readSettings, validateSettings, c
 import { DISCOVER_CACHE_KEY, DISCOVER_IGNORED_KEY, discoverKey, discoverFresh, buildDiscover, ignoredIds, validateDiscoverWrite } from './_lib/gamesdiscover.mjs';
 import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, validSteamId, readSteam, appIdsToMatch, planImport, steamPlays, libraryDoc, withSteamPlay } from './_lib/steamimport.mjs';
 import { LIBRARY_DETAILS_KEY, detailIdsToFetch, detailEntry, buildLibrary } from './_lib/gameslibrary.mjs';
+import { EPIC_TOKEN_KEY, EPIC_MATCH_KEY, EPIC_LIBRARY_KEY, validEpicCode, exchangeEpicCode, refreshEpic, readEpicLibrary, catalogToFetch, readEpicCatalog, epicKeysToMatch, epicMatches, epicLibraryDoc } from './_lib/epicimport.mjs';
 import { PSN_MATCH_KEY, PSN_LIBRARY_KEY, readPsn, keysToMatch, psnMatches, psnPlays, psnLibraryDoc, withPsnPlay } from './_lib/psnimport.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
@@ -704,12 +709,36 @@ async function handleGamesRefresh(req, res, fetchFn) {
     res.status(500).json({ error: 'No store is configured on this deployment (see resolveStore in api/plans.js).' });
     return;
   }
-  if (byLogin && (req.body || {}).action === 'status') {
+  const action = (req.body || {}).action;
+  if (byLogin && action === 'status') {
     try {
       res.setHeader('Cache-Control', 'no-store');
-      res.status(200).json({ status: await storeGet(store, STEAM_STATUS_KEY) });
+      const [status, epicToken] = await Promise.all([storeGet(store, STEAM_STATUS_KEY), storeGet(store, EPIC_TOKEN_KEY)]);
+      res.status(200).json({ status, epicConnected: !!(epicToken && epicToken.refreshToken) });
     } catch (err) {
       res.status(502).json({ error: `Couldn't read the import status: ${err.message}` });
+    }
+    return;
+  }
+  // Epic sign-in: the code is exchanged at once and only the refresh token is
+  // kept; neither ever goes back to the page or into a message.
+  if (byLogin && (action === 'epic-connect' || action === 'epic-disconnect')) {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      if (action === 'epic-disconnect') {
+        await storeSet(store, EPIC_TOKEN_KEY, null);
+        res.status(200).json({ epicConnected: false });
+        return;
+      }
+      const code = (req.body || {}).code;
+      if (!validEpicCode(code)) {
+        res.status(400).json({ error: 'Paste the authorizationCode value: 32 letters and digits, without the quotes.' });
+        return;
+      }
+      await storeSet(store, EPIC_TOKEN_KEY, await exchangeEpicCode(code, fetchFn));
+      res.status(200).json({ epicConnected: true });
+    } catch (err) {
+      res.status(err.status || 502).json({ error: err.status ? err.message : `Couldn't sign in to Epic: ${err.message}` });
     }
     return;
   }
@@ -723,10 +752,10 @@ async function handleGamesRefresh(req, res, fetchFn) {
     res.status(502).json({ error: `Couldn't reach the store: ${err.message}` });
     return;
   }
-  if (!settings.steamImport && !settings.psnImport) {
+  if (!settings.steamImport && !settings.psnImport && !settings.epicImport) {
     const status = { at: new Date().toISOString(), ok: true, off: true, by };
     await storeSet(store, STEAM_STATUS_KEY, status).catch(() => {});
-    res.status(200).json({ status, skipped: 'The Steam and PlayStation imports are both switched off on the Admin tab.' });
+    res.status(200).json({ status, skipped: 'The Steam, PlayStation and Epic imports are all switched off on the Admin tab.' });
     return;
   }
   const clientId = (process.env.TWITCH_CLIENT_ID || '').trim();
@@ -749,6 +778,9 @@ async function handleGamesRefresh(req, res, fetchFn) {
   }
   const now = new Date();
   const at = now.toISOString();
+  // Vercel stops the function at 60s: Epic's catalog and IGDB reads stop
+  // starting new requests here and carry on next run.
+  const epicDeadline = Date.now() + 30000;
   const failed = (label, err) => ({ ok: false, error: err.status ? err.message : `Couldn't read ${label}: ${err.message}`, code: err.status || 502 });
   try {
     const igdb = { clientId, clientSecret, store: igdbStore(store) };
@@ -801,10 +833,43 @@ async function handleGamesRefresh(req, res, fetchFn) {
       }
     }
 
-    // Neither read: nothing changes, and the status says why.
-    if (!steam && !played) {
-      const errs = [['Steam', report.steam], ['PlayStation', report.psn]].filter(([, r]) => r && r.ok === false);
-      throw Object.assign(new Error(errs.map(([l, r]) => (errs.length > 1 ? `${l}: ${r.error}` : r.error)).join(' ')), { status: errs.length ? errs[0][1].code : 502 });
+    // Epic (epicimport.mjs): the Library only, never the lists, so planImport
+    // never sees it. Not signed in is a note, not a failure.
+    let epic = null;
+    let epicMatchAll = null;
+    let epicNew = {};
+    if (!settings.epicImport) report.epic = { off: true };
+    else {
+      try {
+        const saved = await storeGet(store, EPIC_TOKEN_KEY);
+        if (!saved || !saved.refreshToken) report.epic = { notConnected: true };
+        else {
+          const { accessToken, saved: next } = await refreshEpic(saved, fetchFn);
+          // The refresh token rotates: keep the new one before anything else.
+          await storeSet(store, EPIC_TOKEN_KEY, next);
+          const records = await readEpicLibrary(accessToken, fetchFn);
+          const [epicMatchHash] = await storeHashGetAll(store, [EPIC_MATCH_KEY]);
+          const catalog = await readEpicCatalog(accessToken, catalogToFetch(records, epicMatchHash), fetchFn, { deadline: epicDeadline });
+          for (const [k, v] of catalog) epicNew[k] = v;
+          epicMatchAll = { ...epicMatchHash, ...epicNew };
+          const ask = epicKeysToMatch(records, epicMatchAll, now.getTime()).map((r) => ({ key: r.key, title: epicMatchAll[r.key].title }));
+          const { found, looked } = ask.length ? await epicMatches(igdb, ask, fetchFn, { deadline: epicDeadline }) : { found: new Map(), looked: new Set() };
+          for (const k of looked) epicNew[k] = { ...epicMatchAll[k], igdbId: found.has(k) ? found.get(k) : null, at };
+          epicMatchAll = { ...epicMatchHash, ...epicNew };
+          epic = epicLibraryDoc(records, epicMatchAll, now.getTime());
+          const unread = new Set(records.map((r) => r.key).filter((k) => !epicMatchAll[k] || typeof epicMatchAll[k].kind !== 'string')).size;
+          report.epic = { ok: true, owned: epic.owned, matched: Object.keys(epic.games).length, waiting: unread + ask.length - looked.size };
+        }
+      } catch (err) {
+        epic = null;
+        report.epic = failed('Epic', err);
+      }
+    }
+
+    // Nothing read: nothing changes, and the status says why.
+    if (!steam && !played && !epic) {
+      const errs = [['Steam', report.steam], ['PlayStation', report.psn], ['Epic', report.epic]].filter(([, r]) => r && r.ok === false);
+      throw Object.assign(new Error(errs.length ? errs.map(([l, r]) => (errs.length > 1 ? `${l}: ${r.error}` : r.error)).join(' ') : 'Epic isn\'t signed in yet, and the other imports are off.'), { status: errs.length ? errs[0][1].code : 409 });
     }
 
     const dismissed = new Set(Object.keys(dismissedHash).map(Number));
@@ -826,6 +891,10 @@ async function handleGamesRefresh(req, res, fetchFn) {
       await storeHashSetMany(store, PSN_MATCH_KEY, psnNew);
       await storeSet(store, PSN_LIBRARY_KEY, psnLibraryDoc(played, psnMatch, now.getTime()));
     }
+    if (epic) {
+      if (Object.keys(epicNew).length) await storeHashSetMany(store, EPIC_MATCH_KEY, epicNew);
+      await storeSet(store, EPIC_LIBRARY_KEY, epic);
+    }
     const done = { added: [], moved: [], removed: [], skipped: [] };
     for (const a of plan.add) {
       // An odd cover or link from IGDB costs the game its picture or link, never its place.
@@ -845,13 +914,13 @@ async function handleGamesRefresh(req, res, fetchFn) {
       done.removed.push(list[String(id)].name);
     }
     for (const r of Object.values(report)) delete r.code;
-    const status = { at, ok: true, by, fallback: plan.fallback, ...done, steam: report.steam, psn: report.psn };
+    const status = { at, ok: true, by, fallback: plan.fallback, ...done, steam: report.steam, psn: report.psn, epic: report.epic };
     // The Library card's details (gameslibrary.mjs): best effort, after the
     // list writes, so a failure here costs only the card's newest games.
     try {
-      const [steamLib, psnLib] = await Promise.all([STEAM_LIBRARY_KEY, PSN_LIBRARY_KEY].map((k) => storeGet(store, k)));
+      const [steamLib, psnLib, epicLib] = await Promise.all([STEAM_LIBRARY_KEY, PSN_LIBRARY_KEY, EPIC_LIBRARY_KEY].map((k) => storeGet(store, k)));
       const [details] = await storeHashGetAll(store, [LIBRARY_DETAILS_KEY]);
-      const ids = detailIdsToFetch(steamLib, psnLib, details, now.getTime());
+      const ids = detailIdsToFetch(steamLib, psnLib, details, now.getTime(), undefined, epicLib);
       if (ids.length) {
         const hits = await gamesByIds(igdb, ids, fetchFn);
         if (hits.length) await storeHashSetMany(store, LIBRARY_DETAILS_KEY, Object.fromEntries(hits.map((h) => [String(h.igdbId), detailEntry(h, now)])));
@@ -885,10 +954,10 @@ async function handleGamesLibrary(req, res) {
     return;
   }
   try {
-    const [steamLib, psnLib] = await Promise.all([STEAM_LIBRARY_KEY, PSN_LIBRARY_KEY].map((k) => storeGet(store, k)));
+    const [steamLib, psnLib, epicLib] = await Promise.all([STEAM_LIBRARY_KEY, PSN_LIBRARY_KEY, EPIC_LIBRARY_KEY].map((k) => storeGet(store, k)));
     const [details, ratings, list] = await storeHashGetAll(store, [LIBRARY_DETAILS_KEY, GAMES_RATINGS_KEY, GAMES_LIST_KEY]);
     res.setHeader('Cache-Control', 'no-store');
-    res.status(200).json(buildLibrary({ steamLib, psnLib, details, ratings, list }));
+    res.status(200).json(buildLibrary({ steamLib, psnLib, epicLib, details, ratings, list }));
   } catch (err) {
     res.status(502).json({ error: `Couldn't read the library: ${err.message}` });
   }

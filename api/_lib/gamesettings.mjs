@@ -26,7 +26,7 @@ export const GAMES_SETTINGS_KEY = 'games:settings';
 export const PLATFORM_CHOICES = [
   { id: 'playstation', label: 'PlayStation', igdb: ['PS5', 'PS4', 'PS3', 'PS2', 'PS1', 'PSP', 'Vita', 'PS VR', 'PS VR2'], ids: [167, 48, 9, 8, 38, 165, 390], import: 'psnImport' },
   { id: 'steam', label: 'Steam', igdb: ['PC', 'Steam VR'], ids: [6], import: 'steamImport' },
-  { id: 'epic', label: 'Epic', igdb: ['PC'], ids: [6] },
+  { id: 'epic', label: 'Epic', igdb: ['PC'], ids: [6], import: 'epicImport' },
   { id: 'switch', label: 'Nintendo Switch', igdb: ['Switch', 'Switch 2'], ids: [130, 508] },
   { id: 'xbox', label: 'Xbox', igdb: ['Xbox Series X|S', 'Xbox One', 'Xbox 360', 'Xbox'], ids: [169, 49, 12, 11] },
 ];
@@ -40,7 +40,7 @@ export function chosenPlatformIds(settings) {
 }
 
 export function defaultSettings() {
-  return { platforms: Object.fromEntries(PLATFORM_CHOICES.map((c) => [c.id, true])), steamImport: true, psnImport: true, updatedAt: null };
+  return { platforms: Object.fromEntries(PLATFORM_CHOICES.map((c) => [c.id, true])), steamImport: true, psnImport: true, epicImport: true, updatedAt: null };
 }
 
 // What is stored, read leniently: a missing or unreadable field takes its
@@ -53,12 +53,14 @@ export function readSettings(stored) {
   }
   if (typeof stored.steamImport === 'boolean') out.steamImport = stored.steamImport;
   if (typeof stored.psnImport === 'boolean') out.psnImport = stored.psnImport;
+  if (typeof stored.epicImport === 'boolean') out.epicImport = stored.epicImport;
   if (typeof stored.updatedAt === 'string') out.updatedAt = stored.updatedAt;
   return out;
 }
 
 // A save from the card: every platform as true/false, steamImport, and
-// psnImport (optional, so a page from before it can still save; then on).
+// psnImport and epicImport (optional, so a page from before them can still
+// save; then on).
 export function validateSettings(body) {
   const s = body && body.settings;
   if (!s || typeof s !== 'object' || Array.isArray(s)) return { error: 'settings must be an object.' };
@@ -70,5 +72,6 @@ export function validateSettings(body) {
   for (const id of ids) if (typeof p[id] !== 'boolean') return { error: `settings.platforms.${id} must be true or false.` };
   if (typeof s.steamImport !== 'boolean') return { error: 'settings.steamImport must be true or false.' };
   if (s.psnImport !== undefined && typeof s.psnImport !== 'boolean') return { error: 'settings.psnImport must be true or false.' };
-  return { value: { platforms: Object.fromEntries(ids.map((id) => [id, p[id]])), steamImport: s.steamImport, psnImport: s.psnImport !== false } };
+  if (s.epicImport !== undefined && typeof s.epicImport !== 'boolean') return { error: 'settings.epicImport must be true or false.' };
+  return { value: { platforms: Object.fromEntries(ids.map((id) => [id, p[id]])), steamImport: s.steamImport, psnImport: s.psnImport !== false, epicImport: s.epicImport !== false } };
 }
