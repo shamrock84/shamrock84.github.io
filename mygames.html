@@ -1766,7 +1766,7 @@
 			const x = el('button', { type: 'button', class: 'tile-btn ignore', text: '×', title: 'Permanently remove from all lists', 'aria-label': `Permanently remove ${g.name} from all lists` });
 			resume.disabled = busy; x.disabled = busy;
 			resume.addEventListener('click', () => setListed(g, 'playing'));
-			x.addEventListener('click', () => { if (window.confirm(`Permanently remove ${g.name} from all lists?\n\nThe Steam and PlayStation imports won't add it back.`)) removeListed(g); });
+			x.addEventListener('click', () => { if (window.confirm(`Permanently remove ${g.name} from all lists?`)) removeListed(g); });
 			return [resume, x];
 		}
 		if (g.status === 'want') out.push(gameBtn('Start', () => setListed(g, 'playing'), busy, 'Move to Playing'));
