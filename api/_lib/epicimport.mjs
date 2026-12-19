@@ -283,3 +283,14 @@ export function epicLibraryDoc(records, match, now = Date.now()) {
   }
   return { at: new Date(now).toISOString(), games, owned, unmatched };
 }
+
+// Epic ownership on list answers (api/fam.js withPlay), as withSteamPlay and
+// withPsnPlay join theirs: { acquired }, never stored on an entry.
+export function withEpicOwned(games, library) {
+  const lib = library && library.games && typeof library.games === 'object' ? library.games : null;
+  if (!lib) return games;
+  return games.map((g) => {
+    const e = lib[String(g.igdbId)];
+    return e && typeof e === 'object' ? { ...g, epic: { acquired: typeof e.acquired === 'string' ? e.acquired : null } } : g;
+  });
+}
