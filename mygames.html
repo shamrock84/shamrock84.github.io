@@ -583,7 +583,7 @@
 					<button type="button" class="view-btn" data-card="library" data-view="played" aria-pressed="false">Most played</button>
 					<button type="button" class="view-btn" data-card="library" data-view="released" aria-pressed="false">Released</button>
 					<button type="button" class="view-btn" data-card="library" data-view="rated" aria-pressed="false">IGDB rating</button>
-					<button type="button" class="view-btn" data-card="library" data-view="name" aria-pressed="false">A–Z</button>
+					<button type="button" class="view-btn" data-card="library" data-view="mine" aria-pressed="false">My rating</button>
 				</div>
 				<div class="view-toggle" role="group" aria-label="Library platform">
 					<button type="button" class="view-btn active" data-card="libplat" data-view="all" aria-pressed="true">All</button>
@@ -1975,7 +1975,7 @@
 		review: { key: 'mygames.reviewView', views: ['beaten', 'rated'] },
 		discover: { key: 'mygames.discoverView', views: ['anticipated', 'popular'] },
 		dropped: { key: 'mygames.droppedView', views: ['recent', 'rating'], start: 'rating', orders: { recent: ['Most recent first', 'Oldest first'], rating: ['Best first', 'Worst first'] } },
-		library: { key: 'mygames.libraryView', views: ['recent', 'played', 'released', 'rated', 'name'], orders: { recent: ['Most recently played first', 'Least recently played first'], played: ['Most hours first', 'Fewest hours first'], released: ['Newest first', 'Oldest first'], rated: ["Best IGDB rating first", "Worst IGDB rating first"], name: ['A to Z', 'Z to A'] } },
+		library: { key: 'mygames.libraryView', views: ['recent', 'played', 'released', 'rated', 'name'], orders: { recent: ['Most recently played first', 'Least recently played first'], played: ['Most hours first', 'Fewest hours first'], released: ['Newest first', 'Oldest first'], rated: ["Best IGDB rating first", "Worst IGDB rating first"], mine: ['My best first', 'My worst first'] } },
 		libplat: { key: 'mygames.libraryPlatform', views: ['all', 'psn', 'steam'] },
 	};
 	const cardView = {}, cardReverse = {};
@@ -2061,13 +2061,16 @@
 	const minutesOf = (g) => ((g.steam && g.steam.minutes) || 0) + ((g.psn && g.psn.minutes) || 0);
 	const lastPlayOf = (g) => Math.max(0, (g.steam && g.steam.lastPlayed) || 0, (g.psn && g.psn.lastPlayed) || 0);
 	// The rows in the chosen order. A missing value (never played, no date, no
-	// rating) sorts last either way; ties go by name.
-	function libraryRows(rows, view, reverse) {
+	// rating, not rated by me) sorts last either way; ties go by name. My
+	// rating is the stars (1–10) from the page's own lists (`myRatingOf`), so
+	// it follows a change at once; an A–Z order was here before it.
+	function libraryRows(rows, view, reverse, myRatingOf = (g) => g.myRating) {
 		const key = {
 			recent: lastPlayOf,
 			played: minutesOf,
 			released: (g) => (g.released ? Date.parse(g.released) : 0),
 			rated: (g) => (Number.isFinite(g.rating) ? g.rating * 100000 + Math.min(99999, g.ratingCount || 0) : 0),
+			mine: (g) => myRatingOf(g) || 0,
 		}[view];
 		const byName = (a, b) => a.name.localeCompare(b.name);
 		if (!key) return [...rows].sort((a, b) => (reverse ? -1 : 1) * byName(a, b));
@@ -2115,7 +2118,7 @@
 		let empty;
 		if (!library) empty = el('p', { class: `empty${libraryError ? ' error' : ''}`, text: libraryError ? `Couldn't load the Library: ${libraryError}` : 'Loading…' });
 		else {
-			rows = libraryRows(libraryFiltered(library, cardView.libplat, libraryPlayedEl.checked, libraryFilterEl.value), cardView.library, cardReverse.library);
+			rows = libraryRows(libraryFiltered(library, cardView.libplat, libraryPlayedEl.checked, libraryFilterEl.value), cardView.library, cardReverse.library, (g) => { const on = listed(g.igdbId); return on ? on.rating : null; });
 			empty = el('p', { class: 'empty', text: library.length ? 'No game in the Library matches.' : 'Games from your Steam and PlayStation libraries appear here after an import (Admin → Imports).' });
 		}
 		const size = libraryPageSize();
