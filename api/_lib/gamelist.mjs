@@ -9,6 +9,8 @@
 // shows the lists logged out, as myTV shows its shelves), every POST is
 // login-gated:
 //   { action: 'set', game, status }  adds a game, or moves it to `status`
+//     (+ `since` for Beaten only: when it was finished, as an ISO time; the
+//     Library's ✓ sends the last time it was played)
 //   { action: 'remove', igdbId }     takes it off the lists
 //
 // A remove also notes the game in games:dismissed (steamimport.mjs), so the
@@ -68,7 +70,14 @@ export function validateListWrite(body) {
     if (!LIST_STATUSES.includes(b.status)) return { error: `status must be one of ${LIST_STATUSES.map((s) => `"${s}"`).join(', ')}.` };
     const { value: game, error } = validateGame(b.game);
     if (error) return { error };
-    return { value: { action: 'set', status: b.status, game } };
+    if (b.since == null) return { value: { action: 'set', status: b.status, game } };
+    // A past finish (the Library's ✓: the last time it was played). Only for
+    // Beaten, whose `since` is the date shown and counted ("Beaten this
+    // year"); never in the future, never before 1990.
+    const t = typeof b.since === 'string' ? Date.parse(b.since) : NaN;
+    if (b.status !== 'beaten') return { error: 'since can only be sent with status "beaten".' };
+    if (!Number.isFinite(t) || t > Date.now() + 60000 || t < Date.UTC(1990, 0, 1)) return { error: 'since must be a past ISO time.' };
+    return { value: { action: 'set', status: b.status, game, since: new Date(t).toISOString() } };
   }
   if (b.action === 'remove') {
     if (!isIgdbId(b.igdbId)) return { error: 'igdbId must be a positive whole number.' };
@@ -104,10 +113,11 @@ export function withRatings(games, ratings) {
 // A hand change makes the game the manager's: `source`, `steamAppId` and
 // `psnKey` (the imports' marks) are not carried over, so the import never moves
 // or removes it again.
-export function listEntry(existing, { status, game }, now = new Date()) {
+// A `since` sent with the write (a past finish) wins over both.
+export function listEntry(existing, { status, game, since: sent }, now = new Date()) {
   const at = now.toISOString();
   const keep = existing && typeof existing === 'object' ? existing : null;
-  const since = keep && keep.status === status && keep.since ? keep.since : at;
+  const since = sent || (keep && keep.status === status && keep.since ? keep.since : at);
   return { ...game, status, added: (keep && keep.added) || at, since };
 }
 

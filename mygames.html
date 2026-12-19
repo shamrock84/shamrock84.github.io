@@ -1655,7 +1655,7 @@
 	let games = null;
 	let gamesError = '';
 	const listBusy = new Set();
-	const LIST_LABEL = { want: 'Wishlist', playing: 'Playing', beaten: 'Beaten', dropped: 'Did not finish' };
+	const LIST_LABEL = { want: 'Wishlist', playing: 'Playing', beaten: 'Finished', dropped: 'Did not finish' };
 	const listed = (id) => (games || []).find((g) => g.igdbId === id) || null;
 
 	async function loadGames() {
@@ -1697,9 +1697,9 @@
 		renderSearch();
 	}
 
-	function setListed(g, status) {
+	function setListed(g, status, since) {
 		const { igdbId, name, released, cover, url, platforms } = g;
-		writeList(igdbId, { action: 'set', status, game: { igdbId, name, released, cover, url, platforms } }, `${name}: ${LIST_LABEL[status]}.`);
+		writeList(igdbId, { action: 'set', status, game: { igdbId, name, released, cover, url, platforms }, ...(since ? { since } : {}) }, `${name}: ${LIST_LABEL[status]}.`);
 	}
 	function removeListed(g) {
 		writeList(g.igdbId, { action: 'remove', igdbId: g.igdbId }, `${g.name}: taken off ${LIST_LABEL[g.status]}.`);
@@ -2078,6 +2078,28 @@
 			&& (!playedOnly || minutesOf(g) > 0)
 			&& (!q || fold(g.name).includes(q)));
 	}
+	// A Library row's buttons (logged in): ▶ puts the game on Playing, ✓ on
+	// Finished, dated the last time it was played (now if never), so "Beaten
+	// this year" counts it in the year it was really finished. Each hides when
+	// the game is already there; either one adds a game that's on no list.
+	function libraryActions(g, on) {
+		if (!isLoggedIn() || !games) return [];
+		const busy = listBusy.has(g.igdbId);
+		const out = [];
+		const btn = (text, title, label, click) => {
+			const b = el('button', { type: 'button', class: 'tile-btn', text, title, 'aria-label': label });
+			b.disabled = busy;
+			b.addEventListener('click', click);
+			out.push(b);
+		};
+		if (!on || on.status !== 'playing') btn('▶\uFE0E', 'Move to Playing', `Play ${g.name}`, () => setListed(g, 'playing'));
+		if (!on || on.status !== 'beaten') {
+			const last = lastPlayOf(g);
+			btn('✓', last ? `Move to Finished, finished ${shortDay(last * 1000)}` : 'Move to Finished', `Finished ${g.name}`,
+				() => setListed(g, 'beaten', last ? new Date(last * 1000).toISOString() : null));
+		}
+		return out;
+	}
 	function renderLibrary() {
 		const note = document.getElementById('library-note');
 		let rows = [];
@@ -2093,7 +2115,7 @@
 			const on = listed(g.igdbId);
 			const live = on ? { ...g, rating: on.rating } : { ...g, rating: null };
 			const bits = [on ? `On ${LIST_LABEL[on.status]}` : '', Number.isFinite(g.rating) ? `IGDB ${g.rating}` : ''].filter(Boolean).join(' · ');
-			return gameRow({ ...live, status: null }, [], bits, live.rating ? [el('span', { class: 'stars', 'aria-label': `${live.rating / 2} stars`, text: stars(live.rating) })] : []);
+			return gameRow({ ...live, status: null }, libraryActions(g, on), bits, live.rating ? [el('span', { class: 'stars', 'aria-label': `${live.rating / 2} stars`, text: stars(live.rating) })] : []);
 		}, empty, size);
 		// Two columns, filled down the left first: the rows are split in half
 		// (the left gets the odd one), and each column's first row loses its rule.
