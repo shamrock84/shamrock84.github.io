@@ -30,7 +30,7 @@ import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, defaultSettings, readSettings, va
 import { anticipatedQuery, anticipatedGames, popularGames, popularEnough, DISCOVER_SHOW, POPULAR_TYPE, EROTIC_THEME, igdbQuery } from '../api/_lib/igdb.mjs';
 import { PSN_MATCH_KEY, PSN_LIBRARY_KEY, PSN_STORE_SOURCE, NAME_LOOKUPS_PER_RUN, durationMinutes, groupTitles, cleanName, keysToMatch, psnMatches, psnPlays, psnLibraryDoc, withPsnPlay } from '../api/_lib/psnimport.mjs';
 import { planImport, playingIds } from '../api/_lib/steamimport.mjs';
-import { EPIC_TOKEN_KEY, EPIC_MATCH_KEY, EPIC_LIBRARY_KEY, validEpicCode, epicKind, isToolTitle, cleanEpicName, normName, pickEpicMatch, epicKeysToMatch, epicNameVariants, MATCH_VERSION, catalogToFetch, epicLibraryDoc, exchangeEpicCode } from '../api/_lib/epicimport.mjs';
+import { EPIC_TOKEN_KEY, EPIC_MATCH_KEY, EPIC_LIBRARY_KEY, validEpicCode, epicKind, isToolTitle, cleanEpicName, normName, pickEpicMatch, epicKeysToMatch, epicNameVariants, MATCH_VERSION, withEpicOwned, catalogToFetch, epicLibraryDoc, exchangeEpicCode } from '../api/_lib/epicimport.mjs';
 import { LIBRARY_DETAILS_KEY, DETAILS_MAX_AGE_DAYS, detailIdsToFetch, detailEntry, buildLibrary } from '../api/_lib/gameslibrary.mjs';
 import { DISCOVER_CACHE_KEY, DISCOVER_IGNORED_KEY, DISCOVER_MAX_AGE_MS, discoverKey, discoverFresh, buildDiscover, ignoredIds, validateDiscoverWrite } from '../api/_lib/gamesdiscover.mjs';
 
@@ -1714,7 +1714,14 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.deepEqual(built.games, [{ igdbId: 10, name: 'Ten', epic: { acquired: '2020-01-01' } }]);
   assert.deepEqual(detailIdsToFetch(null, null, {}, now, undefined, doc), [10], 'the import fetches Epic games\' details too');
 
-  // The page: an Epic filter, and the row says Epic library.
+  // List answers carry Epic ownership the way they carry play time (never stored).
+  assert.deepEqual(withEpicOwned([{ igdbId: 10 }, { igdbId: 11 }], doc), [{ igdbId: 10, epic: { acquired: '2020-01-01' } }, { igdbId: 11 }]);
+  assert.deepEqual(withEpicOwned([{ igdbId: 10 }], null), [{ igdbId: 10 }]);
+  // Platform marks beside each name: PlayStation, Steam, Epic, from the joined libraries.
+  assert.ok(/const OWNED_ICONS = \[\s*\['psn',[^\n]*\n\s*\['steam',[^\n]*\n\s*\['epic',/.test(html), "the manager's order");
+  assert.ok(html.includes("el('div', { class: 'game-name' }, [title, ownedIcons(g)])"), 'rows: after the name');
+  assert.ok(html.includes("el('span', { class: 'tile-cover' }, [coverEl(g, true), icons])"), "tiles: on the cover's corner");
+  // The page: an Epic filter.
   assert.ok(html.includes('data-card="libplat" data-view="epic"'));
   assert.ok(html.includes("views: ['all', 'psn', 'steam', 'epic']"));
   assert.ok(html.includes("epicImport: gameSettings.epicImport !== false"), 'Platforms saves the Epic switch');

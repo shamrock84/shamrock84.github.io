@@ -147,7 +147,7 @@ import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, readSettings, validateSettings, c
 import { DISCOVER_CACHE_KEY, DISCOVER_IGNORED_KEY, discoverKey, discoverFresh, buildDiscover, ignoredIds, validateDiscoverWrite } from './_lib/gamesdiscover.mjs';
 import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, validSteamId, readSteam, appIdsToMatch, planImport, steamPlays, libraryDoc, withSteamPlay } from './_lib/steamimport.mjs';
 import { LIBRARY_DETAILS_KEY, detailIdsToFetch, detailEntry, buildLibrary } from './_lib/gameslibrary.mjs';
-import { EPIC_TOKEN_KEY, EPIC_MATCH_KEY, EPIC_LIBRARY_KEY, validEpicCode, exchangeEpicCode, refreshEpic, readEpicLibrary, catalogToFetch, readEpicCatalog, epicKeysToMatch, epicMatches, epicLibraryDoc, MATCH_VERSION } from './_lib/epicimport.mjs';
+import { EPIC_TOKEN_KEY, EPIC_MATCH_KEY, EPIC_LIBRARY_KEY, validEpicCode, exchangeEpicCode, refreshEpic, readEpicLibrary, catalogToFetch, readEpicCatalog, epicKeysToMatch, epicMatches, epicLibraryDoc, MATCH_VERSION, withEpicOwned } from './_lib/epicimport.mjs';
 import { PSN_MATCH_KEY, PSN_LIBRARY_KEY, readPsn, keysToMatch, psnMatches, psnPlays, psnLibraryDoc, withPsnPlay } from './_lib/psnimport.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
@@ -683,8 +683,8 @@ async function handleGamesList(req, res) {
 // Steam's and PlayStation's play time on each game that has it, from the
 // libraries the last import wrote. Without them the lists still come back.
 async function withPlay(store, games) {
-  const [steamLib, psnLib] = await Promise.all([STEAM_LIBRARY_KEY, PSN_LIBRARY_KEY].map((k) => storeGet(store, k).catch(() => null)));
-  return withPsnPlay(withSteamPlay(games, steamLib), psnLib);
+  const [steamLib, psnLib, epicLib] = await Promise.all([STEAM_LIBRARY_KEY, PSN_LIBRARY_KEY, EPIC_LIBRARY_KEY].map((k) => storeGet(store, k).catch(() => null)));
+  return withEpicOwned(withPsnPlay(withSteamPlay(games, steamLib), psnLib), epicLib);
 }
 
 // The import (api/_lib/steamimport.mjs has the rules, psnimport.mjs the
