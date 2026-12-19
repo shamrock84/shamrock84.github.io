@@ -65,7 +65,9 @@
 //     - Play time: /all again 200 and empty; playtime/account/<id> is 405
 //       (not a GET); per artifact (…/artifact/<appName>) answers 200 with
 //       totalTime 0 for the 8 most recently acquired, likely never played.
-//       Whether ANY game has time is still open: RUN 3 asks every base game.
+//       The manager plays through the Heroic launcher, not Epic's, so Epic
+//       has no time to give: an Epic import is the library alone (Heroic
+//       keeps its play time on the manager's own computer).
 //     - IGDB source 26: NO Epic id we hold matches its uid (catalogItemId,
 //       namespace, appName, productId all 0 hits); the catalog has no store
 //       slug. By exact name on PC: one game for 200 of 250, several for 10
@@ -177,25 +179,10 @@ async function playtime(at, accountId, records, items) {
   console.log(`\n== playtime (all): HTTP ${r.status}, ${rows.length} rows${r.limits ? `; ${r.limits}` : ''}`);
   if (r.status !== 200) { console.log(`   body: ${JSON.stringify(r.body).slice(0, 500).replaceAll(accountId, '<account>')}`); return rows; }
   if (!rows.length) {
-    // RUN 1: /all came back empty. Try one game at a time, and the account
-    // path alone, for a few library entries (most recently acquired first).
     console.log(`   body: ${JSON.stringify(r.body).slice(0, 300).replaceAll(accountId, '<account>')}`);
-    const r2 = await get(`${LIBRARY}/playtime/account/${accountId}`, at);
-    console.log(`   playtime/account/<id>: HTTP ${r2.status} ${JSON.stringify(r2.body).slice(0, 300).replaceAll(accountId, '<account>')}`);
-    // RUN 3: every base game, one at a time (RUN 2's 8 newest were all 0).
-    const picks = records.filter((x) => x.appName && isGame(items.get(x.catalogItemId))).slice(0, 400);
-    const found = [];
-    const codes = [];
-    for (const x of picks) {
-      const r3 = await get(`${LIBRARY}/playtime/account/${accountId}/artifact/${encodeURIComponent(x.appName)}`, at);
-      codes.push(r3.status);
-      const t = r3.body && Number(r3.body.totalTime);
-      if (t > 0) found.push({ ...r3.body, accountId: undefined, artifactId: x.appName, title: items.get(x.catalogItemId).title });
-    }
-    console.log(`   per artifact, ${picks.length} base games: HTTP ${tally(codes, (c) => c)}; with totalTime > 0: ${found.length}`);
-    if (found.length) console.log(`   fields: ${Object.keys(found[0]).join(', ')}`);
-    for (const f of found.sort((a, b) => b.totalTime - a.totalTime).slice(0, 25)) console.log(`   - ${f.title}: totalTime ${f.totalTime} (${(f.totalTime / 3600).toFixed(1)}h if seconds) ${JSON.stringify({ ...f, title: undefined, artifactId: undefined, totalTime: undefined })}`);
-    return found;
+    // No per-game sweep: the manager plays Epic games through the Heroic
+    // launcher, not Epic's, so Epic records no time for them (RUN 2).
+    return rows;
   }
   console.log(`   fields on a row: ${[...new Set(rows.flatMap((x) => Object.keys(x)))].join(', ')}`);
   const sample = { ...rows[0] }; delete sample.accountId;
