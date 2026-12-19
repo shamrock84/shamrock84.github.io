@@ -30,6 +30,7 @@ import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, defaultSettings, readSettings, va
 import { anticipatedQuery, anticipatedGames, popularGames, popularEnough, DISCOVER_SHOW, POPULAR_TYPE, EROTIC_THEME, igdbQuery } from '../api/_lib/igdb.mjs';
 import { PSN_MATCH_KEY, PSN_LIBRARY_KEY, PSN_STORE_SOURCE, NAME_LOOKUPS_PER_RUN, durationMinutes, groupTitles, cleanName, keysToMatch, psnMatches, psnPlays, psnLibraryDoc, withPsnPlay } from '../api/_lib/psnimport.mjs';
 import { planImport, playingIds } from '../api/_lib/steamimport.mjs';
+import { EPIC_TOKEN_KEY, EPIC_MATCH_KEY, EPIC_LIBRARY_KEY, validEpicCode, epicKind, isToolTitle, cleanEpicName, normName, pickEpicMatch, epicKeysToMatch, catalogToFetch, epicLibraryDoc, exchangeEpicCode } from '../api/_lib/epicimport.mjs';
 import { LIBRARY_DETAILS_KEY, DETAILS_MAX_AGE_DAYS, detailIdsToFetch, detailEntry, buildLibrary } from '../api/_lib/gameslibrary.mjs';
 import { DISCOVER_CACHE_KEY, DISCOVER_IGNORED_KEY, DISCOVER_MAX_AGE_MS, discoverKey, discoverFresh, buildDiscover, ignoredIds, validateDiscoverWrite } from '../api/_lib/gamesdiscover.mjs';
 
@@ -791,7 +792,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     assert.ok(kv.has(STEAM_LOCK_KEY), "another run's lock is left alone");
     kv.delete(STEAM_LOCK_KEY);
     // Switched off on the Platforms card: nothing read, nothing changed, and said so.
-    kv.set(GAMES_SETTINGS_KEY, JSON.stringify({ platforms: {}, steamImport: false, psnImport: false }));
+    kv.set(GAMES_SETTINGS_KEY, JSON.stringify({ platforms: {}, steamImport: false, psnImport: false, epicImport: false }));
     steamCalls = 0; igdbCalls = 0;
     const listBefore = JSON.stringify(hget(GAMES_LIST_KEY));
     const off = await call({}, 'cron-secret');
@@ -1097,19 +1098,20 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
 {
   assert.deepEqual(PLATFORM_CHOICES.map((c) => c.id), ['playstation', 'steam', 'epic', 'switch', 'xbox']);
   assert.ok(PLATFORM_CHOICES.find((c) => c.id === 'steam').igdb.includes('PC') && PLATFORM_CHOICES.find((c) => c.id === 'epic').igdb.includes('PC'), 'Steam and Epic both mean PC');
-  assert.deepEqual(PLATFORM_CHOICES.filter((c) => c.import).map((c) => [c.id, c.import]), [['playstation', 'psnImport'], ['steam', 'steamImport']], 'PlayStation and Steam have imports');
+  assert.deepEqual(PLATFORM_CHOICES.filter((c) => c.import).map((c) => [c.id, c.import]), [['playstation', 'psnImport'], ['steam', 'steamImport'], ['epic', 'epicImport']], 'PlayStation, Steam and Epic have imports');
   // Every IGDB name a choice maps to is one platformName produces.
   const produced = new Set(['PS5', 'PS4', 'PS3', 'PS2', 'PS1', 'PSP', 'PSV', 'PSVR', 'PSVR2', 'Series X|S', 'XONE', 'X360', 'XBOX', 'Switch', 'Switch 2', 'PC'].map((a) => platformName({ abbreviation: a })));
   produced.add('Steam VR');
   for (const c of PLATFORM_CHOICES) for (const n of c.igdb) assert.ok(produced.has(n), `${c.id}: ${n} is a name the search produces`);
 
   const d = defaultSettings();
-  assert.deepEqual(d, { platforms: { playstation: true, steam: true, epic: true, switch: true, xbox: true }, steamImport: true, psnImport: true, updatedAt: null }, 'nothing saved: everything on, as before the card');
+  assert.deepEqual(d, { platforms: { playstation: true, steam: true, epic: true, switch: true, xbox: true }, steamImport: true, psnImport: true, epicImport: true, updatedAt: null }, 'nothing saved: everything on, as before the card');
   assert.deepEqual(readSettings(null), d);
-  assert.deepEqual(readSettings({ platforms: { xbox: false, wii: true, steam: 'no' }, steamImport: false, updatedAt: 'T' }), { platforms: { ...d.platforms, xbox: false }, steamImport: false, psnImport: true, updatedAt: 'T' }, 'lenient: unknown dropped, bad fields default');
+  assert.deepEqual(readSettings({ platforms: { xbox: false, wii: true, steam: 'no' }, steamImport: false, updatedAt: 'T' }), { platforms: { ...d.platforms, xbox: false }, steamImport: false, psnImport: true, epicImport: true, updatedAt: 'T' }, 'lenient: unknown dropped, bad fields default');
   const all = { playstation: true, steam: true, epic: false, switch: true, xbox: false };
-  assert.deepEqual(validateSettings({ settings: { platforms: all, steamImport: false } }).value, { platforms: all, steamImport: false, psnImport: true }, 'a page from before psnImport still saves; on');
-  assert.deepEqual(validateSettings({ settings: { platforms: all, steamImport: true, psnImport: false } }).value, { platforms: all, steamImport: true, psnImport: false });
+  assert.deepEqual(validateSettings({ settings: { platforms: all, steamImport: false } }).value, { platforms: all, steamImport: false, psnImport: true, epicImport: true }, 'a page from before psnImport still saves; on');
+  assert.deepEqual(validateSettings({ settings: { platforms: all, steamImport: true, psnImport: false, epicImport: false } }).value, { platforms: all, steamImport: true, psnImport: false, epicImport: false });
+  assert.ok(validateSettings({ settings: { platforms: all, steamImport: true, epicImport: 1 } }).error);
   assert.ok(validateSettings({ settings: { platforms: all, steamImport: true, psnImport: 'no' } }).error);
   for (const bad of [undefined, {}, { settings: [] }, { settings: { platforms: all } }, { settings: { platforms: { ...all, wii: true }, steamImport: true } }, { settings: { platforms: { ...all, xbox: 1 }, steamImport: true } }, { settings: { platforms: { steam: true }, steamImport: true } }, { settings: { platforms: all, steamImport: 'yes' } }]) {
     assert.ok(validateSettings(bad).error, JSON.stringify(bad));
@@ -1153,7 +1155,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     assert.equal(calls, 0, 'nothing reached the store before the checks passed');
     const saved = await call('POST', { body: { settings }, token: good });
     assert.equal(saved.code, 200);
-    assert.deepEqual({ ...saved.body.settings, updatedAt: null }, { ...settings, psnImport: true, updatedAt: null });
+    assert.deepEqual({ ...saved.body.settings, updatedAt: null }, { ...settings, psnImport: true, epicImport: true, updatedAt: null });
     assert.ok(saved.body.settings.updatedAt);
     assert.deepEqual((await call('GET')).body.settings, saved.body.settings, 'read back as saved');
   } finally {
@@ -1650,6 +1652,231 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   for (const id of ['library-list', 'library-pager', 'library-note', 'library-filter', 'library-played']) assert.ok(html.includes(`id="${id}"`), id);
   assert.ok(!html.includes('h-history'), 'History is gone');
   assert.ok(/loadLibrary\(\); \/\/ the import fills the Library's details/.test(html), 'an import reloads the Library');
+}
+
+// ---- Epic import (api/_lib/epicimport.mjs) ------------------------------------------
+{
+  assert.ok(validEpicCode('0123456789abcdef0123456789ABCDEF'));
+  for (const bad of [null, '', 'abc', '0123456789abcdef0123456789abcdeg', '"0123456789abcdef0123456789abcdef"']) assert.ok(!validEpicCode(bad), String(bad));
+  const cat = (paths, extra = {}) => ({ title: 'T', categories: paths.map((path) => ({ path })), ...extra });
+  assert.equal(epicKind(cat(['games', 'applications'])), 'game', 'games are in applications too (probe-epic RUN 1)');
+  assert.equal(epicKind(cat(['applications'])), 'other');
+  assert.equal(epicKind(cat(['games', 'applications'], { mainGameItem: { id: 'x' } })), 'dlc');
+  assert.equal(epicKind(cat(['addons', 'games'])), 'dlc');
+  assert.equal(epicKind(cat(['games'], { title: 'Unreal Editor' })), 'other', 'tools are never games');
+  for (const t of ['Fortnite Public Testing', 'Game Soundtrack', 'Something Beta', 'Rocket League PTR']) assert.ok(isToolTitle(t), t);
+  for (const t of ['Beat Saber', 'Alphabet Soup', 'Control']) assert.ok(!isToolTitle(t), t);
+  assert.equal(cleanEpicName('Dragon Age™: Inquisition – Game of the Year Edition'), 'Dragon Age: Inquisition');
+  assert.equal(cleanEpicName('Predator: Hunting Grounds Standard Edition'), 'Predator: Hunting Grounds');
+  assert.equal(normName('Deus Ex - Mankind Divided'), normName('Deus Ex: Mankind Divided'), 'punctuation never matters (RUN 2)');
+  assert.equal(normName('Pokémon Rock & Roll'), 'pokemonrockandroll');
+  // Several equal names: the one on the Epic store, then the most rated.
+  const cands = [
+    { id: 1, name: 'Control', total_rating_count: 900 },
+    { id: 2, name: 'Control', total_rating_count: 10, external_games: [{ external_game_source: 26 }] },
+    { id: 3, name: 'Control Ultimate', total_rating_count: 5000 },
+  ];
+  assert.equal(pickEpicMatch('Control', cands), 2);
+  assert.equal(pickEpicMatch('Control', cands.filter((c) => c.id !== 2)), 1, 'no Epic listing: most rated');
+  assert.equal(pickEpicMatch('Control Ultimate Edition', [{ id: 3, name: 'Control Ultimate' }]), null, 'only the cleaned or the own name, never a partial');
+  assert.equal(pickEpicMatch('Deus Ex - Mankind Divided', [{ id: 9, name: 'Deus Ex: Mankind Divided' }]), 9);
+  assert.equal(pickEpicMatch('X', null), null);
+
+  const now = Date.parse('2026-12-19T00:00:00Z');
+  const records = [
+    { key: 'a', namespace: 'n1', acquired: '2021-01-01' },
+    { key: 'b', namespace: 'n1', acquired: '2020-01-01' },
+    { key: 'c', namespace: 'n2', acquired: null },
+    { key: 'd', namespace: 'n3', acquired: '2022-01-01' },
+    { key: 'a', namespace: 'n1', acquired: '2021-01-01' },
+  ];
+  const byNs = catalogToFetch(records, { a: { title: 'A', kind: 'game' } });
+  assert.deepEqual([...byNs], [['n1', ['b']], ['n2', ['c']], ['n3', ['d']]], 'only items not yet read, by namespace');
+  assert.deepEqual([...catalogToFetch(records, {}, 2)], [['n1', ['a', 'b']]], 'capped a run');
+  const match = {
+    a: { title: 'A', kind: 'game', igdbId: 10, at: 'x' },
+    b: { title: 'B', kind: 'game', igdbId: 10, at: 'x' },
+    c: { title: 'C', kind: 'game', igdbId: null, at: new Date(now - 86400000).toISOString() },
+    d: { title: 'D', kind: 'dlc' },
+  };
+  assert.deepEqual(epicKeysToMatch(records, { ...match, c: { ...match.c, at: '2020-01-01' }, e: { kind: 'game', title: 'E' } }, now).map((r) => r.key), ['c'], 'an old miss is asked again; DLC never');
+  assert.deepEqual(epicKeysToMatch(records, match, now), [], 'a fresh miss waits');
+  const doc = epicLibraryDoc(records, match, now);
+  assert.deepEqual(doc.games, { 10: { key: 'b', acquired: '2020-01-01' } }, 'one entry per IGDB game, its earliest acquisition');
+  assert.deepEqual([doc.owned, doc.unmatched], [3, 1], 'DLC is not counted');
+
+  // The Library joins Epic: owned, with no play time.
+  const built = buildLibrary({ epicLib: doc, details: { 10: { igdbId: 10, name: 'Ten', at: 'x' } } });
+  assert.deepEqual(built.games, [{ igdbId: 10, name: 'Ten', epic: { acquired: '2020-01-01' } }]);
+  assert.deepEqual(detailIdsToFetch(null, null, {}, now, undefined, doc), [10], 'the import fetches Epic games\' details too');
+
+  // The page: an Epic filter, and the row says Epic library.
+  assert.ok(html.includes('data-card="libplat" data-view="epic"'));
+  assert.ok(html.includes("views: ['all', 'psn', 'steam', 'epic']"));
+  assert.ok(html.includes("epicImport: gameSettings.epicImport !== false"), 'Platforms saves the Epic switch');
+}
+
+// ---- Epic import: sign-in and a run through gamesrefresh ------------------------------
+{
+  const savedFetch = globalThis.fetch;
+  const savedEnv = { ...process.env };
+  process.env.SESSION_SECRET = 'test-secret';
+  process.env.KV_REST_API_URL = 'https://fake-upstash.test';
+  process.env.KV_REST_API_TOKEN = 'tok';
+  process.env.TWITCH_CLIENT_ID = 'cid';
+  process.env.TWITCH_CLIENT_SECRET = 'sec';
+  delete process.env.STEAM_API_KEY; delete process.env.PSN_NPSSO;
+  const good = createToken('test-secret');
+  const kv = new Map();
+  const hash = (k) => { if (!kv.has(k)) kv.set(k, new Map()); return kv.get(k); };
+  const run = ([cmd, key, ...args]) => {
+    switch (cmd) {
+      case 'GET': return kv.has(key) ? kv.get(key) : null;
+      case 'SET': { if (args.includes('NX') && kv.has(key)) return null; kv.set(key, args[0]); return 'OK'; }
+      case 'PTTL': return 60000;
+      case 'DEL': return kv.delete(key) ? 1 : 0;
+      case 'HGETALL': return kv.has(key) ? [...kv.get(key)].flat() : [];
+      case 'HSET': { let n = 0; for (let i = 0; i < args.length; i += 2) { if (!hash(key).has(args[i])) n++; hash(key).set(args[i], args[i + 1]); } return n; }
+      case 'HSETNX': { if (hash(key).has(args[0])) return 0; hash(key).set(args[0], args[1]); return 1; }
+      case 'HDEL': return kv.has(key) && kv.get(key).delete(args[0]) ? 1 : 0;
+      default: throw new Error(`fake redis: ${cmd}`);
+    }
+  };
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    assert.ok(u.startsWith('https://fake-upstash.test'), `only the store goes through global fetch: ${u}`);
+    if (u.includes('/get/')) return new Response(JSON.stringify({ result: run(['GET', decodeURIComponent(u.split('/get/')[1])]) }), { status: 200 });
+    const body = JSON.parse(init.body);
+    if (u.endsWith('/pipeline')) return new Response(JSON.stringify(body.map((c) => ({ result: run(c) }))), { status: 200 });
+    return new Response(JSON.stringify({ result: run(body) }), { status: 200 });
+  };
+  const CODE = 'c0de'.repeat(8);
+  let refreshN = 0; let refreshGood = true; let epicCalls = [];
+  const fake = async (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('/account/api/oauth/token')) {
+      const p = new URLSearchParams(init.body);
+      epicCalls.push(`token:${p.get('grant_type')}`);
+      assert.equal(p.get('token_type'), 'eg1');
+      if (p.get('grant_type') === 'authorization_code' && p.get('code') !== CODE) return new Response(JSON.stringify({ errorCode: 'errors.com.epicgames.account.oauth.authorization_code_not_found' }), { status: 400 });
+      if (p.get('grant_type') === 'refresh_token' && (!refreshGood || p.get('refresh_token') !== `epic-refresh-${refreshN}`)) return new Response(JSON.stringify({ errorCode: 'errors.com.epicgames.account.auth_token.invalid_refresh_token' }), { status: 400 });
+      refreshN++;
+      return new Response(JSON.stringify({ access_token: 'epic-access', refresh_token: `epic-refresh-${refreshN}`, refresh_expires_at: '2027-12-19T00:00:00Z', account_id: 'acct-secret' }), { status: 200 });
+    }
+    if (u.includes('/library/api/public/items')) {
+      epicCalls.push('library');
+      assert.equal(init.headers.Authorization, 'bearer epic-access');
+      const page2 = u.includes('cursor=next');
+      const records = page2
+        ? [{ catalogItemId: 'g2', namespace: 'ns2', acquisitionDate: '2022-02-02T00:00:00Z' }, { catalogItemId: 'dlc', namespace: 'ns1' }]
+        : [{ catalogItemId: 'g1', namespace: 'ns1', acquisitionDate: '2021-01-01T00:00:00Z' }, { catalogItemId: 'app', namespace: 'ns3' }];
+      return new Response(JSON.stringify({ records, responseMetadata: page2 ? {} : { nextCursor: 'next' } }), { status: 200 });
+    }
+    if (u.includes('/bulk/items')) {
+      epicCalls.push('catalog');
+      const all = {
+        g1: { title: 'Deus Ex - Mankind Divided', categories: [{ path: 'games' }, { path: 'applications' }] },
+        g2: { title: 'Nothing Like It™', categories: [{ path: 'games' }, { path: 'applications' }] },
+        dlc: { title: 'A DLC', categories: [{ path: 'addons' }], mainGameItem: { id: 'g1' } },
+        app: { title: 'Some App', categories: [{ path: 'applications' }] },
+      };
+      const ids = new URL(u).searchParams.getAll('id');
+      return new Response(JSON.stringify(Object.fromEntries(ids.map((id) => [id, all[id]]))), { status: 200 });
+    }
+    if (u.startsWith('https://id.twitch.tv/')) return new Response(JSON.stringify({ access_token: 'tw', expires_in: 5000000 }), { status: 200 });
+    if (u.endsWith('/multiquery')) {
+      epicCalls.push('igdb:multiquery');
+      const names = [...init.body.matchAll(/query games "(g\d+)" \{[^]*?search "([^"]*)"/g)];
+      return new Response(JSON.stringify(names.map(([, n, term]) => ({ name: n, result: term === 'Deus Ex - Mankind Divided' ? [{ id: 77, name: 'Deus Ex: Mankind Divided', total_rating_count: 500 }] : [{ id: 78, name: 'Something Else' }] }))), { status: 200 });
+    }
+    if (u.endsWith('/games')) {
+      epicCalls.push('igdb:games');
+      const ids = init.body.match(/where id = \(([^)]*)\)/)[1].split(',').map(Number);
+      return new Response(JSON.stringify(ids.map((id) => ({ id, name: `Game ${id}` }))), { status: 200 });
+    }
+    throw new Error(`unexpected fetch ${u}`);
+  };
+  const res0 = () => ({ code: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } });
+  async function call(body, token = good) {
+    const res = res0();
+    await handler({ method: 'POST', query: {}, body: { resource: 'gamesrefresh', ...body }, headers: token ? { authorization: `Bearer ${token}` } : {} }, res, fake);
+    return res;
+  }
+  try {
+    forgetIgdbToken();
+    kv.set(GAMES_SETTINGS_KEY, JSON.stringify({ steamImport: false, psnImport: false }));
+    // Not signed in: a note, not a failure; nothing else on, so the run says so and nothing goes out.
+    assert.equal((await call({ action: 'status' })).body.epicConnected, false);
+    const notYet = await call({});
+    assert.equal(notYet.code, 409);
+    assert.match(notYet.body.error, /Epic isn't signed in/);
+    assert.deepEqual(epicCalls, []);
+    // Sign-in is login-only, and a bad code is refused before Epic is asked.
+    assert.equal((await call({ action: 'epic-connect', code: CODE }, null)).code, 401);
+    assert.equal((await call({ action: 'epic-connect', code: 'nope' })).code, 400);
+    assert.deepEqual(epicCalls, []);
+    const used = await call({ action: 'epic-connect', code: 'f'.repeat(32) });
+    assert.equal(used.code, 400);
+    assert.match(used.body.error, /already used or has expired/);
+    const ok = await call({ action: 'epic-connect', code: ` ${CODE} ` });
+    assert.equal(ok.code, 200, JSON.stringify(ok.body));
+    assert.deepEqual(ok.body, { epicConnected: true }, 'the answer carries no token');
+    assert.equal(JSON.parse(kv.get(EPIC_TOKEN_KEY)).refreshToken, 'epic-refresh-1');
+    assert.ok(!JSON.stringify(JSON.parse(kv.get(EPIC_TOKEN_KEY))).includes('epic-access'), 'the access token is never stored');
+    assert.equal((await call({ action: 'status' })).body.epicConnected, true);
+
+    // A run: refresh (rotated and saved), two library pages, catalog per namespace, IGDB by name.
+    epicCalls = [];
+    const first = await call({}, 'cron-unset');
+    assert.equal(first.code, 401);
+    const r1 = await call({});
+    assert.equal(r1.code, 200, JSON.stringify(r1.body));
+    assert.equal(JSON.parse(kv.get(EPIC_TOKEN_KEY)).refreshToken, 'epic-refresh-2', 'the rotated refresh token is kept');
+    assert.deepEqual(r1.body.status.epic, { ok: true, owned: 2, matched: 1, waiting: 0 }, 'two games (DLC and the app aren’t), one matched');
+    assert.deepEqual(r1.body.status.steam, { off: true });
+    assert.deepEqual([r1.body.status.added, r1.body.status.moved, r1.body.status.removed], [[], [], []], 'Epic never touches the lists');
+    assert.deepEqual(epicCalls.filter((c) => c === 'catalog').length, 3, 'one bulk read per namespace');
+    const lib = JSON.parse(kv.get(EPIC_LIBRARY_KEY));
+    assert.deepEqual(lib.games, { 77: { key: 'g1', acquired: '2021-01-01T00:00:00Z' } });
+    assert.equal(JSON.parse(hash(EPIC_MATCH_KEY).get('g2')).igdbId, null, 'a miss is remembered');
+    assert.equal(JSON.parse(hash(EPIC_MATCH_KEY).get('app')).kind, 'other');
+    assert.ok(hash(LIBRARY_DETAILS_KEY).has('77'), 'the Library gets its details');
+    // The public Library shows it.
+    const pub = res0();
+    await handler({ method: 'GET', query: { resource: 'gameslibrary' }, body: {}, headers: {} }, pub);
+    assert.deepEqual(pub.body.games.map((g) => [g.igdbId, g.epic]), [[77, { acquired: '2021-01-01T00:00:00Z' }]]);
+
+    // A second run reads nothing it already knows from the catalog or IGDB.
+    epicCalls = [];
+    const r2 = await call({});
+    assert.equal(r2.code, 200);
+    assert.deepEqual(epicCalls, ['token:refresh_token', 'library', 'library'], 'no catalog, no IGDB');
+
+    // Epic refuses the refresh: that source fails, the status says to sign in again, the Library keeps its games.
+    refreshGood = false;
+    const r3 = await call({});
+    assert.equal(r3.code, 503);
+    assert.match(r3.body.error, /paste a fresh code/);
+    assert.ok(kv.get(EPIC_LIBRARY_KEY), 'the Library keeps Epic’s games');
+    refreshGood = true;
+
+    // Nothing that signs in ever reaches an answer or (beyond the refresh token) the store.
+    const everything = JSON.stringify([...kv].filter(([k]) => k !== EPIC_TOKEN_KEY)) + JSON.stringify([ok.body, r1.body, r2.body, r3.body]);
+    for (const secret of [CODE, 'epic-access', 'epic-refresh', 'acct-secret']) assert.ok(!everything.includes(secret), `${secret} is never stored or sent back`);
+
+    // Switched off: Epic isn't called. Sign out forgets the token.
+    kv.set(GAMES_SETTINGS_KEY, JSON.stringify({ steamImport: false, psnImport: false, epicImport: false }));
+    epicCalls = [];
+    assert.match((await call({})).body.skipped, /all switched off/);
+    assert.deepEqual(epicCalls, []);
+    assert.deepEqual((await call({ action: 'epic-disconnect' })).body, { epicConnected: false });
+    assert.equal((await call({ action: 'status' })).body.epicConnected, false);
+  } finally {
+    forgetIgdbToken();
+    globalThis.fetch = savedFetch;
+    for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
+    Object.assign(process.env, savedEnv);
+  }
 }
 
 // Every inline script in the page compiles (the vm picks above only see a few

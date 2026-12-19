@@ -1,6 +1,8 @@
 // myGames' Library card: every game in the imported libraries (Steam's owned
 // games and PlayStation's played ones, as steamimport.mjs and psnimport.mjs
-// keep them in games:steam:library and games:psn:library), with IGDB's details
+// keep them in games:steam:library and games:psn:library, and Epic's owned
+// games from epicimport.mjs's games:epic:library, which carry no play time,
+// only when each was acquired), with IGDB's details
 // so the page can sort by release date and rating.
 //
 // Those libraries hold only IGDB ids and play time, so the details (name,
@@ -20,8 +22,9 @@ const DAY_MS = 86400000;
 const libIds = (lib) => (lib && lib.games && typeof lib.games === 'object' ? Object.keys(lib.games).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0) : []);
 
 // The ids whose details to (re)fetch: missing first, then the stalest.
-export function detailIdsToFetch(steamLib, psnLib, details, now = Date.now(), max = DETAILS_PER_RUN) {
-  const ids = [...new Set([...libIds(steamLib), ...libIds(psnLib)])];
+// epicLib is last so callers from before Epic still read.
+export function detailIdsToFetch(steamLib, psnLib, details, now = Date.now(), max = DETAILS_PER_RUN, epicLib = null) {
+  const ids = [...new Set([...libIds(steamLib), ...libIds(psnLib), ...libIds(epicLib)])];
   const staleBefore = now - DETAILS_MAX_AGE_DAYS * DAY_MS;
   const missing = ids.filter((id) => !details[String(id)]);
   const stale = ids
@@ -43,8 +46,8 @@ const play = (lib, id) => {
 
 // The card's rows: one per game in either library that has details, with each
 // platform's play time, the manager's own rating and which list it is on.
-export function buildLibrary({ steamLib, psnLib, details, ratings, list }) {
-  const ids = [...new Set([...libIds(steamLib), ...libIds(psnLib)])];
+export function buildLibrary({ steamLib, psnLib, epicLib, details, ratings, list }) {
+  const ids = [...new Set([...libIds(steamLib), ...libIds(psnLib), ...libIds(epicLib)])];
   const games = [];
   let missing = 0;
   for (const id of ids) {
@@ -55,6 +58,8 @@ export function buildLibrary({ steamLib, psnLib, details, ratings, list }) {
     const psn = play(psnLib, id);
     if (steam) g.steam = steam;
     if (psn) g.psn = psn;
+    const ep = epicLib && epicLib.games && epicLib.games[String(id)];
+    if (ep && typeof ep === 'object') g.epic = { acquired: typeof ep.acquired === 'string' ? ep.acquired : null };
     const r = ratings && ratings[String(id)] && ratings[String(id)].rating;
     if (Number.isInteger(r) && r >= 1 && r <= 10) g.myRating = r;
     const e = list && list[String(id)];

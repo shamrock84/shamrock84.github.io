@@ -75,6 +75,22 @@
 //       (Football Manager editors, a soundtrack, PTR/beta builds, "– Game of
 //       the Year Edition"). RUN 3 reads IGDB's uid for name matches to see
 //       what it is.
+//   RUN 3 (2026-12-19, a fresh code; no play-time sweep): as RUN 2.
+//     - IGDB source 26's uid is none of Epic's ids we hold. For 6 name
+//       matches it is a 32-hex id (or an older dashed UUID), per store page,
+//       url store.epicgames.com/en-US/p/<slug>[-<6 hex>]: Epic's STORE
+//       offer/page id, which the library and catalog never give. Some games
+//       have two entries (old www.epicgames.com/store/p/… and new). So an
+//       Epic import matches BY NAME, never by id.
+//     - Most of RUN 2's 40 misses are punctuation, not missing games: "Deus
+//       Ex - Mankind Divided", "Tandem A Tale of Shadows", "Ghostwire Tokyo",
+//       "Bramble The Mountain King", "Deceive Inc" (IGDB has colons and
+//       periods); the rest are tools and builds (Football Manager editors,
+//       a soundtrack, PTR, beta, "Public Testing") and edition names ("– Game
+//       of the Year Edition", "Standard Edition", "Ecto Edition"). Compare
+//       names with punctuation dropped, strip edition words, skip tools; for
+//       several matches (Fortnite, GRIME, LOVE) prefer the one IGDB lists on
+//       the Epic store (source 26), then the most rated.
 
 const OAUTH = 'https://account-public-service-prod03.ol.epicgames.com/account/api/oauth/token';
 const LIBRARY = 'https://library-service.live.use1a.on.epicgames.com/library/api/public';
