@@ -2080,8 +2080,10 @@
 	}
 	// A Library row's buttons (logged in): ▶ puts the game on Playing, ✓ on
 	// Finished, dated the last time it was played (now if never), so "Beaten
-	// this year" counts it in the year it was really finished. Each hides when
-	// the game is already there; either one adds a game that's on no list.
+	// this year" counts it in the year it was really finished, and × on Did
+	// not finish (dated now; it never takes a game off the lists, unlike the
+	// × on a list row). Each hides when the game is already there; any one
+	// adds a game that's on no list.
 	function libraryActions(g, on) {
 		if (!isLoggedIn() || !games) return [];
 		const busy = listBusy.has(g.igdbId);
@@ -2098,6 +2100,7 @@
 			btn('✓', last ? `Move to Finished, finished ${shortDay(last * 1000)}` : 'Move to Finished', `Finished ${g.name}`,
 				() => setListed(g, 'beaten', last ? new Date(last * 1000).toISOString() : null));
 		}
+		if (!on || on.status !== 'dropped') btn('×', 'Move to Did not finish', `Did not finish ${g.name}`, () => setListed(g, 'dropped'));
 		return out;
 	}
 	function renderLibrary() {
