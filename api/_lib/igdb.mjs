@@ -161,6 +161,8 @@ export function gameHit(g) {
     // For ranking and the probe; the page shows neither.
     gameType: g.game_type && typeof g.game_type.type === 'string' ? g.game_type.type : null,
     ratingCount: Number.isFinite(g.total_rating_count) ? g.total_rating_count : 0,
+    // IGDB's 0–100 (critics and players together), whole; the Library's Top rated.
+    rating: Number.isFinite(g.total_rating) ? Math.round(g.total_rating) : null,
   };
 }
 
@@ -265,7 +267,7 @@ export async function gamesByIds(cfg, igdbIds, fetchImpl = fetch) {
   const out = [];
   for (let i = 0; i < ids.length; i += CHUNK) {
     const chunk = ids.slice(i, i + CHUNK);
-    const rows = await igdbPost(cfg, IGDB_GAMES_URL, `fields name, slug, url, first_release_date, cover.image_id, platforms.abbreviation, platforms.name, total_rating_count, game_type.type; where id = (${chunk.join(',')}); limit ${CHUNK};`, fetchImpl);
+    const rows = await igdbPost(cfg, IGDB_GAMES_URL, `fields name, slug, url, first_release_date, cover.image_id, platforms.abbreviation, platforms.name, total_rating, total_rating_count, game_type.type; where id = (${chunk.join(',')}); limit ${CHUNK};`, fetchImpl);
     out.push(...rows.map(gameHit).filter(Boolean));
   }
   return out;

@@ -26,7 +26,7 @@
 // Matches are kept in games:steam:match (appid → { igdbId | null, at }), so
 // a run only asks IGDB about app ids it hasn't seen; a miss is retried after
 // NO_MATCH_RETRY_DAYS. Play time for the whole library is kept in
-// games:steam:library (for the page and the History card), and each run's
+// games:steam:library (for the page and the Library card), and each run's
 // outcome in games:steam:status (the Admin tab's line).
 //
 // An empty library is an error, never "you own nothing": RUN 1 showed that a

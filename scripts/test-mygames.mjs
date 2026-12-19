@@ -30,6 +30,7 @@ import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, defaultSettings, readSettings, va
 import { anticipatedQuery, anticipatedGames, popularGames, popularEnough, DISCOVER_SHOW, POPULAR_TYPE, EROTIC_THEME, igdbQuery } from '../api/_lib/igdb.mjs';
 import { PSN_MATCH_KEY, PSN_LIBRARY_KEY, PSN_STORE_SOURCE, NAME_LOOKUPS_PER_RUN, durationMinutes, groupTitles, cleanName, keysToMatch, psnMatches, psnPlays, psnLibraryDoc, withPsnPlay } from '../api/_lib/psnimport.mjs';
 import { planImport, playingIds } from '../api/_lib/steamimport.mjs';
+import { LIBRARY_DETAILS_KEY, DETAILS_MAX_AGE_DAYS, detailIdsToFetch, detailEntry, buildLibrary } from '../api/_lib/gameslibrary.mjs';
 import { DISCOVER_CACHE_KEY, DISCOVER_IGNORED_KEY, DISCOVER_MAX_AGE_MS, discoverKey, discoverFresh, buildDiscover, ignoredIds, validateDiscoverWrite } from '../api/_lib/gamesdiscover.mjs';
 
 const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
@@ -139,8 +140,9 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
 // ---- IGDB search: one hit, trimmed ----------------------------------------------
 {
   const hit = gameHit({ id: 119133, name: 'Elden Ring', url: 'https://www.igdb.com/games/elden-ring', first_release_date: 1645747200, cover: { id: 1, image_id: 'co4jni' }, platforms: [{ abbreviation: 'PS5' }, { abbreviation: 'PC' }, { name: 'Xbox Series X|S' }, { abbreviation: 'PS5' }], total_rating_count: 999 });
-  assert.deepEqual(hit, { igdbId: 119133, name: 'Elden Ring', released: '2022-02-25', year: 2022, cover: 'https://images.igdb.com/igdb/image/upload/t_cover_big/co4jni.jpg', platforms: ['PS5', 'PC', 'Xbox Series X|S'], url: 'https://www.igdb.com/games/elden-ring', gameType: null, ratingCount: 999 });
-  assert.deepEqual(gameHit({ id: 7, name: 'Unannounced' }), { igdbId: 7, name: 'Unannounced', released: null, year: null, cover: null, platforms: [], url: null, gameType: null, ratingCount: 0 }, 'no date, cover or platforms');
+  assert.deepEqual(hit, { igdbId: 119133, name: 'Elden Ring', released: '2022-02-25', year: 2022, cover: 'https://images.igdb.com/igdb/image/upload/t_cover_big/co4jni.jpg', platforms: ['PS5', 'PC', 'Xbox Series X|S'], url: 'https://www.igdb.com/games/elden-ring', gameType: null, ratingCount: 999, rating: null });
+  assert.equal(gameHit({ id: 1, name: 'X', total_rating: 91.6 }).rating, 92, "IGDB's rating, whole");
+  assert.deepEqual(gameHit({ id: 7, name: 'Unannounced' }), { igdbId: 7, name: 'Unannounced', released: null, year: null, cover: null, platforms: [], url: null, gameType: null, ratingCount: 0, rating: null }, 'no date, cover or platforms');
   assert.equal(gameHit({ id: 7, name: 'X', game_type: { id: 1, type: 'DLC' } }).gameType, 'DLC');
   assert.equal(gameHit({ id: 7, name: 'X', cover: { image_id: '../evil' } }).cover, null, 'an odd image id builds no URL');
   assert.equal(gameHit({ id: 7, name: 'X', url: 'javascript:alert(1)' }).url, null, 'only igdb.com links');
@@ -906,6 +908,29 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.ok(!('psnKey' in listEntry({ igdbId: 9, source: 'psn', psnKey: '22', status: 'playing' }, { status: 'beaten', game: { igdbId: 9, name: 'N' } })), 'a hand change makes it the manager’s');
 }
 
+// ---- Library: the server's parts (api/_lib/gameslibrary.mjs) --------------------------
+{
+  const now = Date.parse('2026-12-19T00:00:00Z');
+  const steamLib = { games: { 1: { minutes: 60, lastPlayed: 100 }, 2: { minutes: 0, lastPlayed: null } } };
+  const psnLib = { games: { 2: { minutes: 600, lastPlayed: 300 }, 3: { minutes: 30, lastPlayed: 200 } } };
+  const fresh = new Date(now - 86400000).toISOString();
+  const old = new Date(now - (DETAILS_MAX_AGE_DAYS + 5) * 86400000).toISOString();
+  const older = new Date(now - (DETAILS_MAX_AGE_DAYS + 9) * 86400000).toISOString();
+  const details = { 1: { name: 'One', at: old }, 2: { name: 'Two', at: fresh }, 9: { name: 'Gone', at: older }, 4: { name: 'Four', at: older } };
+  assert.deepEqual(detailIdsToFetch(steamLib, psnLib, details, now), [3, 1], 'missing first, then stale; only games in a library');
+  assert.deepEqual(detailIdsToFetch(steamLib, psnLib, details, now, 1), [3], 'capped a run');
+  assert.deepEqual(detailIdsToFetch(null, undefined, {}, now), []);
+  assert.deepEqual(detailEntry({ igdbId: 5, name: 'N', released: '2020-01-02', year: 2020, cover: null, url: null, platforms: ['PC'], rating: 88, ratingCount: 12, gameType: 'x' }, new Date(now)),
+    { igdbId: 5, name: 'N', released: '2020-01-02', year: 2020, cover: null, url: null, platforms: ['PC'], rating: 88, ratingCount: 12, at: new Date(now).toISOString() }, 'search-only fields dropped');
+  const full = { 1: { igdbId: 1, name: 'One', rating: 90, at: 'x' }, 2: { igdbId: 2, name: 'Two', rating: null, at: 'x' } };
+  const built = buildLibrary({ steamLib, psnLib, details: full, ratings: { 2: { rating: 8 }, 1: { rating: 99 } }, list: { 2: { status: 'beaten' } } });
+  assert.equal(built.missing, 1, 'game 3 has no details yet');
+  assert.deepEqual(built.games, [
+    { igdbId: 1, name: 'One', rating: 90, steam: { minutes: 60, lastPlayed: 100 } },
+    { igdbId: 2, name: 'Two', rating: null, steam: { minutes: 0, lastPlayed: null }, psn: { minutes: 600, lastPlayed: 300 }, myRating: 8, status: 'beaten' },
+  ], 'each platform’s time, my rating (a bad one dropped), its list');
+}
+
 // ---- PlayStation import: the endpoint, against fake Upstash, Sony, Steam and IGDB ------
 {
   const savedEnv = { ...process.env };
@@ -1006,6 +1031,20 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     assert.deepEqual(Object.keys(JSON.parse(kv.get(PSN_LIBRARY_KEY)).games).sort(), ['5000', '5002']);
     const pub = await (async () => { const res = { code: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } }; await handler({ method: 'GET', query: { resource: 'gameslist' }, body: {}, headers: {} }, res); return res; })();
     assert.deepEqual(pub.body.games.find((x) => x.igdbId === 5000).psn, { minutes: 600, lastPlayed: nowSec - 2 * 86400 }, 'and so does the public read');
+    // The import filled the Library's details, and the public Library reads them (no IGDB call).
+    assert.deepEqual(Object.keys(hget(LIBRARY_DETAILS_KEY)).sort(), ['5000', '5002', '7000']);
+    assert.deepEqual(first.body.status.library, { fetched: 3 });
+    const libCall = async () => { const res = { code: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } }; await handler({ method: 'GET', query: { resource: 'gameslibrary' }, body: {}, headers: {} }, res, async () => { throw new Error('the Library never calls out'); }); return res; };
+    const lib = await libCall();
+    assert.equal(lib.code, 200, JSON.stringify(lib.body));
+    assert.equal(lib.body.missing, 0);
+    const byIdL = Object.fromEntries(lib.body.games.map((x) => [x.igdbId, x]));
+    assert.deepEqual(Object.keys(byIdL).sort(), ['5000', '5002', '7000'], 'both libraries');
+    assert.equal(byIdL[5000].name, 'Game 5000');
+    assert.deepEqual(byIdL[5000].psn, { minutes: 600, lastPlayed: nowSec - 2 * 86400 });
+    assert.equal(byIdL[7000].steam.minutes, 60);
+    assert.equal(byIdL[5000].status, 'playing', 'which list it is on');
+    assert.ok(!('at' in byIdL[5000]), 'the cache stamp stays on the server');
 
     // An expired NPSSO: PlayStation is frozen (its entry stays), Steam still runs, and the status says what to do.
     npssoGood = false;
@@ -1470,6 +1509,35 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.ok(html.includes("discover: { key: 'mygames.discoverView'"), 'Discover keeps the view it remembered');
   assert.ok(html.includes("writeList(g.igdbId, { action: 'rate', igdbId: g.igdbId, rating: value }"), 'a rating goes through the list write (one at a time per game)');
   assert.ok(/const RATE_HOME = \{ review: [^}]*playing: [^}]*dropped: [^}]*\};/.test(html) && !/const RATE_HOME = \{[^}]*want:/.test(html), 'Want to play has no stars, as myTV’s Want to watch');
+}
+
+// ---- Library: the page's sorting and filtering, run in a vm ----------------------------
+{
+  const { runInNewContext } = await import('node:vm');
+  const pick = (name) => { const m = html.match(new RegExp(`\\t(function ${name}\\([\\s\\S]*?\\n\\t\\})`)); assert.ok(m, name); return m[1]; };
+  const ctx = {};
+  const helpers = html.match(/\t(const minutesOf = [^\n]*\n\tconst lastPlayOf = [^\n]*)/)[1];
+  runInNewContext(`${helpers}\n${pick('libraryRows')}\n${pick('libraryFiltered')}\nthis.libraryRows = libraryRows; this.libraryFiltered = libraryFiltered;`, ctx);
+  const rows = [
+    { igdbId: 1, name: 'Bravo', released: '2020-05-01', rating: 80, ratingCount: 10, steam: { minutes: 600, lastPlayed: 100 } },
+    { igdbId: 2, name: 'Alpha', released: '2023-01-01', rating: 95, ratingCount: 5, psn: { minutes: 60, lastPlayed: 300 } },
+    { igdbId: 3, name: 'Charlie', released: null, rating: null, steam: { minutes: 0, lastPlayed: null } },
+    { igdbId: 4, name: 'Pokémon', released: '2021-01-01', rating: 95, ratingCount: 50, steam: { minutes: 30, lastPlayed: 50 }, psn: { minutes: 30, lastPlayed: 200 } },
+  ];
+  const ids = (r) => JSON.stringify(r.map((g) => g.igdbId));
+  assert.equal(ids(ctx.libraryRows(rows, 'recent', false)), '[2,4,1,3]', 'latest play on either platform; never played last');
+  assert.equal(ids(ctx.libraryRows(rows, 'recent', true)), '[1,4,2,3]', 'reversed, never played still last');
+  assert.equal(ids(ctx.libraryRows(rows, 'played', false)), '[1,2,4,3]', 'hours on both platforms added');
+  assert.equal(ids(ctx.libraryRows(rows, 'released', false)), '[2,4,1,3]', 'newest first; no date last');
+  assert.equal(ids(ctx.libraryRows(rows, 'rated', false)), '[4,2,1,3]', "IGDB's rating, more ratings first on a tie; unrated last");
+  assert.equal(ids(ctx.libraryRows(rows, 'name', false)), '[2,1,3,4]');
+  assert.equal(ids(ctx.libraryRows(rows, 'name', true)), '[4,3,1,2]');
+  assert.equal(ids(ctx.libraryFiltered(rows, 'psn', false, '')), '[2,4]');
+  assert.equal(ids(ctx.libraryFiltered(rows, 'steam', true, '')), '[1,4]', 'Played only drops the never-played');
+  assert.equal(ids(ctx.libraryFiltered(rows, 'all', false, ' pokemon ')), '[4]', 'case and accents ignored');
+  for (const id of ['library-list', 'library-pager', 'library-note', 'library-filter', 'library-played']) assert.ok(html.includes(`id="${id}"`), id);
+  assert.ok(!html.includes('h-history'), 'History is gone');
+  assert.ok(/loadLibrary\(\); \/\/ the import fills the Library's details/.test(html), 'an import reloads the Library');
 }
 
 // Every inline script in the page compiles (the vm picks above only see a few
