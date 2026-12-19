@@ -327,6 +327,20 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.ok(validateListWrite({ action: 'remove', igdbId: '9' }).error);
   assert.ok(validateListWrite({ action: 'clear' }).error);
   assert.ok(validateListWrite(undefined).error);
+  // A past finish (the Library's ✓): Beaten only, a real past time.
+  assert.equal(validateListWrite({ action: 'set', status: 'beaten', game: hit, since: '2025-10-25T18:00:00Z' }).value.since, '2025-10-25T18:00:00.000Z');
+  assert.ok(!('since' in validateListWrite({ action: 'set', status: 'beaten', game: hit }).value), 'no since: none stored');
+  assert.ok(validateListWrite({ action: 'set', status: 'playing', game: hit, since: '2025-10-25T18:00:00Z' }).error, 'only Beaten takes a since');
+  assert.ok(validateListWrite({ action: 'set', status: 'beaten', game: hit, since: new Date(Date.now() + 86400000).toISOString() }).error, 'never in the future');
+  assert.ok(validateListWrite({ action: 'set', status: 'beaten', game: hit, since: 'yesterday' }).error);
+  assert.ok(validateListWrite({ action: 'set', status: 'beaten', game: hit, since: '1980-01-01T00:00:00Z' }).error);
+  {
+    const now = new Date('2026-12-19T12:00:00Z');
+    const e = listEntry({ ...hit, status: 'playing', added: '2026-01-01T00:00:00.000Z', since: '2026-02-01T00:00:00.000Z' }, { status: 'beaten', game: hit, since: '2025-10-25T18:00:00.000Z' }, now);
+    assert.equal(e.since, '2025-10-25T18:00:00.000Z', 'the sent finish is the date');
+    assert.equal(e.added, '2026-01-01T00:00:00.000Z', 'added kept');
+    assert.equal(listEntry(null, { status: 'beaten', game: hit }, now).since, now.toISOString(), 'none sent: now');
+  }
 
   // added is kept through moves; since is when the status was taken, and a repeat keeps it.
   const t1 = new Date('2026-12-01T10:00:00Z'); const t2 = new Date('2026-12-05T10:00:00Z'); const t3 = new Date('2026-12-09T10:00:00Z');
@@ -1222,6 +1236,32 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.deepEqual(buttonsFor('playing'), ['Beaten', 'Drop', '×']);
   assert.deepEqual(buttonsFor('beaten'), ['Play again', '×'], 'a wrong tap is one tap to undo');
   assert.deepEqual(buttonsFor('dropped'), ['Resume', '×']);
+  // The Library's ▶ and ✓: hidden where the game already is; ✓ sends the last play.
+  {
+    const lib = html.match(/\t(function libraryActions\([\s\S]*?\n\t\})/)[1];
+    const run = (g, on, logged = true) => {
+      const made = [];
+      const c = { isLoggedIn: () => logged, games: [], listBusy: new Set(), shortDay: () => 'Oct 25',
+        lastPlayOf: (x) => Math.max(0, (x.steam && x.steam.lastPlayed) || 0, (x.psn && x.psn.lastPlayed) || 0),
+        el: (tag, a) => { const b = { text: a.text, title: a.title, addEventListener(_, f) { b.click = f; } }; made.push(b); return b; },
+        setListed: (...a) => { c.sent = a; } };
+      runInNewContext(`${lib}\nthis.out = libraryActions(${JSON.stringify(g)}, ${JSON.stringify(on)});`, c);
+      return { made, c };
+    };
+    const g = { igdbId: 5, name: 'X', steam: { lastPlayed: 1700000000 }, psn: { lastPlayed: 1761400000 } };
+    let r = run(g, null);
+    assert.deepEqual(r.made.map((b) => b.text), ['▶\uFE0E', '✓'], 'on no list: both');
+    r.made[1].click();
+    assert.deepEqual(r.c.sent.slice(1), ['beaten', new Date(1761400000 * 1000).toISOString()], 'finished at the later last play');
+    r.made[0].click();
+    assert.deepEqual(r.c.sent.slice(1), ['playing']);
+    assert.deepEqual(run(g, { status: 'playing' }).made.map((b) => b.text), ['✓'], 'already Playing: only ✓');
+    assert.deepEqual(run(g, { status: 'beaten' }).made.map((b) => b.text), ['▶\uFE0E'], 'already Finished: only ▶');
+    r = run({ igdbId: 6, name: 'Y' }, null);
+    r.made[1].click();
+    assert.equal(r.c.sent[2], null, 'never played: no since, so now');
+    assert.equal(run(g, null, false).made.length, 0, 'logged out: none');
+  }
   for (const id of ['beaten-list', 'dropped-list', 'stat-beaten', 'stat-beaten-year']) assert.ok(html.includes(`id="${id}"`), id);
   assert.ok(html.includes("g.status === 'beaten' && Date.parse(g.since) && ctYear(new Date(Date.parse(g.since))) === thisYear"), 'Beaten this year counts by the Central year it was beaten');
   assert.ok(!html.includes('Show all'), 'no Show all: myTV’s pager and strips instead');
