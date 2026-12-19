@@ -59,6 +59,22 @@
 //     - IGDB: source 26 "Epic Games Store", 11,371 entries; uid is 32 hex
 //       characters (like Epic's ids), url store.epicgames.com/en-US/p/<slug>.
 //       Which Epic id it is: RUN 2, now that games get through.
+//   RUN 2 (2026-12-19, a fresh code): tokens, library and catalog as RUN 1.
+//     - 383 base games once `applications` no longer excludes them (category
+//       sets: applications+games 291, +public 87; addons 20).
+//     - Play time: /all again 200 and empty; playtime/account/<id> is 405
+//       (not a GET); per artifact (…/artifact/<appName>) answers 200 with
+//       totalTime 0 for the 8 most recently acquired, likely never played.
+//       The manager plays through the Heroic launcher, not Epic's, so Epic
+//       has no time to give: an Epic import is the library alone (Heroic
+//       keeps its play time on the manager's own computer).
+//     - IGDB source 26: NO Epic id we hold matches its uid (catalogItemId,
+//       namespace, appName, productId all 0 hits); the catalog has no store
+//       slug. By exact name on PC: one game for 200 of 250, several for 10
+//       (Fortnite, GRIME, LOVE…), none for 40, mostly tools and editions
+//       (Football Manager editors, a soundtrack, PTR/beta builds, "– Game of
+//       the Year Edition"). RUN 3 reads IGDB's uid for name matches to see
+//       what it is.
 
 const OAUTH = 'https://account-public-service-prod03.ol.epicgames.com/account/api/oauth/token';
 const LIBRARY = 'https://library-service.live.use1a.on.epicgames.com/library/api/public';
@@ -163,17 +179,9 @@ async function playtime(at, accountId, records, items) {
   console.log(`\n== playtime (all): HTTP ${r.status}, ${rows.length} rows${r.limits ? `; ${r.limits}` : ''}`);
   if (r.status !== 200) { console.log(`   body: ${JSON.stringify(r.body).slice(0, 500).replaceAll(accountId, '<account>')}`); return rows; }
   if (!rows.length) {
-    // RUN 1: /all came back empty. Try one game at a time, and the account
-    // path alone, for a few library entries (most recently acquired first).
     console.log(`   body: ${JSON.stringify(r.body).slice(0, 300).replaceAll(accountId, '<account>')}`);
-    const r2 = await get(`${LIBRARY}/playtime/account/${accountId}`, at);
-    console.log(`   playtime/account/<id>: HTTP ${r2.status} ${JSON.stringify(r2.body).slice(0, 300).replaceAll(accountId, '<account>')}`);
-    const picks = [...records].sort((a, b) => String(b.acquisitionDate || '').localeCompare(String(a.acquisitionDate || ''))).slice(0, 8);
-    for (const x of picks) {
-      const r3 = await get(`${LIBRARY}/playtime/account/${accountId}/artifact/${encodeURIComponent(x.appName)}`, at);
-      const it = items.get(x.catalogItemId);
-      console.log(`   artifact ${x.appName} (${it ? it.title : '?'}): HTTP ${r3.status} ${JSON.stringify(r3.body).slice(0, 200).replaceAll(accountId, '<account>')}`);
-    }
+    // No per-game sweep: the manager plays Epic games through the Heroic
+    // launcher, not Epic's, so Epic records no time for them (RUN 2).
     return rows;
   }
   console.log(`   fields on a row: ${[...new Set(rows.flatMap((x) => Object.keys(x)))].join(', ')}`);
@@ -263,10 +271,21 @@ async function igdbMatching(records, items, plays) {
     const byName = { one: [], several: [], none: [] };
     for (const g of rest.slice(0, 250)) {
       const name = String(g.title).replace(/[™®©]/g, '').replace(/\s+/g, ' ').trim();
-      const rows = await igdb('games', `fields name, first_release_date; where name ~ ${quote(name)} & platforms = (6); limit 5;`);
+      const rows = await igdb('games', `fields id, name, first_release_date; where name ~ ${quote(name)} & platforms = (6); limit 5;`);
       byName[rows.length === 1 ? 'one' : rows.length ? 'several' : 'none'].push({ g, name, rows });
     }
     console.log(`   by exact name on PC (${Math.min(rest.length, 250)} tried): one ${byName.one.length}, several ${byName.several.length}, none ${byName.none.length}`);
+    // RUN 2: no id of ours matched source 26's uid. For a few name matches,
+    // IGDB's own Epic entry next to the ids we hold (Epic's public catalog
+    // ids, not the account's), to see what its uid is.
+    const look = byName.one.slice(0, 6);
+    if (look.length) {
+      const rows = await igdb('external_games', `fields game, uid, url, name; where external_game_source = (${srcIds}) & game = (${look.map((x) => x.rows[0].id).join(',')}); limit 50;`);
+      for (const x of look) {
+        const mine = rows.filter((r) => r.game === x.rows[0].id);
+        console.log(`   ${x.g.title}: ours namespace ${x.g.namespace}, catalogItemId ${x.g.catalogItemId}, productId ${x.g.productId}, appName ${x.g.appName}; IGDB ${mine.length ? mine.map((r) => `uid ${r.uid} url ${r.url}`).join(' | ') : 'has no Epic entry'}`);
+      }
+    }
     console.log(`   several, e.g.: ${byName.several.slice(0, 8).map((x) => `${x.name} → ${x.rows.map((r) => `${r.name} (${r.first_release_date ? new Date(r.first_release_date * 1000).getUTCFullYear() : '?'})`).join(' / ')}`).join('; ') || 'none'}`);
     console.log(`   no match: ${byName.none.slice(0, FULL ? 80 : 30).map((x) => x.g.title).join('; ') || 'none'}`);
 
