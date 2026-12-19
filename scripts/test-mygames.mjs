@@ -1234,10 +1234,10 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     runInNewContext(`${la}\nlistActions({ igdbId: 1, name: 'X', status: '${status}' });`, c);
     return made;
   };
-  assert.deepEqual(buttonsFor('want'), ['Start', '×']);
+  assert.deepEqual(buttonsFor('want'), ['Start', '−']);
   assert.deepEqual(buttonsFor('playing'), ['✓', '×'], 'Playing: ✓ and × move it, no remove');
-  assert.deepEqual(buttonsFor('beaten'), ['Play again', '×'], 'a wrong tap is one tap to undo');
-  assert.deepEqual(buttonsFor('dropped'), ['↺', '×'], 'Did not finish: ↺ and the remove ×');
+  assert.deepEqual(buttonsFor('beaten'), ['Play again', '−'], 'a wrong tap is one tap to undo');
+  assert.deepEqual(buttonsFor('dropped'), ['↺', '−'], 'Did not finish: ↺ and the remove −');
   // On a tile: Wishlist's × takes it off; Finished's × moves it to Did not finish at the last play.
   {
     const tile = (g) => {

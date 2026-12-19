@@ -1726,13 +1726,14 @@
 	//   Playing: ✓ (to Finished) and × (to Did not finish), the Library's
 	//   round buttons, each dated the last time it was played (now if never);
 	//   no × that takes it off the lists.
-	//   Did not finish: ↺ (Resume, back to Playing) and the page's only ×
-	//   that takes a game off every list, behind a confirm, since the imports
+	//   Did not finish: ↺ (Resume, back to Playing) and − (take it off every
+	//   list), behind a confirm, since the imports
 	//   then never add it back (games:dismissed).
 	//   Wishlist: Start. Finished: Play again. (Each back to Playing, so a
 	//   wrong tap is one tap to undo.)
 	// On a tile (`onTile`), myTV's small round buttons: a Wishlist tile has ▶
-	// (Start) and × (take it off); a Finished tile has ↺ (Play again) and ×,
+	// (Start) and − (take it off; − always removes, as Discover's − hides,
+	// and × always means Did not finish); a Finished tile has ↺ (Play again) and ×,
 	// which moves it to Did not finish, dated the last time it was played (as
 	// the Library's ×), and never takes it off the lists.
 	function listActions(g, onTile) {
@@ -1747,7 +1748,7 @@
 			const last = Math.max(0, (g.steam && g.steam.lastPlayed) || 0, (g.psn && g.psn.lastPlayed) || 0);
 			const x = drop
 				? el('button', { type: 'button', class: 'tile-btn ignore', text: '×', title: 'Move to Did not finish', 'aria-label': `Did not finish ${g.name}` })
-				: el('button', { type: 'button', class: 'tile-btn ignore', text: '×', title: `Take off ${LIST_LABEL[g.status]}`, 'aria-label': `Take ${g.name} off ${LIST_LABEL[g.status]}` });
+				: el('button', { type: 'button', class: 'tile-btn ignore', text: '−', title: `Take off ${LIST_LABEL[g.status]}`, 'aria-label': `Take ${g.name} off ${LIST_LABEL[g.status]}` });
 			again.disabled = busy; x.disabled = busy;
 			again.addEventListener('click', () => setListed(g, 'playing'));
 			x.addEventListener('click', () => (drop ? setListed(g, 'dropped', last ? new Date(last * 1000).toISOString() : null) : removeListed(g)));
@@ -1765,7 +1766,7 @@
 		}
 		if (g.status === 'dropped') {
 			const resume = el('button', { type: 'button', class: 'tile-btn', text: '↺', title: 'Resume: back to Playing', 'aria-label': `Resume ${g.name}` });
-			const x = el('button', { type: 'button', class: 'tile-btn ignore', text: '×', title: 'Permanently remove from all lists', 'aria-label': `Permanently remove ${g.name} from all lists` });
+			const x = el('button', { type: 'button', class: 'tile-btn ignore', text: '−', title: 'Permanently remove from all lists', 'aria-label': `Permanently remove ${g.name} from all lists` });
 			resume.disabled = busy; x.disabled = busy;
 			resume.addEventListener('click', () => setListed(g, 'playing'));
 			x.addEventListener('click', () => { if (window.confirm(`Permanently remove ${g.name} from all lists?`)) removeListed(g); });
@@ -1773,7 +1774,7 @@
 		}
 		if (g.status === 'want') out.push(gameBtn('Start', () => setListed(g, 'playing'), busy, 'Move to Playing'));
 		if (g.status === 'beaten') out.push(gameBtn('Play again', () => setListed(g, 'playing'), busy, 'Move back to Playing'));
-		const x = el('button', { type: 'button', class: 'game-remove', text: '×', title: `Take off ${LIST_LABEL[g.status]}`, 'aria-label': `Take ${g.name} off ${LIST_LABEL[g.status]}` });
+		const x = el('button', { type: 'button', class: 'game-remove', text: '−', title: `Take off ${LIST_LABEL[g.status]}`, 'aria-label': `Take ${g.name} off ${LIST_LABEL[g.status]}` });
 		x.disabled = busy;
 		x.addEventListener('click', () => removeListed(g));
 		out.push(x);
