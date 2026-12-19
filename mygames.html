@@ -2250,7 +2250,7 @@
 	function discoverActions(g) {
 		if (!isLoggedIn() || !games) return [];
 		const busy = listBusy.has(g.igdbId) || discoverBusy.has(g.igdbId);
-		const plus = el('button', { type: 'button', class: 'tile-btn', text: '+', title: 'Add to Wishlist', 'aria-label': `Add ${g.name} to Wishlist` });
+		const plus = el('button', { type: 'button', class: 'tile-btn', text: '♥\uFE0E', title: 'Add to Wishlist', 'aria-label': `Add ${g.name} to Wishlist` });
 		const minus = el('button', { type: 'button', class: 'tile-btn ignore', text: '−', title: 'Not interested: hide from Discover', 'aria-label': `Hide ${g.name} from Discover` });
 		plus.disabled = busy; minus.disabled = busy;
 		plus.addEventListener('click', () => setListed(g, 'want'));
