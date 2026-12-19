@@ -147,7 +147,7 @@ import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, readSettings, validateSettings, c
 import { DISCOVER_CACHE_KEY, DISCOVER_IGNORED_KEY, discoverKey, discoverFresh, buildDiscover, ignoredIds, validateDiscoverWrite } from './_lib/gamesdiscover.mjs';
 import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, validSteamId, readSteam, appIdsToMatch, planImport, steamPlays, libraryDoc, withSteamPlay } from './_lib/steamimport.mjs';
 import { LIBRARY_DETAILS_KEY, detailIdsToFetch, detailEntry, buildLibrary } from './_lib/gameslibrary.mjs';
-import { EPIC_TOKEN_KEY, EPIC_MATCH_KEY, EPIC_LIBRARY_KEY, validEpicCode, exchangeEpicCode, refreshEpic, readEpicLibrary, catalogToFetch, readEpicCatalog, epicKeysToMatch, epicMatches, epicLibraryDoc } from './_lib/epicimport.mjs';
+import { EPIC_TOKEN_KEY, EPIC_MATCH_KEY, EPIC_LIBRARY_KEY, validEpicCode, exchangeEpicCode, refreshEpic, readEpicLibrary, catalogToFetch, readEpicCatalog, epicKeysToMatch, epicMatches, epicLibraryDoc, MATCH_VERSION } from './_lib/epicimport.mjs';
 import { PSN_MATCH_KEY, PSN_LIBRARY_KEY, readPsn, keysToMatch, psnMatches, psnPlays, psnLibraryDoc, withPsnPlay } from './_lib/psnimport.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
@@ -854,7 +854,7 @@ async function handleGamesRefresh(req, res, fetchFn) {
           epicMatchAll = { ...epicMatchHash, ...epicNew };
           const ask = epicKeysToMatch(records, epicMatchAll, now.getTime()).map((r) => ({ key: r.key, title: epicMatchAll[r.key].title }));
           const { found, looked } = ask.length ? await epicMatches(igdb, ask, fetchFn, { deadline: epicDeadline }) : { found: new Map(), looked: new Set() };
-          for (const k of looked) epicNew[k] = { ...epicMatchAll[k], igdbId: found.has(k) ? found.get(k) : null, at };
+          for (const k of looked) epicNew[k] = { ...epicMatchAll[k], igdbId: found.has(k) ? found.get(k) : null, at, v: MATCH_VERSION };
           epicMatchAll = { ...epicMatchHash, ...epicNew };
           epic = epicLibraryDoc(records, epicMatchAll, now.getTime());
           const unread = new Set(records.map((r) => r.key).filter((k) => !epicMatchAll[k] || typeof epicMatchAll[k].kind !== 'string')).size;
