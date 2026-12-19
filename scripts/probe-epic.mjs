@@ -39,7 +39,26 @@
 //      samples are printed whole.
 //
 // RUN log (record what each run settled here, as probe-psn.mjs does):
-//   (none yet)
+//   RUN 1 (2026-12-19, the manager's account; two earlier tries failed on an
+//     expired code, `authorization_code_not_found`): every call answered 200.
+//     - Sign-in works from the code. The access token lasts 36 HOURS, the
+//       refresh token 365 DAYS (refresh_expires 31540000), and a refresh
+//       ROTATES it (single-use, like Trakt's: save the new one first). So an
+//       import can sign in once and refresh for a year.
+//     - Library: 424 records in 4 pages (~100 each, cursor), all recordType
+//       APPLICATION, sandboxType PUBLIC, every one with an appName; 359
+//       namespaces; no Unreal assets. Acquired 2018–2026, mostly 2023–2026
+//       (Epic's free games).
+//     - Catalog: one bulk request per namespace, all 200; 410 items. A game
+//       is in BOTH `games` and `applications` (388 applications, 380 games),
+//       so RUN 1's filter (no `applications`) kept none: fixed to `games`, no
+//       mainGameItem, no addons/digitalextras. 38 have mainGameItem (DLC).
+//       No product slug in customAttributes. releaseInfo dates on only 86.
+//     - Play time: /playtime/account/<id>/all answered 200 with NO rows.
+//       Whether play time exists at all is open (RUN 2 tries per-artifact).
+//     - IGDB: source 26 "Epic Games Store", 11,371 entries; uid is 32 hex
+//       characters (like Epic's ids), url store.epicgames.com/en-US/p/<slug>.
+//       Which Epic id it is: RUN 2, now that games get through.
 
 const OAUTH = 'https://account-public-service-prod03.ol.epicgames.com/account/api/oauth/token';
 const LIBRARY = 'https://library-service.live.use1a.on.epicgames.com/library/api/public';
@@ -127,6 +146,7 @@ async function catalog(at, records) {
   console.log(`   fields on an item: ${[...new Set(all.flatMap((x) => Object.keys(x)))].join(', ')}`);
   if (FULL) console.log(`   first item, whole: ${JSON.stringify(all[0], null, 2).slice(0, 4000)}`);
   console.log(`   categories: ${tally(all.flatMap((x) => (x.categories || []).map((c) => c.path)), (p) => p)}`);
+  console.log(`   category sets: ${tally(all, (x) => (x.categories || []).map((c) => c.path).sort().join('+') || '(none)')}`);
   console.log(`   with mainGameItem (DLC/add-ons): ${all.filter((x) => x.mainGameItem).length}`);
   const attrs = tally(all.flatMap((x) => Object.keys(x.customAttributes || {})), (k) => k);
   console.log(`   customAttributes keys: ${attrs.slice(0, 600)}`);
@@ -134,14 +154,28 @@ async function catalog(at, records) {
   return items;
 }
 
-const isGame = (item) => item && !item.mainGameItem && (item.categories || []).some((c) => c.path === 'games') && !(item.categories || []).some((c) => /^(addons|applications|engines|digitalextras)/.test(c.path));
+// A base game: in `games` (games are in `applications` too, RUN 1), not DLC.
+const isGame = (item) => item && !item.mainGameItem && (item.categories || []).some((c) => c.path === 'games') && !(item.categories || []).some((c) => /^(addons|digitalextras)/.test(c.path));
 
 async function playtime(at, accountId, records, items) {
   const r = await get(`${LIBRARY}/playtime/account/${accountId}/all`, at);
   const rows = Array.isArray(r.body) ? r.body : [];
   console.log(`\n== playtime (all): HTTP ${r.status}, ${rows.length} rows${r.limits ? `; ${r.limits}` : ''}`);
   if (r.status !== 200) { console.log(`   body: ${JSON.stringify(r.body).slice(0, 500).replaceAll(accountId, '<account>')}`); return rows; }
-  if (!rows.length) return rows;
+  if (!rows.length) {
+    // RUN 1: /all came back empty. Try one game at a time, and the account
+    // path alone, for a few library entries (most recently acquired first).
+    console.log(`   body: ${JSON.stringify(r.body).slice(0, 300).replaceAll(accountId, '<account>')}`);
+    const r2 = await get(`${LIBRARY}/playtime/account/${accountId}`, at);
+    console.log(`   playtime/account/<id>: HTTP ${r2.status} ${JSON.stringify(r2.body).slice(0, 300).replaceAll(accountId, '<account>')}`);
+    const picks = [...records].sort((a, b) => String(b.acquisitionDate || '').localeCompare(String(a.acquisitionDate || ''))).slice(0, 8);
+    for (const x of picks) {
+      const r3 = await get(`${LIBRARY}/playtime/account/${accountId}/artifact/${encodeURIComponent(x.appName)}`, at);
+      const it = items.get(x.catalogItemId);
+      console.log(`   artifact ${x.appName} (${it ? it.title : '?'}): HTTP ${r3.status} ${JSON.stringify(r3.body).slice(0, 200).replaceAll(accountId, '<account>')}`);
+    }
+    return rows;
+  }
   console.log(`   fields on a row: ${[...new Set(rows.flatMap((x) => Object.keys(x)))].join(', ')}`);
   const sample = { ...rows[0] }; delete sample.accountId;
   console.log(`   first row (account id left out): ${JSON.stringify(sample)}`);
