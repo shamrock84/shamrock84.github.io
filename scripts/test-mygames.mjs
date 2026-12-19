@@ -1239,7 +1239,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.deepEqual(buttonsFor('want'), ['Start', '−']);
   assert.deepEqual(buttonsFor('playing'), ['✓', '×'], 'Playing: ✓ and × move it, no remove');
   assert.deepEqual(buttonsFor('beaten'), ['Play again', '−'], 'a wrong tap is one tap to undo');
-  assert.deepEqual(buttonsFor('dropped'), ['↺', '−'], 'Did not finish: ↺ and the remove −');
+  assert.deepEqual(buttonsFor('dropped'), ['↺', '✓', '−'], 'Did not finish: ↺, ✓ (finished after all) and the remove −');
   // On a tile: Wishlist's × takes it off; Finished's × moves it to Did not finish at the last play.
   {
     const tile = (g) => {
@@ -1288,9 +1288,23 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
       d.made[0].click();
       assert.deepEqual(d.c.sent, ['playing'], '↺ resumes');
       d.c.sent = null;
-      d.made[1].click();
+      d.made[2].click();
       assert.ok(/Permanently remove W from all lists/.test(d.c.asked), 'asks first');
       assert.deepEqual(d.c.sent, yes ? ['remove'] : null, yes ? 'confirmed: removed' : 'cancelled: nothing sent');
+    }
+    // Did not finish's ✓: Finished, dated the last play, else the day it was given up on.
+    {
+      const dnf = (g) => {
+        const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: {}, window: { confirm: () => true }, made: [],
+          el: (tag, a) => { const b = { text: a.text, addEventListener(_, f) { b.click = f; } }; c.made.push(b); return b; },
+          setListed: (...a) => { c.sent = a.slice(1); }, removeListed() {} };
+        runInNewContext(`${la}\nlistActions(${JSON.stringify(g)}, false);`, c);
+        c.made[1].click();
+        return c.sent;
+      };
+      assert.deepEqual(dnf({ igdbId: 5, name: 'V', status: 'dropped', since: '2026-01-02T00:00:00.000Z', psn: { lastPlayed: 1761400000 } }), ['beaten', new Date(1761400000 * 1000).toISOString()], 'the last play');
+      assert.deepEqual(dnf({ igdbId: 5, name: 'V', status: 'dropped', since: '2026-01-02T00:00:00.000Z' }), ['beaten', '2026-01-02T00:00:00.000Z'], 'no play: the day it went on Did not finish');
+      assert.deepEqual(dnf({ igdbId: 5, name: 'V', status: 'dropped' }), ['beaten', null], 'neither: now');
     }
     // Wishlist tiles from the Steam import link to the Steam store page.
     {
