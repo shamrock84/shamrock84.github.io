@@ -327,10 +327,10 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.ok(validateListWrite({ action: 'remove', igdbId: '9' }).error);
   assert.ok(validateListWrite({ action: 'clear' }).error);
   assert.ok(validateListWrite(undefined).error);
-  // A past finish (the Library's ✓): Beaten only, a real past time.
+  // A past finish (the Library's ✓): Finished only, a real past time.
   assert.equal(validateListWrite({ action: 'set', status: 'beaten', game: hit, since: '2025-10-25T18:00:00Z' }).value.since, '2025-10-25T18:00:00.000Z');
   assert.ok(!('since' in validateListWrite({ action: 'set', status: 'beaten', game: hit }).value), 'no since: none stored');
-  assert.ok(validateListWrite({ action: 'set', status: 'playing', game: hit, since: '2025-10-25T18:00:00Z' }).error, 'only Beaten and Did not finish take a since');
+  assert.ok(validateListWrite({ action: 'set', status: 'playing', game: hit, since: '2025-10-25T18:00:00Z' }).error, 'only Finished and Did not finish take a since');
   assert.ok(validateListWrite({ action: 'set', status: 'want', game: hit, since: '2025-10-25T18:00:00Z' }).error);
   assert.equal(validateListWrite({ action: 'set', status: 'dropped', game: hit, since: '2025-10-25T18:00:00Z' }).value.since, '2025-10-25T18:00:00.000Z');
   assert.ok(validateListWrite({ action: 'set', status: 'beaten', game: hit, since: new Date(Date.now() + 86400000).toISOString() }).error, 'never in the future');
@@ -540,7 +540,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   // Bought (owned, unplayed) after wishlisting: ours stays on Want to play.
   const bought = planSteamImport({ owned: [g(8, null, 0)], wishlist: [], match, list: { 108: mine(108, 'want', 8) }, dismissed: new Set(), now: NOW });
   assert.deepEqual(bought.remove, []);
-  // Beaten and Did not finish are the manager's: a fresh Steam play moves neither.
+  // Finished and Did not finish are the manager's: a fresh Steam play moves neither.
   const done = planSteamImport({ owned: [g(1, 1), g(2, 2)], wishlist: [{ appid: 1 }], match, list: { 101: hand(101, 'beaten'), 102: hand(102, 'dropped') }, dismissed: new Set(), now: NOW });
   assert.deepEqual([done.add, done.move, done.remove], [[], [], []]);
   // And they don't use up the fallback's three: the next most recent fills in.
@@ -1225,17 +1225,17 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   }
   assert.equal(ctx.shortDay(Date.parse('2024-12-18T03:00:00Z')), 'Dec 17, 2024', 'Central, with another year');
 
-  // Beaten and Did not finish: the moves each list allows, and the totals.
+  // Finished and Did not finish: the moves each list allows, and the totals.
   const la = html.match(/\t(function listActions\([\s\S]*?\n\t\})/)[1];
   const buttonsFor = (status) => {
     const made = [];
-    const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: { want: 'Wishlist', playing: 'Playing', beaten: 'Beaten', dropped: 'Did not finish' },
+    const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: { want: 'Wishlist', playing: 'Playing', beaten: 'Finished', dropped: 'Did not finish' },
       gameBtn: (text) => { made.push(text); return {}; }, el: (tag, a) => { made.push(a.text); return { addEventListener() {} }; }, setListed() {}, removeListed() {} };
     runInNewContext(`${la}\nlistActions({ igdbId: 1, name: 'X', status: '${status}' });`, c);
     return made;
   };
   assert.deepEqual(buttonsFor('want'), ['Start', '×']);
-  assert.deepEqual(buttonsFor('playing'), ['Beaten', 'Drop', '×']);
+  assert.deepEqual(buttonsFor('playing'), ['Finished', 'Drop', '×']);
   assert.deepEqual(buttonsFor('beaten'), ['Play again', '×'], 'a wrong tap is one tap to undo');
   assert.deepEqual(buttonsFor('dropped'), ['Resume', '×']);
   // The Library's ▶ and ✓: hidden where the game already is; ✓ sends the last play.
@@ -1268,7 +1268,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     assert.equal(run(g, null, false).made.length, 0, 'logged out: none');
   }
   for (const id of ['beaten-list', 'dropped-list', 'stat-beaten', 'stat-beaten-year']) assert.ok(html.includes(`id="${id}"`), id);
-  assert.ok(html.includes("g.status === 'beaten' && Date.parse(g.since) && ctYear(new Date(Date.parse(g.since))) === thisYear"), 'Beaten this year counts by the Central year it was beaten');
+  assert.ok(html.includes("g.status === 'beaten' && Date.parse(g.since) && ctYear(new Date(Date.parse(g.since))) === thisYear"), 'Finished this year counts by the Central year it was finished');
   assert.ok(!html.includes('Show all'), 'no Show all: myTV’s pager and strips instead');
 }
 
@@ -1451,7 +1451,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.equal(ctx.releaseDay('2027-12-31'), '2027', 'IGDB’s year-only date reads as the year');
   assert.equal(ctx.releaseDay('2027-01-01'), '01/01/27', 'a calendar date: no time-zone shift');
   assert.equal(ctx.releaseDay(null), '');
-  assert.equal(ctx.ctDayShort(Date.parse('2026-12-18T03:00:00Z')), '12/17/26', 'a Beaten date is Central');
+  assert.equal(ctx.ctDayShort(Date.parse('2026-12-18T03:00:00Z')), '12/17/26', 'a Finished date is Central');
   ctx.discover = { anticipated: [{ igdbId: 1 }, { igdbId: 2 }, { igdbId: 3 }], popular: null };
   ctx.discoverIgnored = new Set([3]);
   ctx.listed = (id) => (id === 2 ? { status: 'want' } : null);

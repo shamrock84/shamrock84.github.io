@@ -1,5 +1,5 @@
 // myGames' own lists (mygames.html): which games the manager is Playing,
-// Wants to play, has Beaten, or gave up on (Did not finish). IGDB (igdb.mjs) is only the catalogue; the lists
+// Wants to play, has Finished, or gave up on (Did not finish). IGDB (igdb.mjs) is only the catalogue; the lists
 // are ours, in one Upstash hash, `games:list`, one field per game keyed by
 // its IGDB id. A field per game, not one document, so every write is a single
 // HSET or HDEL and two writes can never undo each other (no read-modify-write
@@ -9,7 +9,7 @@
 // shows the lists logged out, as myTV shows its shelves), every POST is
 // login-gated:
 //   { action: 'set', game, status }  adds a game, or moves it to `status`
-//     (+ `since` for Beaten and Did not finish only: when it was finished or
+//     (+ `since` for Finished and Did not finish only: when it was finished or
 //     given up, as an ISO time; the Library's ✓ and × send the last time it
 //     was played)
 //   { action: 'remove', igdbId }     takes it off the lists
@@ -24,7 +24,7 @@
 // status (Want to play's Start sets it, so Playing orders by when started).
 
 export const GAMES_LIST_KEY = 'games:list';
-// want: Wishlist (the page's name; once "Want to play"); playing: Playing; beaten: Beaten (the Review card);
+// want: Wishlist (the page's name; once "Want to play"); playing: Playing; beaten: Finished (the page's name; once Beaten, and the card once Review);
 // dropped: Did not finish. Only want and playing are ever set by the Steam
 // import; beaten and dropped are always the manager's own (a hand change,
 // so the import's marks are shed and it never moves them again).
@@ -73,8 +73,8 @@ export function validateListWrite(body) {
     if (error) return { error };
     if (b.since == null) return { value: { action: 'set', status: b.status, game } };
     // A past finish or drop (the Library's ✓ and ×: the last time it was
-    // played). Only for Beaten and Did not finish, whose `since` is the date
-    // shown (and, for Beaten, counted in "Beaten this year"); never in the
+    // played). Only for Finished and Did not finish, whose `since` is the date
+    // shown (and, for Finished, counted in "Finished this year"); never in the
     // future, never before 1990.
     const t = typeof b.since === 'string' ? Date.parse(b.since) : NaN;
     if (b.status !== 'beaten' && b.status !== 'dropped') return { error: 'since can only be sent with status "beaten" or "dropped".' };

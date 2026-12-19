@@ -25,7 +25,7 @@
 
 		Partly a skeleton still. Add a game searches IGDB (logged in only;
 		api/fam.js resource=gamesearch, api/_lib/igdb.mjs), and a result goes
-		on Wishlist or Playing; Playing's rows move a game on to Beaten
+		on Wishlist or Playing; Playing's rows move a game on to Finished
 		(the Finished card) or Did not finish. All four are the manager's own
 		lists (resource=
 		gameslist, api/_lib/gamelist.mjs, Upstash games:list; public to read,
@@ -488,8 +488,8 @@
 	<div id="games-view" style="display: flex; flex-direction: column; gap: 1rem;">
 		<section class="stats" id="stats" aria-label="Totals">
 			<div class="stat"><span class="stat-n" id="stat-playing">—</span><span class="stat-label">Playing</span></div>
-			<div class="stat"><span class="stat-n" id="stat-beaten-year">—</span><span class="stat-label">Beaten this year</span></div>
-			<div class="stat"><span class="stat-n" id="stat-beaten">—</span><span class="stat-label">Beaten</span></div>
+			<div class="stat"><span class="stat-n" id="stat-beaten-year">—</span><span class="stat-label">Finished this year</span></div>
+			<div class="stat"><span class="stat-n" id="stat-beaten">—</span><span class="stat-label">Finished</span></div>
 			<div class="stat"><span class="stat-n" id="stat-want">—</span><span class="stat-label">Wishlist</span></div>
 		</section>
 
@@ -534,7 +534,7 @@
 			<div class="card-head">
 				<h2 class="card-heading" id="h-review">Finished</h2>
 				<div class="view-toggle" role="group" aria-label="Show in Finished">
-					<button type="button" class="view-btn active" data-card="review" data-view="beaten" aria-pressed="true">Beaten</button>
+					<button type="button" class="view-btn active" data-card="review" data-view="beaten" aria-pressed="true">Recent</button>
 					<button type="button" class="view-btn" data-card="review" data-view="rated" aria-pressed="false">Top rated</button>
 				</div>
 				<span class="card-note" id="beaten-note"></span>
@@ -1628,8 +1628,8 @@
 		if (last) parts.push(`played ${shortDay(last * 1000)}`);
 		return parts.join(' · ');
 	}
-	// When a game was beaten or given up on (its `since`), on those rows.
-	const STATUS_DAY = { beaten: 'Beaten', dropped: 'Dropped' };
+	// When a game was finished or given up on (its `since`), on those rows.
+	const STATUS_DAY = { beaten: 'Finished', dropped: 'Dropped' };
 	// Playing: last played first (the latest of Steam's and PlayStation's
 	// dates, else when it went on the list).
 	const playedAt = (g) => {
@@ -1721,8 +1721,8 @@
 		return [gameBtn('Wishlist', () => setListed(g, 'want'), busy), gameBtn('Playing', () => setListed(g, 'playing'), busy)];
 	}
 	// A list row, logged in: the moves that list allows, then ×.
-	//   Wishlist: Start. Playing: Beaten, Drop (to Did not finish).
-	//   Beaten: Play again. Did not finish: Resume. (Each back to Playing,
+	//   Wishlist: Start. Playing: Finished, Drop (to Did not finish).
+	//   Finished: Play again. Did not finish: Resume. (Each back to Playing,
 	//   so a wrong tap is one tap to undo.)
 	// On a Finished tile (`onTile`): Play again as ↺ and ×, myTV's small round buttons.
 	function listActions(g, onTile) {
@@ -1741,7 +1741,7 @@
 		}
 		if (g.status === 'want') out.push(gameBtn('Start', () => setListed(g, 'playing'), busy, 'Move to Playing'));
 		if (g.status === 'playing') {
-			out.push(gameBtn('Beaten', () => setListed(g, 'beaten'), busy, 'Move to Beaten'));
+			out.push(gameBtn('Finished', () => setListed(g, 'beaten'), busy, 'Move to Finished'));
 			out.push(gameBtn('Drop', () => setListed(g, 'dropped'), busy, 'Move to Did not finish'));
 		}
 		if (g.status === 'beaten') out.push(gameBtn('Play again', () => setListed(g, 'playing'), busy, 'Move back to Playing'));
@@ -1834,7 +1834,7 @@
 			['dropped', null, 'Games you gave up on will appear here.'],
 		];
 		renderViewButtons();
-		// Beaten this year: by when it moved to Beaten, in Central Time.
+		// Finished this year: by when it moved to Finished, in Central Time.
 		const thisYear = ctYear(new Date());
 		document.getElementById('stat-beaten-year').textContent = games ? String(games.filter((g) => g.status === 'beaten' && Date.parse(g.since) && ctYear(new Date(Date.parse(g.since))) === thisYear).length) : '—';
 		for (const [status, statId, emptyText] of shelves) {
@@ -1844,8 +1844,8 @@
 			const waiting = !games ? el('p', { class: `empty${gamesError ? ' error' : ''}`, text: gamesError ? `Couldn't load the list: ${gamesError}` : 'Loading…' }) : null;
 			const rated = status === 'beaten' && cardView.review === 'rated';
 			const empty = waiting || el('p', { class: 'empty', text: rated ? 'No rated games yet. Rate one from its stars.' : emptyText });
-			// Finished's tiles: stars, then (a beaten game) ↺ and ×, then the day it
-			// was beaten; on Top rated, any other game says which list it's on.
+			// Finished's tiles: stars, then (a finished game) ↺ and ×, then the day it
+			// was finished; on Top rated, any other game says which list it's on.
 			if (status === 'beaten') fillStrip('beaten-list', games ? rows : [], empty, (g) => [
 				starsLine(g, 'review'),
 				...(g.status === 'beaten' ? tileActions(listActions(g, true)) : []),
@@ -1866,7 +1866,7 @@
 
 	// The rows each card shows, in its order.
 	//   Playing: last played first. Wishlist: newest first (the server's).
-	//   Finished: Beaten (last beaten first) or Top rated (every rated game, any
+	//   Finished: Recent (last finished first) or Top rated (every rated game, any
 	//   list, best first). Did not finish: Recent (last dropped first) or
 	//   Rating (best first, unrated last); the chosen button again reverses.
 	function shelfRows(status) {
@@ -1958,7 +1958,7 @@
 	}
 
 	// ---- Card views (myTV's CARD_VIEWS; keep in step) -------------------------------------
-	// Finished is Beaten or Top rated; Discover is Anticipated or Popular; Did
+	// Finished is Recent or Top rated; Discover is Anticipated or Popular; Did
 	// not finish is ordered by Recent or Rating (opens on Rating). Each card's
 	// last view is kept in this browser. A card with `orders` sorts rather than
 	// switches lists: clicking its chosen button again reverses the order (↓ as
@@ -2079,7 +2079,7 @@
 			&& (!q || fold(g.name).includes(q)));
 	}
 	// A Library row's buttons (logged in): ▶ puts the game on Playing, ✓ on
-	// Finished, dated the last time it was played (now if never), so "Beaten
+	// Finished, dated the last time it was played (now if never), so "Finished
 	// this year" counts it in the year it was really finished, and × on Did
 	// not finish, dated the same way (it never takes a game off the lists,
 	// unlike the × on a list row). Each hides when the game is already there; any one
@@ -2164,7 +2164,7 @@
 	// Tile dates, myTV's MM/DD/YY. A release date is a calendar date as IGDB
 	// gives it ("2027-02-23"), read as is; IGDB stores a year-only date as 31
 	// December (probe-igdb RUN 4: dozens of "2027-12-31"), so that reads as
-	// the year alone. A Beaten date is a moment, shown in Central Time.
+	// the year alone. A Finished date is a moment, shown in Central Time.
 	function releaseDay(released) {
 		if (!released) return '';
 		if (released.endsWith('-12-31')) return released.slice(0, 4);
