@@ -32,9 +32,10 @@
 		so the lists show logged out). Steam and PlayStation fill them too: the
 		server's import (resource=gamesrefresh, api/_lib/steamimport.mjs and
 		psnimport.mjs) runs on cron-job.org's schedule, and the Admin tab's
-		Imports card shows its last run and runs one now. The other cards, one per card myTV has
-		(History), is drawn empty; Releasing soon was dropped as duplicating
-		Discover's Anticipated, and Did not finish took its place beside Playing. Everything rides api/fam.js like myTV's Trakt calls (the
+		Imports card shows its last run and runs one now. The Library card
+		(History until replaced) lists every game in the imported libraries
+		(resource=gameslibrary, api/_lib/gameslibrary.mjs). Releasing soon was
+		dropped as duplicating Discover's Anticipated, and Did not finish took its place beside Playing. Everything rides api/fam.js like myTV's Trakt calls (the
 		12-function cap).
 
 		Logged in, an Admin tab adds the Tasks and Quick Links cards the other
@@ -144,6 +145,18 @@
 		.view-btn:hover:not(.active) { color: var(--accent); border-color: var(--accent); }
 		.view-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; cursor: default; }
 		.view-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		/* The Library's controls: its order, its platform, a name filter and
+		   Played only, wrapping under the head on a narrow screen. */
+		.library-controls { display: flex; flex-wrap: wrap; gap: 0.5rem 0.8rem; align-items: center; margin: 0 0 0.6rem; }
+		.library-controls .view-toggle { margin-left: 0; flex-wrap: wrap; }
+		.library-filter { flex: 1 1 10rem; min-width: 8rem; padding: 0.3rem 0.6rem; border: 1px solid var(--border); border-radius: 999px; background: var(--card-bg); color: var(--text); font: inherit; font-size: 0.85rem; }
+		/* Wider screens: the Library in two columns, read down the left then
+		   the right (renderLibrary sets the rows and marks .col-top). */
+		@media (min-width: 48rem) {
+			#library-list.two-col { display: grid; grid-auto-flow: column; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 1.5rem; align-content: start; }
+			#library-list.two-col > .game-row.col-top { border-top: none; padding-top: 0; }
+		}
+		.library-played { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.82rem; color: var(--muted); }
 		/* A sort toggle's chosen button flips its order (↓/↑, cardReverse). */
 		.view-btn.active.reversible { cursor: pointer; }
 		/* Ratings, myTV's (mytv.html; keep in step): a whole 1–10 shown as stars
@@ -559,9 +572,29 @@
 			</div>
 		</section>
 
-		<section class="card" aria-labelledby="h-history">
-			<div class="card-head"><h2 class="card-heading" id="h-history">History</h2></div>
-			<p class="empty">Games played per year, and recently played, will appear here.</p>
+		<section class="card" aria-labelledby="h-library">
+			<div class="card-head">
+				<h2 class="card-heading" id="h-library">Library</h2>
+				<span class="card-note" id="library-note"></span>
+			</div>
+			<div class="library-controls">
+				<div class="view-toggle" role="group" aria-label="Order the Library">
+					<button type="button" class="view-btn active" data-card="library" data-view="recent" aria-pressed="true">Recent</button>
+					<button type="button" class="view-btn" data-card="library" data-view="played" aria-pressed="false">Most played</button>
+					<button type="button" class="view-btn" data-card="library" data-view="released" aria-pressed="false">Released</button>
+					<button type="button" class="view-btn" data-card="library" data-view="rated" aria-pressed="false">Top rated</button>
+					<button type="button" class="view-btn" data-card="library" data-view="name" aria-pressed="false">A–Z</button>
+				</div>
+				<div class="view-toggle" role="group" aria-label="Library platform">
+					<button type="button" class="view-btn active" data-card="libplat" data-view="all" aria-pressed="true">All</button>
+					<button type="button" class="view-btn" data-card="libplat" data-view="psn" aria-pressed="false">PlayStation</button>
+					<button type="button" class="view-btn" data-card="libplat" data-view="steam" aria-pressed="false">Steam</button>
+				</div>
+				<input type="search" id="library-filter" class="library-filter" placeholder="Filter by name" aria-label="Filter the Library by name" autocomplete="off">
+				<label class="library-played"><input type="checkbox" id="library-played"> Played only</label>
+			</div>
+			<div class="game-list" id="library-list"><p class="empty">Loading…</p></div>
+			<div class="pager hidden" id="library-pager"></div>
 		</section>
 	</div>
 	<div id="admin-view" class="hidden"></div>
@@ -1426,6 +1459,7 @@
 			if (!out) return;
 			steamStatus = out.status;
 			if (Array.isArray(out.games)) { games = out.games; gamesError = ''; renderLists(); renderSearch(); }
+			loadLibrary(); // the import fills the Library's details
 			setStatus('Import done.', 'ok');
 		} catch (err) {
 			steamError = err.message || String(err);
@@ -1606,7 +1640,11 @@
 	// ‹ 1–5 of 20 › pager (fillPaged); Finished, Wishlist and Discover are
 	// strips of tiles (fillStrip).
 	const PAGE_SIZE = 5;
-	const listPage = { playing: 0, dropped: 0 };
+	const listPage = { playing: 0, dropped: 0, library: 0 };
+	// The Library: 6 rows a page, or 12 in two columns of 6 on wider screens
+	// (the same 48rem as its CSS).
+	const LIBRARY_WIDE = window.matchMedia('(min-width: 48rem)');
+	const libraryPageSize = () => (LIBRARY_WIDE.matches ? 12 : 6);
 
 	// ---- Playing and Wishlist (gameslist) -------------------------------------
 	// The lists are ours in Upstash (api/_lib/gamelist.mjs), not IGDB's: a game
@@ -1718,7 +1756,8 @@
 	// ---- myTV's layout (mytv.html fillPaged, fillStrip, updateStrip; keep in step) ----
 	// A page of a list and its ‹ 1–5 of 20 › pager; a page past the end (after
 	// a move) falls back to the last one.
-	function fillPaged(key, rows, draw, empty) {
+	function fillPaged(key, rows, draw, empty, size = PAGE_SIZE) {
+		const PAGE_SIZE = size; // the Library shows more a page
 		const box = document.getElementById(`${key}-list`);
 		const pager = document.getElementById(`${key}-pager`);
 		const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
@@ -1822,6 +1861,7 @@
 		}
 		renderRateBar();
 		renderDiscover(); // a game added to a list leaves Discover
+		renderLibrary(); // its list labels and stars follow the lists
 	}
 
 	// The rows each card shows, in its order.
@@ -1928,6 +1968,8 @@
 		review: { key: 'mygames.reviewView', views: ['beaten', 'rated'] },
 		discover: { key: 'mygames.discoverView', views: ['anticipated', 'popular'] },
 		dropped: { key: 'mygames.droppedView', views: ['recent', 'rating'], start: 'rating', orders: { recent: ['Most recent first', 'Oldest first'], rating: ['Best first', 'Worst first'] } },
+		library: { key: 'mygames.libraryView', views: ['recent', 'played', 'released', 'rated', 'name'], orders: { recent: ['Most recently played first', 'Least recently played first'], played: ['Most hours first', 'Fewest hours first'], released: ['Newest first', 'Oldest first'], rated: ["Best IGDB rating first", "Worst IGDB rating first"], name: ['A to Z', 'Z to A'] } },
+		libplat: { key: 'mygames.libraryPlatform', views: ['all', 'psn', 'steam'] },
 	};
 	const cardView = {}, cardReverse = {};
 	for (const [card, { key, views, start, orders }] of Object.entries(CARD_VIEWS)) {
@@ -1949,6 +1991,7 @@
 		} catch (e) { /* the view still switches */ }
 		if (rating && rating.card === card) rating = null;
 		if (card in listPage) listPage[card] = 0;
+		if (card === 'libplat') listPage.library = 0;
 		renderLists();
 	}
 	function renderViewButtons() {
@@ -1968,6 +2011,104 @@
 	document.querySelectorAll('.view-btn[data-card]').forEach((btn) => {
 		btn.dataset.label = btn.textContent;
 		btn.addEventListener('click', () => setCardView(btn.getAttribute('data-card'), btn.getAttribute('data-view')));
+	});
+
+	// ---- Library (gameslibrary) ----------------------------------------------------
+	// Every game in the imported libraries: Steam's owned games and
+	// PlayStation's played ones (api/fam.js resource=gameslibrary, api/_lib/
+	// gameslibrary.mjs; the import fills IGDB's details). Public, read once at
+	// load and after an import. Ordered by CARD_VIEWS.library (reversible),
+	// narrowed by platform (CARD_VIEWS.libplat), a name filter and Played only
+	// (kept in this browser), libraryPageSize() rows a page, in two columns
+	// on wider screens. Which list a game
+	// is on, and its stars, come from the page's own lists, so they follow a
+	// move at once.
+	let library = null;
+	let libraryMissing = 0;
+	let libraryError = '';
+	const LIBRARY_PLAYED_KEY = 'mygames.libraryPlayed';
+	const libraryFilterEl = document.getElementById('library-filter');
+	const libraryPlayedEl = document.getElementById('library-played');
+	try { libraryPlayedEl.checked = localStorage.getItem(LIBRARY_PLAYED_KEY) === '1'; } catch (e) { /* unticked */ }
+	libraryFilterEl.addEventListener('input', () => { listPage.library = 0; renderLibrary(); });
+	libraryPlayedEl.addEventListener('change', () => {
+		try { localStorage.setItem(LIBRARY_PLAYED_KEY, libraryPlayedEl.checked ? '1' : '0'); } catch (e) { /* still applies */ }
+		listPage.library = 0;
+		renderLibrary();
+	});
+
+	async function loadLibrary() {
+		try {
+			const res = await fetch(`${API_URL}?resource=gameslibrary`, { cache: 'no-store' });
+			const body = await res.json().catch(() => ({}));
+			if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+			library = Array.isArray(body.games) ? body.games : [];
+			libraryMissing = Number(body.missing) || 0;
+			libraryError = '';
+		} catch (err) {
+			libraryError = err.message || String(err);
+		}
+		renderLibrary();
+	}
+
+	const minutesOf = (g) => ((g.steam && g.steam.minutes) || 0) + ((g.psn && g.psn.minutes) || 0);
+	const lastPlayOf = (g) => Math.max(0, (g.steam && g.steam.lastPlayed) || 0, (g.psn && g.psn.lastPlayed) || 0);
+	// The rows in the chosen order. A missing value (never played, no date, no
+	// rating) sorts last either way; ties go by name.
+	function libraryRows(rows, view, reverse) {
+		const key = {
+			recent: lastPlayOf,
+			played: minutesOf,
+			released: (g) => (g.released ? Date.parse(g.released) : 0),
+			rated: (g) => (Number.isFinite(g.rating) ? g.rating * 100000 + Math.min(99999, g.ratingCount || 0) : 0),
+		}[view];
+		const byName = (a, b) => a.name.localeCompare(b.name);
+		if (!key) return [...rows].sort((a, b) => (reverse ? -1 : 1) * byName(a, b));
+		return [...rows].sort((a, b) => {
+			const x = key(a), y = key(b);
+			if (!x !== !y) return x ? -1 : 1;
+			return (reverse ? x - y : y - x) || byName(a, b);
+		});
+	}
+	// Narrowed by platform, Played only, and a name filter (case and accents ignored).
+	function libraryFiltered(rows, platform, playedOnly, query) {
+		const fold = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+		const q = fold(query.trim());
+		return rows.filter((g) => (platform === 'all' || g[platform])
+			&& (!playedOnly || minutesOf(g) > 0)
+			&& (!q || fold(g.name).includes(q)));
+	}
+	function renderLibrary() {
+		const note = document.getElementById('library-note');
+		let rows = [];
+		let empty;
+		if (!library) empty = el('p', { class: `empty${libraryError ? ' error' : ''}`, text: libraryError ? `Couldn't load the Library: ${libraryError}` : 'Loading…' });
+		else {
+			rows = libraryRows(libraryFiltered(library, cardView.libplat, libraryPlayedEl.checked, libraryFilterEl.value), cardView.library, cardReverse.library);
+			empty = el('p', { class: 'empty', text: library.length ? 'No game in the Library matches.' : 'Games from your Steam and PlayStation libraries appear here after an import (Admin → Imports).' });
+		}
+		const size = libraryPageSize();
+		note.textContent = library ? `${plural(rows.length, 'game')}${rows.length !== library.length ? ` of ${library.length}` : ''}${libraryMissing ? ` · ${libraryMissing} still loading from IGDB` : ''}` : '';
+		fillPaged('library', rows, (g) => {
+			const on = listed(g.igdbId);
+			const live = on ? { ...g, rating: on.rating } : { ...g, rating: null };
+			const bits = [on ? `On ${LIST_LABEL[on.status]}` : '', Number.isFinite(g.rating) ? `IGDB ${g.rating}` : ''].filter(Boolean).join(' · ');
+			return gameRow({ ...live, status: null }, [], bits, live.rating ? [el('span', { class: 'stars', 'aria-label': `${live.rating / 2} stars`, text: stars(live.rating) })] : []);
+		}, empty, size);
+		// Two columns, filled down the left first: the rows are split in half
+		// (the left gets the odd one), and each column's first row loses its rule.
+		const box = document.getElementById('library-list');
+		const shown = box.querySelectorAll(':scope > .game-row');
+		const two = LIBRARY_WIDE.matches && shown.length > 1;
+		box.classList.toggle('two-col', two);
+		box.style.gridTemplateRows = two ? `repeat(${Math.ceil(shown.length / 2)}, auto)` : '';
+		shown.forEach((r, i) => r.classList.toggle('col-top', two && i === Math.ceil(shown.length / 2)));
+	}
+	// Crossing the width keeps the first game shown on the new page.
+	LIBRARY_WIDE.addEventListener('change', () => {
+		const was = LIBRARY_WIDE.matches ? 6 : 12;
+		listPage.library = Math.floor((listPage.library * was) / libraryPageSize());
+		renderLibrary();
 	});
 
 	// ---- Discover (gamesdiscover) ---------------------------------------------------
@@ -2136,6 +2277,7 @@
 	loadGames();
 	loadSettings();
 	loadDiscover();
+	loadLibrary();
 	// Not awaited: the bar fills in when it arrives, and a failure just leaves it hidden.
 	// If the page opened on the Admin tab, its Quick Links card was drafted from the
 	// empty list before this arrived: redraft it (unless already edited), or a Save

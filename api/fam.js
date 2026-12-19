@@ -55,6 +55,10 @@
 // { settings } login-gated, replacing the document whole. Its steamImport and
 // psnImport switches leave that source out of gamesrefresh (both off: a
 // no-op that says so).
+// `resource=gameslibrary` (GET, public) is the Library card
+// (api/_lib/gameslibrary.mjs): every game in the imported libraries with
+// IGDB's details, its play time, rating and list → { games, missing }. It
+// reads only the store; the import fills the details.
 // `resource=gamesdiscover` is the Discover card (api/_lib/gamesdiscover.mjs):
 // GET public → { anticipated, popular, at, errors, ignored }, IGDB's lists
 // for the ticked platforms, cached 6 hours; POST { action: 'ignore' |
@@ -138,6 +142,7 @@ import { GAMES_LIST_KEY, GAMES_RATINGS_KEY, validateListWrite, validateGame, lis
 import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, readSettings, validateSettings, chosenPlatformIds } from './_lib/gamesettings.mjs';
 import { DISCOVER_CACHE_KEY, DISCOVER_IGNORED_KEY, discoverKey, discoverFresh, buildDiscover, ignoredIds, validateDiscoverWrite } from './_lib/gamesdiscover.mjs';
 import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, validSteamId, readSteam, appIdsToMatch, planImport, steamPlays, libraryDoc, withSteamPlay } from './_lib/steamimport.mjs';
+import { LIBRARY_DETAILS_KEY, detailIdsToFetch, detailEntry, buildLibrary } from './_lib/gameslibrary.mjs';
 import { PSN_MATCH_KEY, PSN_LIBRARY_KEY, readPsn, keysToMatch, psnMatches, psnPlays, psnLibraryDoc, withPsnPlay } from './_lib/psnimport.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
 
@@ -841,6 +846,20 @@ async function handleGamesRefresh(req, res, fetchFn) {
     }
     for (const r of Object.values(report)) delete r.code;
     const status = { at, ok: true, by, fallback: plan.fallback, ...done, steam: report.steam, psn: report.psn };
+    // The Library card's details (gameslibrary.mjs): best effort, after the
+    // list writes, so a failure here costs only the card's newest games.
+    try {
+      const [steamLib, psnLib] = await Promise.all([STEAM_LIBRARY_KEY, PSN_LIBRARY_KEY].map((k) => storeGet(store, k)));
+      const [details] = await storeHashGetAll(store, [LIBRARY_DETAILS_KEY]);
+      const ids = detailIdsToFetch(steamLib, psnLib, details, now.getTime());
+      if (ids.length) {
+        const hits = await gamesByIds(igdb, ids, fetchFn);
+        if (hits.length) await storeHashSetMany(store, LIBRARY_DETAILS_KEY, Object.fromEntries(hits.map((h) => [String(h.igdbId), detailEntry(h, now)])));
+      }
+      status.library = { fetched: ids.length };
+    } catch (err) {
+      status.library = { error: `Couldn't fetch the Library's details: ${err.message}` };
+    }
     await storeSet(store, STEAM_STATUS_KEY, status);
     const [after, ratings] = await storeHashGetAll(store, [GAMES_LIST_KEY, GAMES_RATINGS_KEY]);
     res.setHeader('Cache-Control', 'no-store');
@@ -851,6 +870,27 @@ async function handleGamesRefresh(req, res, fetchFn) {
     res.status(err.status || 502).json({ error: message });
   } finally {
     if (claimed) await storeRelease(store, STEAM_LOCK_KEY).catch(() => {});
+  }
+}
+
+// The Library card (api/_lib/gameslibrary.mjs): public, store reads only.
+async function handleGamesLibrary(req, res) {
+  if (req.method !== 'GET') {
+    res.status(405).json({ error: 'gameslibrary is GET only.' });
+    return;
+  }
+  const store = resolveStore(process.env);
+  if (!store) {
+    res.status(500).json({ error: 'No store is configured on this deployment (see resolveStore in api/plans.js).' });
+    return;
+  }
+  try {
+    const [steamLib, psnLib] = await Promise.all([STEAM_LIBRARY_KEY, PSN_LIBRARY_KEY].map((k) => storeGet(store, k)));
+    const [details, ratings, list] = await storeHashGetAll(store, [LIBRARY_DETAILS_KEY, GAMES_RATINGS_KEY, GAMES_LIST_KEY]);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json(buildLibrary({ steamLib, psnLib, details, ratings, list }));
+  } catch (err) {
+    res.status(502).json({ error: `Couldn't read the library: ${err.message}` });
   }
 }
 
@@ -1006,6 +1046,10 @@ export default async function handler(req, res, fetchFn = fetch) {
   }
   if (resource === 'gamessettings') {
     await handleGamesSettings(req, res);
+    return;
+  }
+  if (resource === 'gameslibrary') {
+    await handleGamesLibrary(req, res);
     return;
   }
   if (resource === 'gamesdiscover') {
