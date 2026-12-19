@@ -1433,7 +1433,9 @@
 	let epicConnected = null;
 	let epicBusy = false;
 	let epicError = '';
-	const EPIC_CODE_URL = 'https://www.epicgames.com/id/api/redirect?clientId=34a02cf8f4414e29b15921876da36f9a&responseType=code';
+	// Through Epic's login page (Legendary's link): the bare /id/api/redirect
+	// answered "authorizationCode": null for a browser that looked signed in.
+	const EPIC_CODE_URL = 'https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Fid%2Fapi%2Fredirect%3FclientId%3D34a02cf8f4414e29b15921876da36f9a%26responseType%3Dcode';
 	const ctTime = (iso) => new Date(iso).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 	async function steamPost(body) {
@@ -1510,9 +1512,9 @@
 			box.appendChild(el('div', { class: 'ql-actions' }, [el('span', { class: 'steam-line', text: 'Epic: signed in.' }), out]));
 		} else {
 			box.appendChild(el('p', { class: 'steam-line' }, [
-				document.createTextNode('Epic: not signed in. Signed in at epicgames.com, open '),
+				document.createTextNode('Epic: not signed in. Open '),
 				el('a', { href: EPIC_CODE_URL, target: '_blank', rel: 'noopener', text: 'this page' }),
-				document.createTextNode(', copy the authorizationCode value, and paste it here straight away (it lasts a few minutes).'),
+				document.createTextNode(' (log in if Epic asks), copy the authorizationCode value, and paste it here straight away (it lasts a few minutes).'),
 			]));
 			const input = el('input', { type: 'text', class: 'task-input', placeholder: 'authorizationCode', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Epic authorization code' });
 			const go = el('button', { type: 'button', class: 'task-add-btn', text: epicBusy ? 'Signing in…' : 'Sign in' });
