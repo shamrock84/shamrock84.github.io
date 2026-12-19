@@ -1,0 +1,63 @@
+name: Probe Epic Games Store (manual, read-only)
+
+# Deliberately workflow_dispatch ONLY — never add a schedule trigger here, the
+# same rule the other manual workflows follow.
+#
+# Shows what Epic answers for the manager's account (library, catalog titles,
+# play time, how long a login lasts, how well IGDB matches): the first step
+# toward myGames importing Epic games. See scripts/probe-epic.mjs's header.
+# Epic's hosts are unreachable from the sandbox this repo is edited in.
+#
+# Input: EPIC_AUTH_CODE (repository secret). To get it: sign in at
+# https://www.epicgames.com in a browser, then open
+# https://www.epicgames.com/id/api/redirect?clientId=34a02cf8f4414e29b15921876da36f9a&responseType=code
+# in the same browser and copy the "authorizationCode" value from the JSON.
+# It is single-use and expires within minutes: save the secret and run this
+# workflow straight away. A used code is worthless, so there is nothing to
+# delete afterwards; every token it yields is masked in this log.
+#
+# The log is public (public repository): it lists game titles and play time.
+#
+# Optional: TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET for the IGDB matching
+# step; without them it is skipped.
+#
+# Read-only: a few dozen to a few hundred GETs to Epic (one catalog request
+# per namespace), and with Twitch a few hundred to IGDB.
+on:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: 'Also print the first library record and catalog item whole'
+        type: boolean
+        default: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      # Blobless + sparse checkout: skips mfl/PSD and images/, which no
+      # workflow here reads. Same five directories everywhere on purpose;
+      # see sync-fantasy-rosters.yml for the reasoning and the numbers.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Probe Epic
+        env:
+          EPIC_AUTH_CODE: ${{ secrets.EPIC_AUTH_CODE }}
+          TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
+          TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
+          PROBE_FULL: ${{ inputs.full }}
+        run: node scripts/probe-epic.mjs
