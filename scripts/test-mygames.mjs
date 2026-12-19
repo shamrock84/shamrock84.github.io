@@ -1237,7 +1237,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.deepEqual(buttonsFor('want'), ['Start', '×']);
   assert.deepEqual(buttonsFor('playing'), ['✓', '×'], 'Playing: ✓ and × move it, no remove');
   assert.deepEqual(buttonsFor('beaten'), ['Play again', '×'], 'a wrong tap is one tap to undo');
-  assert.deepEqual(buttonsFor('dropped'), ['Resume', '×']);
+  assert.deepEqual(buttonsFor('dropped'), ['↺', '×'], 'Did not finish: ↺ and the remove ×');
   // On a tile: Wishlist's × takes it off; Finished's × moves it to Did not finish at the last play.
   {
     const tile = (g) => {
@@ -1273,6 +1273,23 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     assert.deepEqual(p.c.sent, ['beaten', new Date(1761400000 * 1000).toISOString()], 'Playing ✓: Finished at the last play');
     p.made[1].click();
     assert.deepEqual(p.c.sent, ['dropped', new Date(1761400000 * 1000).toISOString()], 'Playing ×: Did not finish at the last play');
+    // Did not finish: ↺ back to Playing; × removes only once confirmed.
+    for (const yes of [false, true]) {
+      const d = (() => {
+        const made = [];
+        const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: {}, window: { confirm: (m) => { c.asked = m; return yes; } },
+          el: (tag, a) => { const b = { text: a.text, addEventListener(_, f) { b.click = f; } }; made.push(b); return b; },
+          setListed: (...a) => { c.sent = a.slice(1); }, removeListed: () => { c.sent = ['remove']; } };
+        runInNewContext(`${la}\nlistActions({ igdbId: 4, name: 'W', status: 'dropped' }, false);`, c);
+        return { made, c };
+      })();
+      d.made[0].click();
+      assert.deepEqual(d.c.sent, ['playing'], '↺ resumes');
+      d.c.sent = null;
+      d.made[1].click();
+      assert.ok(/Permanently remove W from all lists/.test(d.c.asked), 'asks first');
+      assert.deepEqual(d.c.sent, yes ? ['remove'] : null, yes ? 'confirmed: removed' : 'cancelled: nothing sent');
+    }
     const q = row({ igdbId: 3, name: 'Z', status: 'playing' });
     q.made[0].click();
     assert.deepEqual(q.c.sent, ['beaten', null], 'never played: now');

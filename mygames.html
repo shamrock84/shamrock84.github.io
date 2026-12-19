@@ -1724,8 +1724,11 @@
 	//   Playing: ✓ (to Finished) and × (to Did not finish), the Library's
 	//   round buttons, each dated the last time it was played (now if never);
 	//   no × that takes it off the lists.
-	//   Wishlist: Start. Finished: Play again. Did not finish: Resume. (Each
-	//   back to Playing, so a wrong tap is one tap to undo.)
+	//   Did not finish: ↺ (Resume, back to Playing) and the page's only ×
+	//   that takes a game off every list, behind a confirm, since the imports
+	//   then never add it back (games:dismissed).
+	//   Wishlist: Start. Finished: Play again. (Each back to Playing, so a
+	//   wrong tap is one tap to undo.)
 	// On a tile (`onTile`), myTV's small round buttons: a Wishlist tile has ▶
 	// (Start) and × (take it off); a Finished tile has ↺ (Play again) and ×,
 	// which moves it to Did not finish, dated the last time it was played (as
@@ -1758,9 +1761,16 @@
 			drop.addEventListener('click', () => setListed(g, 'dropped', lastIso));
 			return [done, drop];
 		}
+		if (g.status === 'dropped') {
+			const resume = el('button', { type: 'button', class: 'tile-btn', text: '↺', title: 'Resume: back to Playing', 'aria-label': `Resume ${g.name}` });
+			const x = el('button', { type: 'button', class: 'tile-btn ignore', text: '×', title: 'Permanently remove from all lists', 'aria-label': `Permanently remove ${g.name} from all lists` });
+			resume.disabled = busy; x.disabled = busy;
+			resume.addEventListener('click', () => setListed(g, 'playing'));
+			x.addEventListener('click', () => { if (window.confirm(`Permanently remove ${g.name} from all lists?\n\nThe Steam and PlayStation imports won't add it back.`)) removeListed(g); });
+			return [resume, x];
+		}
 		if (g.status === 'want') out.push(gameBtn('Start', () => setListed(g, 'playing'), busy, 'Move to Playing'));
 		if (g.status === 'beaten') out.push(gameBtn('Play again', () => setListed(g, 'playing'), busy, 'Move back to Playing'));
-		if (g.status === 'dropped') out.push(gameBtn('Resume', () => setListed(g, 'playing'), busy, 'Move back to Playing'));
 		const x = el('button', { type: 'button', class: 'game-remove', text: '×', title: `Take off ${LIST_LABEL[g.status]}`, 'aria-label': `Take ${g.name} off ${LIST_LABEL[g.status]}` });
 		x.disabled = busy;
 		x.addEventListener('click', () => removeListed(g));
