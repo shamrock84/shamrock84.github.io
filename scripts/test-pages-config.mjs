@@ -54,11 +54,14 @@ for (const p of MUST_PUBLISH) {
 
 // The root icons are melbostads.com's default icon (see index.html's head):
 // published, and byte-identical to famicons/, so a FAM icon change can't leave
-// the domain default behind.
+// the domain default behind. Compared by git blob id, which the index holds for
+// every tracked file: syntax-check.yml's sparse checkout has no famicons/.
+const blob = (f) => execFileSync('git', ['ls-files', '-s', '--', f], { cwd: root, encoding: 'utf8' }).split(/\s+/)[1];
 for (const [rootFile, src] of [['apple-touch-icon.png', 'famicons/apple-touch-icon.png'], ['apple-touch-icon-precomposed.png', 'famicons/apple-touch-icon.png'], ['favicon.ico', 'famicons/favicon.ico']]) {
   assert.ok(tracked.includes(rootFile), `${rootFile} must be tracked at the site root`);
   assert.ok(!exclude.find(e => covers(e, rootFile)), `${rootFile} must be published`);
-  assert.ok(readFileSync(new URL(rootFile, root)).equals(readFileSync(new URL(src, root))), `${rootFile} must match ${src}`);
+  assert.ok(blob(src), `${src} must be tracked`);
+  assert.equal(blob(rootFile), blob(src), `${rootFile} must match ${src}`);
 }
 
 console.log(`pages config ok (${exclude.length} excludes)`);
