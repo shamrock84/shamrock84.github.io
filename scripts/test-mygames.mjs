@@ -1698,7 +1698,24 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   for (const id of ['library-list', 'library-pager', 'library-note', 'library-played']) assert.ok(html.includes(`id="${id}"`), id);
   assert.ok(!html.includes('id="library-filter"'), 'the Search box filters the Library: no box of its own');
   assert.ok(html.includes('libraryFiltered(library, cardView.libplat, libraryPlayedEl.checked, searchInput.value)'));
-  assert.ok(!html.includes('h-history'), 'History is gone');
+  // History, back after the Library: games finished per year (CT, by `since`)
+  // and Recently played from the Library.
+  for (const id of ['h-history', 'history-chart', 'history-recent', 'history-note']) assert.ok(html.includes(`id="${id}"`), id);
+  const hist = {};
+  runInNewContext(`${helpers}\n${pick('ctYear')}\n${pick('historyModel')}\nthis.historyModel = historyModel;`, hist);
+  const list = [
+    { igdbId: 1, status: 'beaten', since: '2024-03-01T00:00:00Z' },
+    { igdbId: 2, status: 'beaten', since: '2026-01-01T03:00:00Z' }, // still Dec 31, 2025 in Central Time
+    { igdbId: 3, status: 'beaten', since: '2026-06-01T00:00:00Z' },
+    { igdbId: 4, status: 'dropped', since: '2023-06-01T00:00:00Z' },
+    { igdbId: 5, status: 'beaten', since: null },
+  ];
+  const h = hist.historyModel(list, rows, 2026, 2);
+  assert.equal(JSON.stringify(h.perYear), JSON.stringify([{ year: 2024, games: 1 }, { year: 2025, games: 1 }, { year: 2026, games: 1 }]), 'Finished only, Central Time years, first year through this one');
+  assert.equal(h.finished, 3);
+  assert.equal(JSON.stringify(hist.historyModel([{ status: 'beaten', since: '2023-05-01T12:00:00Z' }], [], 2026).perYear.map((y) => y.games)), '[1,0,0,0]', 'a year with none shows 0');
+  assert.equal(hist.historyModel([], [], 2026).perYear.length, 0, 'nothing finished: no chart');
+  assert.equal(JSON.stringify(h.recent.map((r) => [r.igdbId, r.at])), '[[2,300000],[4,200000]]', 'latest play on any platform, newest first, never played left out, capped');
   assert.ok(/loadLibrary\(\); \/\/ the import fills the Library's details/.test(html), 'an import reloads the Library');
 }
 
