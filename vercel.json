@@ -6,10 +6,32 @@
       "missing": [
         {
           "type": "host",
-          "value": "(tv|games|books|ffl|vst|fish|bangers)\\.melbostads\\.com"
+          "value": "(fam|tv|games|books|ffl|vst|fish|bangers)\\.melbostads\\.com"
         }
       ],
       "destination": "https://melbostads.com/$1",
+      "permanent": false
+    },
+    {
+      "source": "/(apple-touch-icon|apple-touch-icon-precomposed).png",
+      "has": [
+        {
+          "type": "host",
+          "value": "fam\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/famicons/apple-touch-icon.png?v=1",
+      "permanent": false
+    },
+    {
+      "source": "/favicon.ico",
+      "has": [
+        {
+          "type": "host",
+          "value": "fam\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/famicons/favicon.ico?v=1",
       "permanent": false
     },
     {
@@ -171,7 +193,7 @@
       "has": [
         {
           "type": "host",
-          "value": "(tv|games|books|ffl|vst|fish|bangers)\\.melbostads\\.com"
+          "value": "(fam|tv|games|books|ffl|vst|fish|bangers)\\.melbostads\\.com"
         }
       ],
       "destination": "https://melbostads.com/$1",
@@ -179,6 +201,16 @@
     }
   ],
   "rewrites": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "fam\\.melbostads\\.com"
+        }
+      ],
+      "destination": "/shells/fam.html"
+    },
     {
       "source": "/",
       "has": [
