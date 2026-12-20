@@ -145,7 +145,19 @@
 		try {
 			sessionStorage.setItem(SLIDE_KEY, JSON.stringify({ d: dir, t: Date.now() }));
 		} catch (e) { /* private mode: navigate without the slide */ }
-		location.assign(base() + site.href);
+		var url = base() + site.href;
+		// A cross-origin Location allows setting href (or replace()), not
+		// assign(), which would throw on the top window.
+		if (framed()) window.top.location.href = url;
+		else location.assign(url);
+	}
+
+	// Framed by a per-app host shell (shells/tv.html on tv.melbostads.com), a
+	// switch must leave the shell, not load the next site inside its frame. The
+	// shell is same-site, and a swipe or click is a user gesture, so WebKit lets
+	// the frame navigate the top window.
+	function framed() {
+		return window.top !== window.self;
 	}
 
 	// Only a navigation this switcher started gets the slide; a reload, a back
@@ -185,6 +197,7 @@
 		var a = document.createElement('a');
 		a.className = 'sw-item sw-side' + (Math.abs(x) > 1 ? ' sw-outer' : '');
 		a.href = base() + site.href;
+		if (framed()) a.target = '_top';
 		a.setAttribute('aria-label', site.name);
 		a.style.setProperty('--sw-x', String(x));
 		var pre = document.createElement('span');

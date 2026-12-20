@@ -32,6 +32,9 @@ exclude:
   - vercel.json
   - api
   - scripts
+  # Per-app host shells, served by Vercel on their own subdomains
+  # (vercel.json); nothing on melbostads.com loads them.
+  - shells
   # Photoshop sources and MFL's own developer docs (kept in the repo, see
   # mfl/README.md, but not ours to republish)
   - mfl/PSD

@@ -1,10 +1,61 @@
 {
-  "ignoreCommand": "git cat-file -e \"$VERCEL_GIT_PREVIOUS_SHA^{commit}\" 2>/dev/null && git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- api/ scripts/lib/providers.mjs scripts/lib/fantasypros.mjs config/leagues.json package.json vercel.json || exit 1",
+  "ignoreCommand": "git cat-file -e \"$VERCEL_GIT_PREVIOUS_SHA^{commit}\" 2>/dev/null && git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- api/ scripts/lib/providers.mjs scripts/lib/fantasypros.mjs config/leagues.json package.json vercel.json shells/ || exit 1",
   "redirects": [
     {
       "source": "/((?!api/|api$|_vercel/).*)",
+      "missing": [
+        {
+          "type": "host",
+          "value": "tv\\.melbostads\\.com"
+        }
+      ],
       "destination": "https://melbostads.com/$1",
       "permanent": false
+    },
+    {
+      "source": "/(apple-touch-icon|apple-touch-icon-precomposed).png",
+      "has": [
+        {
+          "type": "host",
+          "value": "tv\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/tvicons/apple-touch-icon.png?v=1",
+      "permanent": false
+    },
+    {
+      "source": "/favicon.ico",
+      "has": [
+        {
+          "type": "host",
+          "value": "tv\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/tvicons/favicon.ico?v=1",
+      "permanent": false
+    },
+    {
+      "source": "/((?!api/|api$|_vercel/|shells/).+)",
+      "has": [
+        {
+          "type": "host",
+          "value": "tv\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/$1",
+      "permanent": false
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "tv\\.melbostads\\.com"
+        }
+      ],
+      "destination": "/shells/tv.html"
     }
   ]
 }
