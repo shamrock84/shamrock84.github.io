@@ -63,6 +63,12 @@ scripts/*.mjs
 # makes the file correct under either reading. Do not remove it.
 !scripts/lib/
 
+# The root index.html (myFAM) goes, though: a real file beats a vercel.json
+# rewrite, so with it uploaded tv.melbostads.com/ served myFAM instead of the
+# myTV shell (shells/tv.html). Every other host redirects / to Pages before the
+# file is ever looked up, so nothing else is lost.
+/index.html
+
 # The HTML is deliberately kept, even though Pages is what actually serves it.
 # It is well under a megabyte against the 169 MB this file removes, and
 # excluding every static file would leave the deployment with no output

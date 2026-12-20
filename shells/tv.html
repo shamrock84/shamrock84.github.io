@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>myTV</title>
+	<meta property="og:title" content="myTV"/>
+	<meta property="og:image" content="https://melbostads.com/images/mytvlogo_large.png"/>
+	<!--
+		The tv.melbostads.com shell: myTV in a full-screen frame, on a host of
+		its own. Served by Vercel at tv.melbostads.com/ (vercel.json's host
+		rewrite), never by Pages (_config.yml excludes shells/).
+
+		Why it exists: Safari's Favorites grid appears to keep one icon per host,
+		so every melbostads.com favorite showed whichever app's touch icon was
+		stored first (myFFL's shield), whatever each page declared. Home Screen
+		and bookmarks were fine. A page on its own host gets its own tile. This is
+		a pilot: if the Favorites tile for tv.melbostads.com shows the TV, the
+		other apps follow; if not, the per-host explanation was wrong.
+
+		Icons are absolute melbostads.com URLs, since Vercel doesn't carry
+		tvicons/ (.vercelignore); vercel.json also points the host's root
+		/apple-touch-icon.png and /favicon.ico at them, in case Safari asks there.
+
+		The frame is same-site (tv.melbostads.com and melbostads.com share
+		melbostads.com), so WebKit gives it melbostads.com's own storage and the
+		myTV login carries over. The frame's address can't be read back across
+		origins, so only the starting #tab is passed in; site-switcher.js
+		navigates the whole window when it runs framed.
+	-->
+	<link rel="apple-touch-icon" href="https://melbostads.com/tvicons/apple-touch-icon.png?v=1">
+	<meta name="apple-mobile-web-app-title" content="myTV">
+	<link rel="icon" type="image/png" sizes="32x32" href="https://melbostads.com/tvicons/favicon-32x32.png?v=1">
+	<link rel="icon" type="image/png" sizes="16x16" href="https://melbostads.com/tvicons/favicon-16x16.png?v=1">
+	<link rel="shortcut icon" href="https://melbostads.com/tvicons/favicon.ico?v=1">
+	<meta name="theme-color" media="(prefers-color-scheme: light)" content="#4F2683">
+	<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#140f1e">
+	<style>
+		html, body { margin: 0; height: 100%; background: #f5f3f9; }
+		@media (prefers-color-scheme: dark) { html, body { background: #140f1e; } }
+		iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+	</style>
+</head>
+<body>
+	<iframe id="app" title="myTV"></iframe>
+	<noscript><a href="https://melbostads.com/mytv.html">Open myTV</a></noscript>
+	<script>
+		document.getElementById('app').src = 'https://melbostads.com/mytv.html' + location.search + location.hash;
+	</script>
+</body>
+</html>
