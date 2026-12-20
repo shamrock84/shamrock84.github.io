@@ -659,9 +659,15 @@ async function handleGamesList(req, res) {
       // Placed by hand: the Steam import may see it again.
       await storeHashDelete(store, GAMES_DISMISSED_KEY, String(write.game.igdbId));
     } else if (write && write.action === 'rate') {
+      // A listed game, or one in an import's library (the Library card rates
+      // games on no list too); never an id the manager has nowhere.
       const [hash] = await storeHashGetAll(store, [GAMES_LIST_KEY]);
-      if (!hash[String(write.igdbId)]) {
-        res.status(404).json({ error: 'Nothing was saved — that game is on none of your lists.' });
+      const inLibrary = async () => {
+        const libs = await Promise.all([STEAM_LIBRARY_KEY, PSN_LIBRARY_KEY, EPIC_LIBRARY_KEY].map((k) => storeGet(store, k).catch(() => null)));
+        return libs.some((lib) => lib && lib.games && typeof lib.games === 'object' && lib.games[String(write.igdbId)]);
+      };
+      if (!hash[String(write.igdbId)] && !(await inLibrary())) {
+        res.status(404).json({ error: 'Nothing was saved — that game is on none of your lists and in none of your libraries.' });
         return;
       }
       if (write.rating) await storeHashSet(store, GAMES_RATINGS_KEY, String(write.igdbId), { rating: write.rating, at: new Date().toISOString() });

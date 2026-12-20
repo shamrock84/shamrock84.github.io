@@ -371,9 +371,11 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   let failWrites = false;
   const dismissedLog = [];
   const ratings = new Map();
+  const libs = new Map(); // string keys (the import libraries), read with GET
   globalThis.fetch = async (url, init) => {
     assert.ok(String(url).startsWith('https://fake-upstash.test'), `only the store is called: ${url}`);
     upstashCalls++;
+    if (String(url).includes('/get/')) return new Response(JSON.stringify({ result: libs.get(decodeURIComponent(String(url).split('/get/')[1])) ?? null }), { status: 200 });
     const commands = JSON.parse(init.body);
     const out = commands.map(([cmd, key, field, val]) => {
       if (key === GAMES_DISMISSED_KEY) { if (failWrites) return { error: 'ERR boom' }; dismissedLog.push([cmd, field]); return { result: 1 }; }
@@ -442,8 +444,17 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     for (const bad of [11, -1, 4.5, '8', null]) assert.equal((await call('POST', { body: { resource: 'gameslist', action: 'rate', igdbId: 3, rating: bad }, token: good })).code, 400, String(bad));
     assert.equal(upstashCalls, 0);
     const notListed = await call('POST', { body: { resource: 'gameslist', action: 'rate', igdbId: 999, rating: 8 }, token: good });
-    assert.equal(notListed.code, 404, 'only a game on a list');
+    assert.equal(notListed.code, 404, 'only a game on a list or in a library');
     assert.equal(ratings.size, 0);
+    // A Library game on no list (the Library card's stars): any import's library counts.
+    libs.set(EPIC_LIBRARY_KEY, JSON.stringify({ games: { 999: { key: 'k', acquired: null } } }));
+    const inLib = await call('POST', { body: { resource: 'gameslist', action: 'rate', igdbId: 999, rating: 8 }, token: good });
+    assert.equal(inLib.code, 200, JSON.stringify(inLib.body));
+    assert.equal(JSON.parse(ratings.get('999')).rating, 8);
+    assert.ok(!hash.has('999'), 'rating never puts it on a list');
+    await call('POST', { body: { resource: 'gameslist', action: 'rate', igdbId: 999, rating: 0 }, token: good });
+    assert.equal(ratings.size, 0, 'and clears the same way');
+    libs.clear();
     r = await call('POST', { body: { resource: 'gameslist', action: 'rate', igdbId: 3, rating: 9 }, token: good });
     assert.equal(r.code, 200);
     assert.equal(r.body.games.find((g) => g.igdbId === 3).rating, 9);
@@ -1633,7 +1644,11 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.ok(html.includes("dropped: { key: 'mygames.droppedView', views: ['recent', 'rating'], start: 'rating'"), 'Did not finish opens on Rating, as myTV');
   assert.ok(html.includes("discover: { key: 'mygames.discoverView'"), 'Discover keeps the view it remembered');
   assert.ok(html.includes("writeList(g.igdbId, { action: 'rate', igdbId: g.igdbId, rating: value }"), 'a rating goes through the list write (one at a time per game)');
-  assert.ok(/const RATE_HOME = \{ review: [^}]*playing: [^}]*dropped: [^}]*\};/.test(html) && !/const RATE_HOME = \{[^}]*want:/.test(html), 'Want to play has no stars, as myTV’s Want to watch');
+  {
+    const rh = html.match(/const RATE_HOME = \{[^\n]*\};/)[0];
+    assert.ok(/review: .*playing: .*dropped: .*library: /.test(rh), 'Finished, Playing, Did not finish and the Library have stars');
+    assert.ok(!/\bwant:/.test(rh), 'Want to play has no stars, as myTV’s Want to watch');
+  }
 }
 
 // ---- Library: the page's sorting and filtering, run in a vm ----------------------------
@@ -1731,6 +1746,16 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   // List answers carry Epic ownership the way they carry play time (never stored).
   assert.deepEqual(withEpicOwned([{ igdbId: 10 }, { igdbId: 11 }], doc), [{ igdbId: 10, epic: { acquired: '2020-01-01' } }, { igdbId: 11 }]);
   assert.deepEqual(withEpicOwned([{ igdbId: 10 }], null), [{ igdbId: 10 }]);
+  // The Library rates like the list cards: its own bar, the manager's stars (list first, else the server's join).
+  assert.ok(html.includes('id="library-rate-bar"'));
+  assert.ok(/library: \(\) => \(library \|\| \[\]\)\.map\(\(g\) => \(\{ \.\.\.g, rating: libraryRating\(g\) \}\)\)/.test(html), 'RATE_HOME.library');
+  assert.ok(html.includes("[starsLine(live, 'library', true)]"), 'every Library row has the stars button');
+  {
+    const lr = html.match(/\t(function libraryRating\([\s\S]*?\n\t\})/)[1];
+    const c = { games: [{ igdbId: 1, rating: 6 }, { igdbId: 2 }] };
+    (await import("node:vm")).runInNewContext(`const listed = (id) => games.find((g) => g.igdbId === id) || null;\n${lr}\nthis.r = [libraryRating({ igdbId: 1, myRating: 9 }), libraryRating({ igdbId: 2, myRating: 9 }), libraryRating({ igdbId: 3, myRating: 4 }), libraryRating({ igdbId: 4 })];`, c);
+    assert.equal(JSON.stringify(c.r), '[6,null,4,null]', "a listed game's own stars (even none) win; else the server's");
+  }
   // Platform marks beside each name: PlayStation, Steam, Epic, from the joined libraries.
   assert.ok(/const OWNED_ICONS = \[\s*\['psn',[^\n]*\n\s*\['steam',[^\n]*\n\s*\['epic',/.test(html), "the manager's order");
   assert.ok(html.includes("el('div', { class: 'game-name' }, [title, ownedIcons(g)])"), 'rows: after the name');

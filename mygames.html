@@ -608,6 +608,7 @@
 			</div>
 			<div class="game-list" id="library-list"><p class="empty">Loading…</p></div>
 			<div class="pager hidden" id="library-pager"></div>
+			<div id="library-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a game"></div>
 		</section>
 	</div>
 	<div id="admin-view" class="hidden"></div>
@@ -1770,7 +1771,8 @@
 	}
 
 	async function writeList(id, payload, done) {
-		if (!isLoggedIn() || listBusy.has(id)) return;
+		if (!isLoggedIn() || listBusy.has(id)) return false;
+		let ok = false;
 		listBusy.add(id);
 		renderLists();
 		renderSearch();
@@ -1786,12 +1788,14 @@
 			games = Array.isArray(body.games) ? body.games : games;
 			gamesError = '';
 			setStatus(done, 'ok');
+			ok = true;
 		} catch (err) {
 			setStatus(`Couldn't save: ${err.message || err}`, 'error');
 		}
 		listBusy.delete(id);
 		renderLists();
 		renderSearch();
+		return ok;
 	}
 
 	function setListed(g, status, since) {
@@ -2034,7 +2038,9 @@
 	}
 	// The cards with a rating bar, and the rows each holds (Wishlist has
 	// none, as myTV's Want to watch).
-	const RATE_HOME = { review: () => shelfRows('beaten'), playing: () => shelfRows('playing'), dropped: () => shelfRows('dropped') };
+	// The Library's rows carry IGDB's rating as `rating`; the bar wants the
+	// manager's there, so it gets libraryRating's.
+	const RATE_HOME = { review: () => shelfRows('beaten'), playing: () => shelfRows('playing'), dropped: () => shelfRows('dropped'), library: () => (library || []).map((g) => ({ ...g, rating: libraryRating(g) })) };
 	const RATE_BAR_EL = Object.fromEntries(Object.keys(RATE_HOME).map((id) => [id, document.getElementById(`${id}-rate-bar`)]));
 	const RATE_BAR_HOME = Object.fromEntries(Object.keys(RATE_HOME).map((id) => [id, RATE_BAR_EL[id].parentNode]));
 	let rating = null; // the game being rated: { id, card }
@@ -2088,8 +2094,14 @@
 		const done = gameBtn('Done', () => { rating = null; renderRateBar(); }, false);
 		bar.append(el('span', { class: 'rate-bar-title', text: `Rate ${g.name}` }), starsBox, clear, done);
 	}
-	function rateGame(g, value) {
-		writeList(g.igdbId, { action: 'rate', igdbId: g.igdbId, rating: value }, value ? `Rated ${g.name} ${stars(value)}.` : `Cleared your rating of ${g.name}.`);
+	async function rateGame(g, value) {
+		const ok = await writeList(g.igdbId, { action: 'rate', igdbId: g.igdbId, rating: value }, value ? `Rated ${g.name} ${stars(value)}.` : `Cleared your rating of ${g.name}.`);
+		// A Library game on no list isn't in the list answer: keep its stars here.
+		const l = ok && library && library.find((x) => x.igdbId === g.igdbId);
+		if (l) {
+			if (value) l.myRating = value; else delete l.myRating;
+			renderLibrary();
+		}
 	}
 
 	// ---- Card views (myTV's CARD_VIEWS; keep in step) -------------------------------------
@@ -2240,22 +2252,28 @@
 		btn('×', last ? `Move to Did not finish, dropped ${shortDay(last * 1000)}` : 'Move to Did not finish', `Did not finish ${g.name}`, () => setListed(g, 'dropped', lastIso));
 		return out;
 	}
+	// The manager's stars on a Library game: its list's (the lists are live),
+	// else the server's join (games:ratings), which rateGame keeps current.
+	function libraryRating(g) {
+		const on = listed(g.igdbId);
+		return on ? on.rating || null : g.myRating || null;
+	}
 	function renderLibrary() {
 		const note = document.getElementById('library-note');
 		let rows = [];
 		let empty;
 		if (!library) empty = el('p', { class: `empty${libraryError ? ' error' : ''}`, text: libraryError ? `Couldn't load the Library: ${libraryError}` : 'Loading…' });
 		else {
-			rows = libraryRows(libraryFiltered(library, cardView.libplat, libraryPlayedEl.checked, libraryFilterEl.value), cardView.library, cardReverse.library, (g) => { const on = listed(g.igdbId); return on ? on.rating : null; });
+			rows = libraryRows(libraryFiltered(library, cardView.libplat, libraryPlayedEl.checked, libraryFilterEl.value), cardView.library, cardReverse.library, libraryRating);
 			empty = el('p', { class: 'empty', text: library.length ? 'No game in the Library matches.' : 'Games from your Steam, PlayStation and Epic libraries appear here after an import (Admin → Imports).' });
 		}
 		const size = libraryPageSize();
 		note.textContent = library ? `${plural(rows.length, 'game')}${rows.length !== library.length ? ` of ${library.length}` : ''}${libraryMissing ? ` · ${libraryMissing} still loading from IGDB` : ''}` : '';
 		fillPaged('library', rows, (g) => {
 			const on = listed(g.igdbId);
-			const live = on ? { ...g, rating: on.rating } : { ...g, rating: null };
+			const live = { ...g, rating: libraryRating(g) };
 			const bits = [on ? `On ${LIST_LABEL[on.status]}` : '', Number.isFinite(g.rating) ? `IGDB ${g.rating}` : ''].filter(Boolean).join(' · ');
-			return gameRow({ ...live, status: null }, libraryActions(g, on), bits, live.rating ? [el('span', { class: 'stars', 'aria-label': `${live.rating / 2} stars`, text: stars(live.rating) })] : []);
+			return gameRow({ ...live, status: null }, libraryActions(g, on), bits, [starsLine(live, 'library', true)]);
 		}, empty, size);
 		// Two columns, filled down the left first: the rows are split in half
 		// (the left gets the odd one), and each column's first row loses its rule.
@@ -2265,6 +2283,8 @@
 		box.classList.toggle('two-col', two);
 		box.style.gridTemplateRows = two ? `repeat(${Math.ceil(shown.length / 2)}, auto)` : '';
 		shown.forEach((r, i) => r.classList.toggle('col-top', two && i === Math.ceil(shown.length / 2)));
+		// Redrawing the rows dropped an open rating bar with them: put it back.
+		if (rating && rating.card === 'library') renderRateBar();
 	}
 	// Crossing the width keeps the first game shown on the new page.
 	LIBRARY_WIDE.addEventListener('change', () => {
