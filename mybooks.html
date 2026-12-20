@@ -573,26 +573,6 @@
 	<div id="content" class="hidden" style="display: flex; flex-direction: column; gap: 1rem;">
 		<section class="stats" id="stats" aria-label="Totals"></section>
 
-		<!-- Full width: the chart on the left, the ratings on the right; they
-		     stack on a phone (.years-split). -->
-		<section class="card" aria-labelledby="h-years">
-			<div class="years-split">
-				<div class="years-main">
-					<div class="card-head">
-						<h2 class="card-heading" id="h-years">History</h2>
-						<div class="pager hidden" id="years-pager"></div>
-					</div>
-					<div id="years"></div>
-				</div>
-				<div class="years-ratings">
-					<h3>Your ratings</h3>
-					<div id="ratings" style="display: flex; flex-direction: column; gap: 0.35rem;"></div>
-				</div>
-			</div>
-			<!-- A clicked rating's books, under both columns (renderRatings). -->
-			<div id="rating-books-slot"></div>
-		</section>
-
 		<!-- Side by side at half width each, one column on a phone. With nothing
 		     paused that card hides and Reading takes the row. -->
 		<div class="row row-even">
@@ -658,6 +638,26 @@
 				<div class="pager hidden" id="dnf-pager"></div>
 			</section>
 		</div>
+
+		<!-- Last, as on myTV and myGames. Full width: the chart on the left,
+		     the ratings on the right; they stack on a phone (.years-split). -->
+		<section class="card" aria-labelledby="h-years">
+			<div class="years-split">
+				<div class="years-main">
+					<div class="card-head">
+						<h2 class="card-heading" id="h-years">History</h2>
+						<div class="pager hidden" id="years-pager"></div>
+					</div>
+					<div id="years"></div>
+				</div>
+				<div class="years-ratings">
+					<h3>Your ratings</h3>
+					<div id="ratings" style="display: flex; flex-direction: column; gap: 0.35rem;"></div>
+				</div>
+			</div>
+			<!-- A clicked rating's books, under both columns (renderRatings). -->
+			<div id="rating-books-slot"></div>
+		</section>
 	</div>
 	</div>
 	<div id="admin-view" class="hidden"></div>
