@@ -15,7 +15,7 @@
 //  - the shell answers { type: 'melbostads-auth', token } to melbostads.com only;
 //  - an answer is taken only from the parent window, from an https
 //    *.melbostads.com origin (SHELL_ORIGIN). A token this page lacks is
-//    written to localStorage and the page reloads once, since every page
+//    written to localStorage and the page reloads, since every page
 //    reads its token when its script starts;
 //  - a page that logs in or out calls window.shellAuth.save(token | null),
 //    which the shell stores or clears. A page that has a token the shell
@@ -31,7 +31,8 @@
 
 	var KEY = 'mflAuthToken';
 	var SHELL_ORIGIN = /^https:\/\/[a-z0-9-]+\.melbostads\.com$/;
-	var RELOADED = 'shellAuthReloaded';
+	var RELOADED = 'shellAuthReloaded'; // when this tab last reloaded for a token
+	var RELOAD_GAP_MS = 15000;
 
 	var api = { SHELL_ORIGIN: SHELL_ORIGIN, save: function () {} };
 	if (typeof window === 'undefined') return;
@@ -68,12 +69,19 @@
 		var mine = read();
 		var theirs = typeof d.token === 'string' && d.token ? d.token : null;
 		if (theirs && !mine) {
-			// Reload only if the write stuck, and once a session, so storage
-			// that refuses writes can't loop.
-			var once = true;
-			try { once = !window.sessionStorage.getItem(RELOADED); window.sessionStorage.setItem(RELOADED, '1'); } catch (err) { /* the read-back below still guards */ }
+			// Reload only if the write stuck, and not again within
+			// RELOAD_GAP_MS, so storage that drops writes across a reload can't
+			// loop. Not "once a session": Safari keeps a tab's sessionStorage
+			// when it restores the tab, so a second restore in the same tab
+			// wrote the token and skipped the reload, leaving the page logged
+			// out until a manual refresh (myTV, December 2026).
+			var last = 0;
+			try { last = Number(window.sessionStorage.getItem(RELOADED)) || 0; } catch (err) { /* the read-back below still guards */ }
+			var now = Date.now();
 			try { window.localStorage.setItem(KEY, theirs); } catch (err) { return; }
-			if (once && read() === theirs) window.location.reload();
+			if (read() !== theirs || now - last < RELOAD_GAP_MS) return;
+			try { window.sessionStorage.setItem(RELOADED, String(now)); } catch (err) { /* reload anyway */ }
+			window.location.reload();
 		} else if (mine && mine !== theirs) {
 			send(mine);
 		}
