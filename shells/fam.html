@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>myFAM</title>
+	<meta property="og:title" content="myFAM"/>
+	<meta property="og:image" content="https://melbostads.com/images/famlogo_large.png"/>
+	<!-- myFAM on fam.melbostads.com. Why per-app host shells exist, and
+	     what each line here is for: shells/tv.html. -->
+	<link rel="apple-touch-icon" href="https://melbostads.com/famicons/apple-touch-icon.png?v=1">
+	<meta name="apple-mobile-web-app-title" content="myFAM">
+	<link rel="icon" type="image/png" sizes="32x32" href="https://melbostads.com/famicons/favicon-32x32.png?v=1">
+	<link rel="icon" type="image/png" sizes="16x16" href="https://melbostads.com/famicons/favicon-16x16.png?v=1">
+	<link rel="shortcut icon" href="https://melbostads.com/famicons/favicon.ico?v=1">
+	<meta name="theme-color" media="(prefers-color-scheme: light)" content="#4F2683">
+	<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#140f1e">
+	<style>
+		html, body { margin: 0; height: 100%; background: #f5f3f9; }
+		@media (prefers-color-scheme: dark) { html, body { background: #140f1e; } }
+		iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+	</style>
+</head>
+<body>
+	<iframe id="app" title="myFAM" allow="clipboard-write"></iframe>
+	<noscript><a href="https://melbostads.com/index.html">Open myFAM</a></noscript>
+	<script>
+		document.getElementById('app').src = 'https://melbostads.com/index.html' + location.search + location.hash;
+	</script>
+</body>
+</html>
