@@ -46,7 +46,7 @@ function fakeElement() {
 		classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
 		addEventListener() {}, removeEventListener() {},
 		appendChild: (child) => child, removeChild: (child) => child,
-		insertBefore: (child) => child, remove() {}, focus() {}, setAttribute() {},
+		insertBefore: (child) => child, remove() {}, focus() {}, setAttribute() {}, removeAttribute() {},
 		querySelector: () => null, querySelectorAll: () => [], closest: () => null,
 	};
 }
