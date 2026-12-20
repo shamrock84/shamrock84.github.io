@@ -41,11 +41,13 @@
 		that undoes it, removing that one play
 		by its Trakt history id; both patch the cached model server-side, and
 		an unanswered write is never retried (markWatched in tvshows.mjs).
-		The Add a show card searches Trakt (`action: 'search'`); a show not
+		The Search card's box filters every card by name as it's typed
+		(logged out too); its Search Trakt button (or Enter, logged in)
+		searches Trakt (`action: 'search'`); a show not
 		started yet can go on the watchlist (`action: 'watchlist'`) or be
 		started with ✓ S01E01 (the same watched button). Logged out the page
 		is read-only: no ✓, stop, Start, Restore, +/−, rating, US date or
-		Add a show, and no refresh button.
+		Trakt search, and no refresh button.
 
 		Logged in, an Admin tab has the Trakt card (connect the account,
 		Trakt's device flow) and the Tasks and Quick Links cards the other
@@ -609,13 +611,13 @@
 			<section class="stats" id="stats" aria-label="Totals"></section>
 
 			<section class="card" aria-labelledby="h-search">
-				<div class="card-head"><h2 class="card-heading" id="h-search">Add a show</h2><span class="search-head-end"><span class="card-note" id="search-note"></span><button type="button" class="search-close hidden" id="search-close" aria-label="Close search results" title="Close search results">×</button></span></div>
+				<div class="card-head"><h2 class="card-heading" id="h-search">Search</h2><span class="search-head-end"><span class="card-note" id="search-note"></span><button type="button" class="search-close hidden" id="search-close" aria-label="Close search results" title="Close search results">×</button></span></div>
 				<form class="search-form" id="search-form" role="search">
 					<span class="search-field">
-						<input type="search" id="search-input" placeholder="Search Trakt for a show" maxlength="100" autocomplete="off" aria-label="Search Trakt for a show">
+						<input type="search" id="search-input" placeholder="Filter this page by name, or search Trakt" maxlength="100" autocomplete="off" aria-label="Filter the cards by name, or search Trakt for a show">
 						<button type="button" class="search-clear hidden" id="search-clear" aria-label="Clear the search box" title="Clear">×</button>
 					</span>
-					<button type="submit" id="search-btn">Search</button>
+					<button type="submit" id="search-btn">Search Trakt</button>
 				</form>
 				<div id="search-results" class="show-list"></div>
 			</section>
@@ -2548,7 +2550,7 @@ var MyTV = (function () {
 	// keeps where the row was scrolled to (a ✓ elsewhere re-renders the page)
 	// unless the shows in it, or their order, changed. `lines` replaces what
 	// goes under the title (Discover, whose shows have no rating).
-	function fillStrip(id, rows, empty, lines) {
+	function fillStrip(id, rows, empty, lines, total = rows.length) {
 		const track = document.getElementById(id);
 		const key = rows.map((r) => r.id).join(',');
 		const keepLeft = key === track.dataset.key ? track.scrollLeft : 0;
@@ -2560,7 +2562,7 @@ var MyTV = (function () {
 		});
 		emptyNote(track, empty);
 		placeStrip(id, keepLeft);
-		document.getElementById(`${id}-note`).textContent = rows.length ? MyTV.plural(rows.length, 'show') : '';
+		document.getElementById(`${id}-note`).textContent = countNote(rows.length, total);
 	}
 
 	// A page of a list and its ‹ 1–5 of 20 › pager.
@@ -2586,17 +2588,31 @@ var MyTV = (function () {
 		pager.append(prev, el('span', { text: `${start + 1}–${Math.min(start + size, rows.length)} of ${rows.length}` }), next);
 	}
 	// A "Show N more" toggle for a secondary list (Caught up).
+	// While the Search box filters the page, the toggle's matches show open
+	// (a typed name shouldn't hide behind a closed toggle); its button then
+	// only labels them.
 	function fillToggle(btnId, boxId, openKey, rows, label, draw) {
 		const btn = document.getElementById(btnId);
 		const box = document.getElementById(boxId);
+		const open = showsOpen[openKey] || !!pageQuery();
 		btn.classList.toggle('hidden', !rows.length);
-		box.classList.toggle('hidden', !rows.length || !showsOpen[openKey]);
-		btn.textContent = `${showsOpen[openKey] ? 'Hide' : 'Show'} ${label} (${rows.length})`;
-		btn.setAttribute('aria-expanded', String(showsOpen[openKey]));
+		box.classList.toggle('hidden', !rows.length || !open);
+		btn.textContent = pageQuery() ? `${label} (${rows.length})` : `${open ? 'Hide' : 'Show'} ${label} (${rows.length})`;
+		btn.disabled = !!pageQuery();
+		btn.setAttribute('aria-expanded', String(open));
 		btn.onclick = () => { showsOpen[openKey] = !showsOpen[openKey]; renderShows(); };
 		box.textContent = '';
-		if (showsOpen[openKey]) rows.forEach((r) => box.appendChild(draw(r)));
+		if (open) rows.forEach((r) => box.appendChild(draw(r)));
 	}
+	// The Search card's box filters every card by name as it's typed (the
+	// Search Trakt button, or Enter, searches Trakt instead). Case and accents
+	// ignored (mygames.html's, keep in step).
+	const foldName = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+	const pageQuery = () => foldName(searchInput.value.trim());
+	const byPageQuery = (rows) => { const q = pageQuery(); return q ? rows.filter((r) => foldName(r.title).includes(q)) : rows; };
+	// "3 of 20 shows" while filtered; the empty text says what was typed.
+	const countNote = (shown, all) => (!shown ? '' : shown === all ? MyTV.plural(all, 'show') : `${shown} of ${MyTV.plural(all, 'show')}`);
+	const emptyText = (all, rows, text) => (all.length && !rows.length ? `No show here matches “${searchInput.value.trim()}”.` : text);
 	function emptyNote(box, text) { if (!box.children.length) box.appendChild(el('p', { class: 'card-note', text })); }
 
 	// ---- Add a show: search Trakt, then + Watchlist or ✓ S01E01 ----------------
@@ -2706,6 +2722,8 @@ var MyTV = (function () {
 	}
 
 	function renderSearch() {
+		// Logged out the box still filters the page; only Trakt's search needs a login.
+		document.getElementById('search-btn').classList.toggle('hidden', !isLoggedIn());
 		const box = document.getElementById('search-results');
 		const note = document.getElementById('search-note');
 		document.getElementById('search-btn').disabled = search.loading;
@@ -2724,20 +2742,26 @@ var MyTV = (function () {
 	const searchInput = document.getElementById('search-input');
 	const searchClear = document.getElementById('search-clear');
 	const syncSearchClear = () => searchClear.classList.toggle('hidden', !searchInput.value);
+	// Typing (or clearing) filters every card; each paged card goes back to its first page.
+	function applyPageFilter() {
+		syncSearchClear();
+		for (const k of Object.keys(showsPage)) showsPage[k] = 0;
+		if (shows) renderShows();
+	}
 	// The card's ×: closes the results (an answer still on its way is dropped)
 	// and empties the box too, so the card is back where it started.
 	document.getElementById('search-close').addEventListener('click', () => {
 		searchToken++;
 		search = { query: '', results: null, loading: false, error: '' };
 		searchInput.value = '';
-		syncSearchClear();
+		applyPageFilter();
 		renderSearch();
 	});
-	searchInput.addEventListener('input', syncSearchClear);
-	searchClear.addEventListener('click', () => { searchInput.value = ''; syncSearchClear(); searchInput.focus(); });
+	searchInput.addEventListener('input', applyPageFilter);
+	searchClear.addEventListener('click', () => { searchInput.value = ''; applyPageFilter(); searchInput.focus(); });
 	document.getElementById('search-form').addEventListener('submit', (e) => {
 		e.preventDefault();
-		runSearch(document.getElementById('search-input').value);
+		runSearch(searchInput.value);
 	});
 
 	function renderShows() {
@@ -2757,8 +2781,6 @@ var MyTV = (function () {
 		refresh.disabled = showsState === 'loading' || watchBusy !== null;
 		refresh.classList.toggle('spinning', showsState === 'loading');
 		message.classList.remove('error');
-		// Add a show is a write (search, then add): logged in only.
-		document.getElementById('h-search').closest('.card').classList.toggle('hidden', !isLoggedIn());
 		if (!shows) {
 			subtitle.textContent = 'From Trakt';
 			content.classList.add('hidden');
@@ -2795,19 +2817,21 @@ var MyTV = (function () {
 		// Watching: in progress, then the shows gone quiet for a year (the
 		// model's `stalled`) on the same pages, last watched first; then the
 		// shows caught up and waiting for more, behind a toggle.
-		const watchingRows = [...shows.watching, ...shows.stalled];
+		const watchingAll = [...shows.watching, ...shows.stalled];
+		const watchingRows = byPageQuery(watchingAll);
 		fillPaged('watching', watchingRows, (r) => watchingRow(r, now));
-		if (undoable && undoable.from === 'watching' && !watchingRows.some((r) => r.id === undoable.id) && !shows.dropped.some((r) => r.id === undoable.id)) {
+		if (undoable && undoable.from === 'watching' && !watchingAll.some((r) => r.id === undoable.id) && !shows.dropped.some((r) => r.id === undoable.id)) {
 			document.getElementById('watching').prepend(departedRow(undoable));
 		}
-		emptyNote(document.getElementById('watching'), 'Nothing in progress.');
-		document.getElementById('watching-note').textContent = watchingRows.length ? MyTV.plural(watchingRows.length, 'show') : '';
-		fillToggle('caughtup-btn', 'caughtup', 'caughtUp', shows.caughtUp, 'caught up, waiting for more', (r) => plainRow(r, now, r.status ? r.status.replace(/^\w/, (c) => c.toUpperCase()) : '', null, [starsLine(r, 'watching', true), ...holdLines(r, 'caughtup')]));
+		emptyNote(document.getElementById('watching'), emptyText(watchingAll, watchingRows, 'Nothing in progress.'));
+		document.getElementById('watching-note').textContent = countNote(watchingRows.length, watchingAll.length);
+		fillToggle('caughtup-btn', 'caughtup', 'caughtUp', byPageQuery(shows.caughtUp), 'caught up, waiting for more', (r) => plainRow(r, now, r.status ? r.status.replace(/^\w/, (c) => c.toUpperCase()) : '', null, [starsLine(r, 'watching', true), ...holdLines(r, 'caughtup')]));
 
 		// Airing soon, three local days a page (MyTV.airingPage), by day.
 		// An episode just watched early stays in place for the undo window, with its ✗.
 		const early = undoable && undoable.from === 'upcoming' && undoable.row && !shows.upcoming.some((u) => u.id === undoable.id && u.season === undoable.season && u.number === undoable.number);
-		const upList = early ? [...shows.upcoming, undoable.row].sort((a, b) => (a.firstAired || '').localeCompare(b.firstAired || '')) : shows.upcoming;
+		const upAll = early ? [...shows.upcoming, undoable.row].sort((a, b) => (a.firstAired || '').localeCompare(b.firstAired || '')) : shows.upcoming;
+		const upList = byPageQuery(upAll);
 		const win = MyTV.airingPage(upList, now, showsPage.upcoming);
 		showsPage.upcoming = win.page;
 		document.getElementById('upcoming-note').textContent = win.label;
@@ -2830,11 +2854,11 @@ var MyTV = (function () {
 			});
 			up.appendChild(group);
 		});
-		emptyNote(up, win.page === 0 ? `Nothing you watch airs in the next 3 days.` : `Nothing you watch airs ${win.label.replace(' – ', ' to ')}.`);
+		emptyNote(up, emptyText(upAll, upList, win.page === 0 ? `Nothing you watch airs in the next 3 days.` : `Nothing you watch airs ${win.label.replace(' – ', ' to ')}.`));
 		const upPager = document.getElementById('upcoming-pager');
 		upPager.textContent = '';
-		upPager.classList.toggle('hidden', !shows.upcoming.length);
-		if (shows.upcoming.length) {
+		upPager.classList.toggle('hidden', !upList.length);
+		if (upList.length) {
 			const prev = el('button', { type: 'button', class: 'pager-btn', 'aria-label': 'Earlier days', text: '‹' });
 			const next = el('button', { type: 'button', class: 'pager-btn', 'aria-label': 'Later days', text: '›' });
 			prev.disabled = win.page === 0;
@@ -2865,7 +2889,8 @@ var MyTV = (function () {
 			btn.textContent = on ? `${btn.dataset.label} ${rev ? '↑' : '↓'}` : btn.dataset.label;
 			btn.title = on ? `${orders[view][rev ? 1 : 0]}. Click for ${orders[view][rev ? 0 : 1].toLowerCase()}.` : orders[view][0];
 		});
-		fillStrip('review', reviewRows(shows), cardView.review === 'rated' ? 'No rated shows yet. Rate one from its stars.' : 'No finished shows yet.');
+		const reviewAll = reviewRows(shows), reviewShown = byPageQuery(reviewAll);
+		fillStrip('review', reviewShown, emptyText(reviewAll, reviewShown, cardView.review === 'rated' ? 'No rated shows yet. Rate one from its stars.' : 'No finished shows yet.'), null, reviewAll.length);
 		// Discover: Trakt's public Anticipated or Popular chart in its order
 		// (not yours; the model's `anticipated`/`popular`, null when the read
 		// failed), less the shows already on another card (MyTV.chartRows).
@@ -2873,24 +2898,26 @@ var MyTV = (function () {
 		// network TV), + (Want to watch, which also takes it off) and −
 		// (ignore) and its premiere date.
 		const chart = cardView.discover, chartName = chart === 'popular' ? 'Popular' : 'Anticipated';
-		fillStrip('discover', MyTV.chartRows(shows, chart), shows[chart] === null ? `Couldn't load Trakt's ${chartName} list. Try the refresh button.` : `Nothing new on Trakt's ${chartName} list.`, (r) => [tileNet(r), chartActions(r), meta2(r.firstAired ? MyTV.ctDate(r.firstAired) : (r.year ? String(r.year) : ''))]);
+		const chartAll = MyTV.chartRows(shows, chart), chartShown = byPageQuery(chartAll);
+		fillStrip('discover', chartShown, shows[chart] === null ? `Couldn't load Trakt's ${chartName} list. Try the refresh button.` : emptyText(chartAll, chartShown, `Nothing new on Trakt's ${chartName} list.`), (r) => [tileNet(r), chartActions(r), meta2(r.firstAired ? MyTV.ctDate(r.firstAired) : (r.year ? String(r.year) : ''))], chartAll.length);
 		renderRateBar();
 
 		// Want to watch: yet to premiere first, soonest first, then newest added
 		// (the server's order, sortWatchlist in tvshows.mjs); an unaired show
 		// says when it premieres.
-		fillPaged('watchlist', shows.watchlist, (r) => plainRow(r, now, [r.firstAired && Date.parse(r.firstAired) > now ? `premieres ${MyTV.ctDate(r.firstAired)}` : '', r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : ''].filter(Boolean).join(' · '), startButton(r)));
-		emptyNote(document.getElementById('watchlist'), 'Nothing you want to watch yet.');
-		document.getElementById('watchlist-note').textContent = shows.watchlist.length ? MyTV.plural(shows.watchlist.length, 'show') : '';
+		const watchlistRows = byPageQuery(shows.watchlist);
+		fillPaged('watchlist', watchlistRows, (r) => plainRow(r, now, [r.firstAired && Date.parse(r.firstAired) > now ? `premieres ${MyTV.ctDate(r.firstAired)}` : '', r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : ''].filter(Boolean).join(' · '), startButton(r)));
+		emptyNote(document.getElementById('watchlist'), emptyText(shows.watchlist, watchlistRows, 'Nothing you want to watch yet.'));
+		document.getElementById('watchlist-note').textContent = countNote(watchlistRows.length, shows.watchlist.length);
 
 		// Did not finish, by its toggle: Recent is the server's order (last
 		// watched first); Rating is best first, unrated last (MyTV.byRating).
 		// Reversed (the chosen button clicked again): oldest first, or worst
 		// first with unrated still last.
-		const droppedRows = cardView.dropped === 'recent' ? (cardReverse.dropped ? [...shows.dropped].reverse() : shows.dropped) : MyTV.byRating(shows.dropped, cardReverse.dropped);
+		const droppedRows = byPageQuery(cardView.dropped === 'recent' ? (cardReverse.dropped ? [...shows.dropped].reverse() : shows.dropped) : MyTV.byRating(shows.dropped, cardReverse.dropped));
 		fillPaged('dropped', droppedRows, (r) => plainRow(r, now, '', restoreButton(r), [starsLine(r, 'dropped', true)]));
-		emptyNote(document.getElementById('dropped'), 'No shows you didn\'t finish.');
-		document.getElementById('dropped-note').textContent = shows.dropped.length ? MyTV.plural(shows.dropped.length, 'show') : '';
+		emptyNote(document.getElementById('dropped'), emptyText(shows.dropped, droppedRows, 'No shows you didn\'t finish.'));
+		document.getElementById('dropped-note').textContent = countNote(droppedRows.length, shows.dropped.length);
 	}
 
 	function renderHistory(h, now) {
