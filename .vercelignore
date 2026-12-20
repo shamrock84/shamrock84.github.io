@@ -65,7 +65,7 @@ scripts/*.mjs
 
 # The root index.html (myFAM) goes, though: a real file beats a vercel.json
 # rewrite, so with it uploaded tv.melbostads.com/ served myFAM instead of the
-# myTV shell (shells/tv.html; likewise the games, books and ffl hosts). Every other host redirects / to Pages before the
+# myTV shell (shells/tv.html; likewise every app host). Every other host redirects / to Pages before the
 # file is ever looked up, so nothing else is lost.
 /index.html
 
