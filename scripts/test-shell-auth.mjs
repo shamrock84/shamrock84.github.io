@@ -76,12 +76,21 @@ function framedPage({ token = null, ancestor, top = true } = {}) {
   assert.equal(p.reloads, 1, 'already holding it, no second reload');
 }
 
-// Once a session: storage that drops the write can't loop.
+// No loop: a reload for a token moments ago is not repeated, in case the
+// storage drops the write across the reload.
 {
   const p = framedPage();
-  p.win.sessionStorage.setItem('shellAuthReloaded', '1');
+  p.win.sessionStorage.setItem('shellAuthReloaded', String(Date.now() - 2000));
   p.answer({ type: 'melbostads-auth', token: 'kept' });
-  assert.equal(p.reloads, 0, 'never a second reload in one session');
+  assert.equal(p.reloads, 0, 'no second reload within seconds');
+}
+// But a tab Safari restores keeps its sessionStorage: an earlier restore in
+// the same tab must not stop this one's reload (myTV stayed logged out).
+{
+  const p = framedPage();
+  p.win.sessionStorage.setItem('shellAuthReloaded', String(Date.now() - 3600000));
+  p.answer({ type: 'melbostads-auth', token: 'kept' });
+  assert.equal(p.reloads, 1, 'an older reload in the same tab does not block this one');
 }
 
 // Answers from anywhere else are ignored.
