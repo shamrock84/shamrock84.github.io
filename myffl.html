@@ -470,6 +470,25 @@
 			border-color: var(--accent);
 			color: #fff;
 		}
+		/* The Admin tab's count of open tasks (updateAdminTabBadge); the same
+		   pill on every site's Admin tab. */
+		.tab-badge {
+			display: inline-block;
+			box-sizing: border-box;
+			min-width: 1.15rem;
+			margin-left: 0.35rem;
+			padding: 0 0.3rem;
+			border-radius: 999px;
+			background: var(--accent);
+			color: #fff;
+			font-size: 0.72rem;
+			line-height: 1.15rem;
+			text-align: center;
+		}
+		.tab-btn.active .tab-badge {
+			background: #fff;
+			color: var(--accent);
+		}
 		/* Eight main tabs (seven logged out) wrap to three rows on a phone
 		   width, with "Admin" stranded alone on the last one. Trimming
 		   padding/gap and the type a notch closes that gap to two rows
@@ -5155,8 +5174,30 @@
 				return {};
 			}
 		}
+		// Every write of the task list goes through here, the plans pull's
+		// included (writePlansLocal), so this is where the Admin tab's badge
+		// learns of a change.
 		function writeTasksLocal(tasks) {
 			localStorage.setItem(TASKS_STORAGE_KEY, JSON.stringify(tasks || {}));
+			updateAdminTabBadge();
+		}
+		// The Admin tab's count of open (not done) tasks, the number the Tasks
+		// card's heading shows, so they show from any tab. Run by
+		// writeTasksLocal and by renderViewTabs, which rebuilds the button;
+		// hidden at zero. The tab only exists logged in.
+		function updateAdminTabBadge() {
+			const btn = document.getElementById('admin-tab');
+			if (!btn) return;
+			const open = Object.values(loadTasks()).filter((t) => t && typeof t === 'object' && !t.done).length;
+			let badge = btn.querySelector('.tab-badge');
+			if (!open) {
+				if (badge) badge.remove();
+				btn.removeAttribute('aria-label');
+				return;
+			}
+			if (!badge) badge = btn.appendChild(el('span', { class: 'tab-badge', 'aria-hidden': 'true' }));
+			badge.textContent = String(open);
+			btn.setAttribute('aria-label', `${btn.dataset.label}, ${open} open task${open === 1 ? '' : 's'}`);
 		}
 		function makeTaskId() {
 			return `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -18164,9 +18205,12 @@
 						text: VIEW_LABELS[view] || view,
 					});
 					btn.dataset.view = view;
+					btn.dataset.label = VIEW_LABELS[view] || view;
+					if (view === 'admin') btn.id = 'admin-tab';
 					btn.addEventListener('click', () => switchToView(view));
 					tabsEl.appendChild(btn);
 				}
+				updateAdminTabBadge();
 			} else {
 				tabsEl.classList.add('hidden');
 			}

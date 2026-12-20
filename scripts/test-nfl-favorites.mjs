@@ -38,6 +38,7 @@ function domNode(tag = 'div') {
 		addEventListener(type, fn) { (n.listeners[type] = n.listeners[type] || []).push(fn); },
 		removeEventListener() {},
 		setAttribute(k, v) { n.attrs[k] = v; },
+		removeAttribute(k) { delete n.attrs[k]; },
 		getAttribute(k) { return n.attrs[k]; },
 		focus() {}, remove() {},
 		appendChild(c) { n.children.push(c); return c; },

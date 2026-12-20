@@ -122,6 +122,9 @@
 		}
 		.tab-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 		.tab-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		/* The Admin tab's count of open tasks (updateAdminTabBadge). */
+		.tab-badge { display: inline-block; min-width: 1.15rem; margin-left: 0.35rem; padding: 0 0.3rem; border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.72rem; line-height: 1.15rem; text-align: center; box-sizing: border-box; }
+		.tab-btn.active .tab-badge { background: #fff; color: var(--accent); }
 
 		.card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 0.8rem; }
 		.card-heading { margin: 0 0 0.6rem; font-size: 1.05rem; color: var(--accent); }
@@ -922,7 +925,26 @@
 		// Backlog last.
 		const categoryTier = (key) => (key === 'Bug' ? 0 : key === 'Manual Task' ? 2 : key === 'Site Enhancement' ? 3 : key === 'Backlog' ? 5 : 4);
 
+		// The Admin tab's count of open (not done) tasks, so they show from any tab.
+		// refreshTasksCard calls it after every load, change and save; renderTabs
+		// after rebuilding the button. Hidden until the list has loaded, and at zero.
+		function updateAdminTabBadge() {
+			const btn = document.getElementById('admin-tab');
+			if (!btn) return;
+			const open = isLoggedIn() && tasksState === 'ready' ? Object.values(tasks).filter((t) => t && !t.done).length : 0;
+			let badge = btn.querySelector('.tab-badge');
+			if (!open) {
+				if (badge) badge.remove();
+				btn.removeAttribute('aria-label');
+				return;
+			}
+			if (!badge) badge = btn.appendChild(el('span', { class: 'tab-badge', 'aria-hidden': 'true' }));
+			badge.textContent = String(open);
+			btn.setAttribute('aria-label', `Admin, ${open} open task${open === 1 ? '' : 's'}`);
+		}
+
 		function refreshTasksCard() {
+			updateAdminTabBadge();
 			if (!tasksCardEl || !tasksCardEl.isConnected) return;
 			const next = buildTasksCard();
 			tasksCardEl.replaceWith(next);
@@ -1656,9 +1678,10 @@
 		}
 
 		// Coming back to the page (switching apps on a phone or iPad, or restoring
-		// it from the back/forward cache) refreshes the task list too.
+		// it from the back/forward cache) refreshes the task list too, on any tab:
+		// the Admin tab's badge counts it.
 		function refreshTasksIfVisible() {
-			if (tab === 'admin' && isLoggedIn() && document.visibilityState === 'visible') loadTasks();
+			if (isLoggedIn() && document.visibilityState === 'visible') loadTasks();
 		}
 		document.addEventListener('visibilitychange', refreshTasksIfVisible);
 		window.addEventListener('pageshow', refreshTasksIfVisible);
@@ -2212,9 +2235,11 @@
 			for (const [id, label, loginOnly] of TABS) {
 				if (loginOnly && !isLoggedIn()) continue;
 				const btn = el('button', { type: 'button', class: `tab-btn${tab === id ? ' active' : ''}`, role: 'tab', 'aria-selected': String(tab === id), text: label });
+				if (id === 'admin') btn.id = 'admin-tab';
 				btn.addEventListener('click', () => setTab(id));
 				nav.appendChild(btn);
 			}
+			updateAdminTabBadge();
 		}
 
 		function renderAll() {
@@ -2222,6 +2247,7 @@
 			syncHash('fishing');
 			renderLogin();
 			renderTabs();
+			if (isLoggedIn() && tasksState === 'idle') loadTasks(); // the Admin tab's badge counts them from any tab
 			renderQuickLinks();
 			const view = document.getElementById('view');
 			view.textContent = '';

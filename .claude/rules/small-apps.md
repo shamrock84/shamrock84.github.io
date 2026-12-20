@@ -44,7 +44,7 @@ paths:
 
 ## Shared across all seven
 
-- **Tasks and Quick Links are the same cards on every site; keep them in step.** Each site has its own Upstash keys (`vikings:*`, `bangers:*`, `fam:*`, `fish:*`, `books:*`, `tv:*`, `games:*`; **never share keys**). Quick-links GET is public; tasks GET and every POST are login-gated. `BANGERS_TASKS=1` / `FAM_TASKS=1` / `FISH_TASKS=1` / `BOOKS_TASKS=1` / `TV_TASKS=1` / `GAMES_TASKS=1` point the task scripts at them (`test-fam.mjs`, `test-mytv.mjs`, `test-mygames.mjs`).
+- **Tasks and Quick Links are the same cards on every site; keep them in step.** Each site has its own Upstash keys (`vikings:*`, `bangers:*`, `fam:*`, `fish:*`, `books:*`, `tv:*`, `games:*`; **never share keys**). Every Admin tab, myffl.html's too, carries an open-task count (`updateAdminTabBadge`), so logged-in pages load the task list on any tab. Quick-links GET is public; tasks GET and every POST are login-gated. `BANGERS_TASKS=1` / `FAM_TASKS=1` / `FISH_TASKS=1` / `BOOKS_TASKS=1` / `TV_TASKS=1` / `GAMES_TASKS=1` point the task scripts at them (`test-fam.mjs`, `test-mytv.mjs`, `test-mygames.mjs`).
 - **Every site's tabs take `#<tab>` links and the address follows the tab** (`tabFromHash`/`syncHash`; myFFL's `viewFromHash`). Keep the eight in step.
 - **The "Dev" Quick Links group's source is myFFL's copy in `config/leagues.json`**; edit it there, then run `sync-dev-quicklinks.yml` (`test-sync-dev-quicklinks.mjs`) to rewrite the other seven.
 - **New endpoints ride `api/fam.js`** (the 12-function cap): myFish, myBooks, myTV and myGames have none of their own.
