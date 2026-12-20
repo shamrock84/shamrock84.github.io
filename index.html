@@ -7,6 +7,13 @@
 	<script src="/site-switcher.js" data-site="fam"></script>
 	<meta property="og:title" content="The Melbostads"/>
 	<meta property="og:image" content="https://melbostads.com/images/famlogo_large.png"/>
+	<!-- famicons/ is also copied to the site root (/apple-touch-icon.png,
+	     /apple-touch-icon-precomposed.png, /favicon.ico), where browsers look
+	     for a domain's default icon when a page names none. Safari's Favorites
+	     keep one icon per host, so this makes FAM melbostads.com's default; the
+	     apps with their own Favorites tiles live on their own hosts (shells/).
+	     Replace the root copies with famicons/ if it changes
+	     (test-pages-config.mjs checks they match). -->
 	<link rel="apple-touch-icon" href="/famicons/apple-touch-icon.png?v=1">
 	<link rel="icon" type="image/png" sizes="32x32" href="/famicons/favicon-32x32.png?v=1">
 	<link rel="icon" type="image/png" sizes="16x16" href="/famicons/favicon-16x16.png?v=1">
