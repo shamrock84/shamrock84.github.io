@@ -52,4 +52,13 @@ for (const p of MUST_PUBLISH) {
   assert.ok(!hit, `"${p}" is loaded by URL but excluded by "${hit}"`);
 }
 
+// The root icons are melbostads.com's default icon (see index.html's head):
+// published, and byte-identical to famicons/, so a FAM icon change can't leave
+// the domain default behind.
+for (const [rootFile, src] of [['apple-touch-icon.png', 'famicons/apple-touch-icon.png'], ['apple-touch-icon-precomposed.png', 'famicons/apple-touch-icon.png'], ['favicon.ico', 'famicons/favicon.ico']]) {
+  assert.ok(tracked.includes(rootFile), `${rootFile} must be tracked at the site root`);
+  assert.ok(!exclude.find(e => covers(e, rootFile)), `${rootFile} must be published`);
+  assert.ok(readFileSync(new URL(rootFile, root)).equals(readFileSync(new URL(src, root))), `${rootFile} must match ${src}`);
+}
+
 console.log(`pages config ok (${exclude.length} excludes)`);
