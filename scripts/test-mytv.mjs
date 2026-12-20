@@ -645,7 +645,29 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   const fn = (name) => html.slice(html.indexOf(`function ${name}(`), html.indexOf(`function ${name}(`) + 200);
   for (const name of ['startButton', 'restoreButton', 'chartActions']) assert.ok(fn(name).includes('if (!isLoggedIn()) return null;'), `${name}: logged in only`);
   assert.ok(html.includes("const actions = !isLoggedIn() ? null : undo ?"), 'Watching rows: no ✓ or stop logged out');
-  assert.ok(html.includes("document.getElementById('h-search').closest('.card').classList.toggle('hidden', !isLoggedIn())"), 'Add a show: logged in only');
+  assert.ok(!html.includes("getElementById('h-search').closest('.card').classList.toggle('hidden'"), 'the Search card shows logged out too: its box filters the page');
+  assert.ok(html.includes('<button type="submit" id="search-btn">Search Trakt</button>'));
+  assert.ok(html.includes("document.getElementById('search-btn').classList.toggle('hidden', !isLoggedIn());"), 'only Trakt search needs a login');
+  assert.ok(/async function runSearch\(query\) \{[^}]*if \(!q \|\| !isLoggedIn\(\)\) return;/.test(html), 'Enter logged out searches nothing');
+  assert.ok(html.includes("searchInput.addEventListener('input', applyPageFilter);"), 'typing filters every card');
+  for (const call of ['byPageQuery(watchingAll)', 'byPageQuery(shows.caughtUp)', 'byPageQuery(upAll)', 'byPageQuery(reviewAll)', 'byPageQuery(chartAll)', 'byPageQuery(shows.watchlist)', 'byPageQuery(cardView.dropped']) assert.ok(html.includes(call), `every card is filtered: ${call}`);
+  {
+    const { runInNewContext: run } = await import('node:vm');
+    const pick = (re) => html.match(re)[1];
+    const c = { searchInput: { value: '' }, MyTV: { plural: (n, w) => `${n} ${w}${n === 1 ? '' : 's'}` } };
+    run(`${pick(/\t(const foldName = [^\n]*)/)}\n${pick(/\t(const pageQuery = [^\n]*)/)}\n${pick(/\t(const byPageQuery = [^\n]*)/)}\n${pick(/\t(const countNote = [^\n]*)/)}\n${pick(/\t(const emptyText = [^\n]*)/)}\nthis.f = byPageQuery; this.n = countNote; this.e = emptyText;`, c);
+    const rows = [{ title: 'Pokémon Concierge' }, { title: 'Severance' }, { title: 'The Bear' }];
+    assert.equal(c.f(rows).length, 3, 'empty box: every show');
+    c.searchInput.value = '  pokemon ';
+    assert.equal(JSON.stringify(c.f(rows).map((r) => r.title)), '["Pokémon Concierge"]', 'case and accents ignored');
+    c.searchInput.value = 'BEAR';
+    assert.equal(c.f(rows).length, 1);
+    assert.equal(c.n(2, 20), '2 of 20 shows');
+    assert.equal(c.n(3, 3), '3 shows');
+    assert.equal(c.n(0, 3), '');
+    assert.equal(c.e(rows, [], 'Nothing yet.'), 'No show here matches “BEAR”.');
+    assert.equal(c.e([], [], 'Nothing yet.'), 'Nothing yet.', 'an empty card keeps its own text');
+  }
   const fam = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
   assert.ok(fam.includes("const TV_PUBLIC_ACTIONS = ['shows'];") && fam.includes('loggedIn ? await loadShows({ ...ctx, refresh: req.body.refresh === true }) : await publicShows(ctx)'), 'only shows is public, and never a sync');
   assert.ok(/async function handleTvRefresh[\s\S]*?cronAuthorized\(req, process\.env\.GAMETIME_CHECK_SECRET\)[\s\S]*?loadShows\(\{ \.\.\.ctx, refresh: true \}\)/.test(fam), 'tvrefresh: the scheduler rebuilds the model');
@@ -1180,7 +1202,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   for (const raw of ['undrop', 'history-remove', 'watchlist-remove']) assert.ok(!actions.includes(`'${raw}'`), `${raw} is not callable raw`);
   // The page: Restore on Dropped rows, stop only on Watching rows, no Start button (tried and removed).
   assert.ok(html.includes("fillPaged('dropped', droppedRows, (r) => plainRow(r, now, '', restoreButton(r), [starsLine(r, 'dropped', true)]));"));
-  assert.ok(/fillPaged\('watchlist', shows\.watchlist, \(r\) => plainRow\(r, now, .*, startButton\(r\)\)\);/.test(html), 'Start on Want to watch rows');
+  assert.ok(/fillPaged\('watchlist', watchlistRows, \(r\) => plainRow\(r, now, .*, startButton\(r\)\)\);/.test(html), 'Start on Want to watch rows');
   assert.ok(actions.includes("'start-show'"));
   assert.equal((html.match(/[ (]stopButton\(\w+\)[\],)]/g) || []).length, 1, 'the stop button is on Watching only');
   assert.ok(actions.includes("'drop-show'"));
@@ -1328,7 +1350,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.ok(!html.includes('id="h-anticipated"') && !html.includes('id="h-popular"') && !html.includes('id="anticipated"') && !html.includes('id="popular"'), 'no separate Anticipated or Popular card');
   assert.ok(html.includes('<div class="strip strip-tiles" id="discover"></div>'));
   assert.equal((html.match(/class="strip-btn" data-strip="discover"/g) || []).length, 2, '‹ and ›');
-  assert.match(html, /fillStrip\('discover', MyTV\.chartRows\(shows, chart\),/);
+  assert.match(html, /const chartAll = MyTV\.chartRows\(shows, chart\), chartShown = byPageQuery\(chartAll\);\s*fillStrip\('discover', chartShown,/);
   assert.ok(!/<section[^>]*h-\w+[^>]*>/.test(html.slice(html.indexOf('</section>', at('h-discover')), at('h-history')).replace(/<section class="card" aria-labelledby="h-history">/, '')), 'nothing between Discover and History');
 }
 {
@@ -1714,7 +1736,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.equal(T.byRating(undefined).length, 0);
   assert.deepEqual([...T.byRating(dnf, true).map((r) => r.id)], [1, 4, 3, 5, 2], 'worst first, unrated still last, ties in order');
   // Its toggle: Recent (the server's order) or Rating, opening on Rating.
-  assert.ok(html.includes("const droppedRows = cardView.dropped === 'recent' ? (cardReverse.dropped ? [...shows.dropped].reverse() : shows.dropped) : MyTV.byRating(shows.dropped, cardReverse.dropped);"));
+  assert.ok(html.includes("const droppedRows = byPageQuery(cardView.dropped === 'recent' ? (cardReverse.dropped ? [...shows.dropped].reverse() : shows.dropped) : MyTV.byRating(shows.dropped, cardReverse.dropped));"));
   assert.ok(html.includes("dropped: { key: 'tvDroppedView', views: ['recent', 'rating'], start: 'rating', orders: { recent: ['Most recent first', 'Oldest first'], rating: ['Best first', 'Worst first'] } },"));
   // Clicking the chosen button again reverses a sort card's order (only
   // cards with `orders`); a new view starts unreversed.
@@ -1729,7 +1751,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
 // the same pages, with Caught up behind a toggle at the bottom of the card
 // (moved from Airing soon); there is no separate "not watched in a year" list.
 {
-  assert.match(html, /const watchingRows = \[\.\.\.shows\.watching, \.\.\.shows\.stalled\];\n\t\tfillPaged\('watching', watchingRows,/);
+  assert.match(html, /const watchingAll = \[\.\.\.shows\.watching, \.\.\.shows\.stalled\];\n\t\tconst watchingRows = byPageQuery\(watchingAll\);\n\t\tfillPaged\('watching', watchingRows,/);
   assert.ok(!html.includes('id="stalled'), 'no stalled list or button');
   const watchingCard = html.slice(html.indexOf('aria-labelledby="h-watching"'), html.indexOf('aria-labelledby="h-upcoming"'));
   assert.ok(watchingCard.includes('id="caughtup-btn"') && watchingCard.includes('id="caughtup"'), 'Caught up sits in the Watching card');
