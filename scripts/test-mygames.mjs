@@ -299,8 +299,25 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
 // ---- IGDB search: the page --------------------------------------------------------
 {
   assert.ok(html.includes("resource: 'gamesearch'"), 'the page posts to gamesearch');
-  assert.ok(html.includes('<section class="card hidden" aria-labelledby="h-search" id="search-card">'), 'Add a game starts hidden (logged out)');
-  assert.ok(html.includes("card.classList.toggle('hidden', !isLoggedIn());"), 'and shows only logged in');
+  assert.ok(html.includes('<section class="card" aria-labelledby="h-search" id="search-card">'), 'the Search card shows logged out too: its box filters the page');
+  assert.ok(html.includes('<button type="submit" id="search-btn">Search IGDB</button>'));
+  assert.ok(html.includes("document.getElementById('search-btn').classList.toggle('hidden', !isLoggedIn());"), 'only IGDB search needs a login');
+  assert.ok(html.includes("searchInput.addEventListener('input', applyPageFilter);"), 'typing filters every card');
+  {
+    const { runInNewContext: run } = await import('node:vm');
+    const pick = (re) => html.match(re)[1];
+    const c = { searchInput: { value: '' }, plural: (n, w) => `${n} ${w}${n === 1 ? '' : 's'}` };
+    run(`${pick(/\t(const foldName = [^\n]*)/)}\n${pick(/\t(const pageQuery = [^\n]*)/)}\n${pick(/\t(const byPageQuery = [^\n]*)/)}\n${pick(/\t(const countNote = [^\n]*)/)}\nthis.f = byPageQuery; this.n = countNote;`, c);
+    const rows = [{ name: 'Pokémon Legends' }, { name: 'Hades' }, { name: 'Hades II' }];
+    assert.equal(c.f(rows).length, 3, 'empty box: every game');
+    c.searchInput.value = '  pokemon ';
+    assert.equal(JSON.stringify(c.f(rows).map((g) => g.name)), '["Pokémon Legends"]', 'case and accents ignored');
+    c.searchInput.value = 'hades';
+    assert.equal(c.f(rows).length, 2);
+    assert.equal(c.n(2, 149), '2 of 149 games');
+    assert.equal(c.n(3, 3), '3 games');
+    assert.equal(c.n(0, 3), '');
+  }
   assert.ok(/function renderAll\(\) \{[\s\S]*?renderSearch\(\);[\s\S]*?\n\t\}/.test(html), 'renderAll repaints it on log in and out');
   assert.ok(html.includes('maxlength="120"'), 'the box allows what the server allows');
 }
@@ -486,7 +503,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.ok(/fetch\(`\$\{API_URL\}\?resource=gameslist`, \{ cache: 'no-store' \}\)/.test(html), 'the read sends no login (public)');
   assert.ok(/function listActions\(g, onTile\) \{\s*if \(!isLoggedIn\(\)\) return \[\];/.test(html), 'list rows have no buttons logged out');
   assert.ok(/function renderAll\(\) \{[\s\S]*?renderLists\(\);[\s\S]*?\n\t\}/.test(html), 'renderAll repaints the lists on log in and out');
-  assert.ok(/function renderLists\(\) \{[\s\S]*?getElementById\(`\$\{status\}-note`\)\.textContent = games && rows\.length \? plural\(rows\.length, 'game'\) : ''/.test(html), 'each card’s count reads “N games”, not a bare number');
+  assert.ok(/function renderLists\(\) \{[\s\S]*?getElementById\(`\$\{status\}-note`\)\.textContent = games \? countNote\(rows\.length, all\.length\) : ''/.test(html), 'each card’s count reads “N games” (“N of M games” filtered), not a bare number');
   for (const id of ['playing-list', 'want-list', 'stat-playing', 'stat-want']) assert.ok(html.includes(`id="${id}"`), id);
 }
 
@@ -1678,7 +1695,9 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.equal(ids(ctx.libraryFiltered(rows, 'psn', false, '')), '[2,4]');
   assert.equal(ids(ctx.libraryFiltered(rows, 'steam', true, '')), '[1,4]', 'Played only drops the never-played');
   assert.equal(ids(ctx.libraryFiltered(rows, 'all', false, ' pokemon ')), '[4]', 'case and accents ignored');
-  for (const id of ['library-list', 'library-pager', 'library-note', 'library-filter', 'library-played']) assert.ok(html.includes(`id="${id}"`), id);
+  for (const id of ['library-list', 'library-pager', 'library-note', 'library-played']) assert.ok(html.includes(`id="${id}"`), id);
+  assert.ok(!html.includes('id="library-filter"'), 'the Search box filters the Library: no box of its own');
+  assert.ok(html.includes('libraryFiltered(library, cardView.libplat, libraryPlayedEl.checked, searchInput.value)'));
   assert.ok(!html.includes('h-history'), 'History is gone');
   assert.ok(/loadLibrary\(\); \/\/ the import fills the Library's details/.test(html), 'an import reloads the Library');
 }

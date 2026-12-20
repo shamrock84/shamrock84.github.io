@@ -149,7 +149,6 @@
 		   Played only, wrapping under the head on a narrow screen. */
 		.library-controls { display: flex; flex-wrap: wrap; gap: 0.5rem 0.8rem; align-items: center; margin: 0 0 0.6rem; }
 		.library-controls .view-toggle { margin-left: 0; flex-wrap: wrap; }
-		.library-filter { flex: 1 1 10rem; min-width: 8rem; padding: 0.3rem 0.6rem; border: 1px solid var(--border); border-radius: 999px; background: var(--card-bg); color: var(--text); font: inherit; font-size: 0.85rem; }
 		/* Wider screens: the Library in two columns, read down the left then
 		   the right (renderLibrary sets the rows and marks .col-top). */
 		@media (min-width: 48rem) {
@@ -508,14 +507,14 @@
 		<!-- Add a game: an IGDB search (api/fam.js resource=gamesearch), logged
 		     in only, so the card is hidden logged out. Each result goes on Want
 		     to play or Playing (gameslist), or says which list it is on. -->
-		<section class="card hidden" aria-labelledby="h-search" id="search-card">
-			<div class="card-head"><h2 class="card-heading" id="h-search">Add a game</h2><span class="search-head-end"><span class="card-note" id="search-note"></span><button type="button" class="search-close hidden" id="search-close" aria-label="Close search results" title="Close search results">×</button></span></div>
+		<section class="card" aria-labelledby="h-search" id="search-card">
+			<div class="card-head"><h2 class="card-heading" id="h-search">Search</h2><span class="search-head-end"><span class="card-note" id="search-note"></span><button type="button" class="search-close hidden" id="search-close" aria-label="Close search results" title="Close search results">×</button></span></div>
 			<form class="search-form" id="search-form" role="search">
 				<span class="search-field">
-					<input type="search" id="search-input" placeholder="Search IGDB for a game" maxlength="120" autocomplete="off" aria-label="Search IGDB for a game">
+					<input type="search" id="search-input" placeholder="Filter this page by name, or search IGDB" maxlength="120" autocomplete="off" aria-label="Filter the cards by name, or search IGDB for a game">
 					<button type="button" class="search-clear hidden" id="search-clear" aria-label="Clear the search box" title="Clear">×</button>
 				</span>
-				<button type="submit" id="search-btn">Search</button>
+				<button type="submit" id="search-btn">Search IGDB</button>
 			</form>
 			<div id="search-results" class="game-list"></div>
 		</section>
@@ -603,7 +602,6 @@
 					<button type="button" class="view-btn" data-card="libplat" data-view="steam" aria-pressed="false">Steam</button>
 					<button type="button" class="view-btn" data-card="libplat" data-view="epic" aria-pressed="false">Epic</button>
 				</div>
-				<input type="search" id="library-filter" class="library-filter" placeholder="Filter by name" aria-label="Filter the Library by name" autocomplete="off">
 				<label class="library-played"><input type="checkbox" id="library-played"> Played only</label>
 			</div>
 			<div class="game-list" id="library-list"><p class="empty">Loading…</p></div>
@@ -1974,12 +1972,13 @@
 		const thisYear = ctYear(new Date());
 		document.getElementById('stat-beaten-year').textContent = games ? String(games.filter((g) => g.status === 'beaten' && Date.parse(g.since) && ctYear(new Date(Date.parse(g.since))) === thisYear).length) : '—';
 		for (const [status, statId, emptyText] of shelves) {
-			const rows = shelfRows(status);
+			const all = shelfRows(status);
+			const rows = byPageQuery(all);
 			if (statId) document.getElementById(statId).textContent = games ? String(games.filter((g) => g.status === status).length) : '—';
-			document.getElementById(`${status}-note`).textContent = games && rows.length ? plural(rows.length, 'game') : '';
+			document.getElementById(`${status}-note`).textContent = games ? countNote(rows.length, all.length) : '';
 			const waiting = !games ? el('p', { class: `empty${gamesError ? ' error' : ''}`, text: gamesError ? `Couldn't load the list: ${gamesError}` : 'Loading…' }) : null;
 			const rated = status === 'beaten' && cardView.review === 'rated';
-			const empty = waiting || el('p', { class: 'empty', text: rated ? 'No rated games yet. Rate one from its stars.' : emptyText });
+			const empty = waiting || (all.length && !rows.length ? noMatch() : el('p', { class: 'empty', text: rated ? 'No rated games yet. Rate one from its stars.' : emptyText }));
 			// Finished's tiles: stars, then (a finished game) ↺ and ×, then the day it
 			// was finished; on Top rated, any other game says which list it's on.
 			if (status === 'beaten') fillStrip('beaten-list', games ? rows : [], empty, (g) => [
@@ -2008,6 +2007,15 @@
 	//   Finished: Recent (last finished first) or Top rated (every rated game, any
 	//   list, best first). Did not finish: Recent (last dropped first) or
 	//   Rating (best first, unrated last); the chosen button again reverses.
+	// The Search card's box filters every card by name as it's typed (the
+	// Search IGDB button, or Enter, searches IGDB instead). Case and accents
+	// ignored, as the Library's filter (libraryFiltered) always did.
+	const foldName = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+	const pageQuery = () => foldName(searchInput.value.trim());
+	const byPageQuery = (rows) => { const q = pageQuery(); return q ? rows.filter((g) => foldName(g.name).includes(q)) : rows; };
+	// "3 of 149 games" while filtered; the empty text says what was typed.
+	const countNote = (shown, all) => (!shown ? '' : shown === all ? plural(all, 'game') : `${shown} of ${plural(all, 'game')}`);
+	const noMatch = () => el('p', { class: 'empty', text: `No game here matches “${searchInput.value.trim()}”.` });
 	function shelfRows(status) {
 		const rows = (games || []).filter((g) => g.status === status);
 		if (status === 'playing') return rows.sort((a, b) => playedAt(b) - playedAt(a) || a.name.localeCompare(b.name));
@@ -2174,10 +2182,8 @@
 	let libraryMissing = 0;
 	let libraryError = '';
 	const LIBRARY_PLAYED_KEY = 'mygames.libraryPlayed';
-	const libraryFilterEl = document.getElementById('library-filter');
 	const libraryPlayedEl = document.getElementById('library-played');
 	try { libraryPlayedEl.checked = localStorage.getItem(LIBRARY_PLAYED_KEY) === '1'; } catch (e) { /* unticked */ }
-	libraryFilterEl.addEventListener('input', () => { listPage.library = 0; renderLibrary(); });
 	libraryPlayedEl.addEventListener('change', () => {
 		try { localStorage.setItem(LIBRARY_PLAYED_KEY, libraryPlayedEl.checked ? '1' : '0'); } catch (e) { /* still applies */ }
 		listPage.library = 0;
@@ -2264,11 +2270,11 @@
 		let empty;
 		if (!library) empty = el('p', { class: `empty${libraryError ? ' error' : ''}`, text: libraryError ? `Couldn't load the Library: ${libraryError}` : 'Loading…' });
 		else {
-			rows = libraryRows(libraryFiltered(library, cardView.libplat, libraryPlayedEl.checked, libraryFilterEl.value), cardView.library, cardReverse.library, libraryRating);
+			rows = libraryRows(libraryFiltered(library, cardView.libplat, libraryPlayedEl.checked, searchInput.value), cardView.library, cardReverse.library, libraryRating);
 			empty = el('p', { class: 'empty', text: library.length ? 'No game in the Library matches.' : 'Games from your Steam, PlayStation and Epic libraries appear here after an import (Admin → Imports).' });
 		}
 		const size = libraryPageSize();
-		note.textContent = library ? `${plural(rows.length, 'game')}${rows.length !== library.length ? ` of ${library.length}` : ''}${libraryMissing ? ` · ${libraryMissing} still loading from IGDB` : ''}` : '';
+		note.textContent = library ? `${countNote(rows.length, library.length) || `0 of ${plural(library.length, 'game')}`}${libraryMissing ? ` · ${libraryMissing} still loading from IGDB` : ''}` : '';
 		fillPaged('library', rows, (g) => {
 			const on = listed(g.igdbId);
 			const live = { ...g, rating: libraryRating(g) };
@@ -2386,29 +2392,30 @@
 	function renderDiscover() {
 		const note = document.getElementById('discover-note');
 		if (!note) return;
+		let allCount = 0;
 		let rows = [];
 		let empty;
 		if (!discover) empty = el('p', { class: `empty${discoverError ? ' error' : ''}`, text: discoverError ? `Couldn't load Discover: ${discoverError}` : 'Loading…' });
 		else if (!Array.isArray(discover[discoverView()])) empty = el('p', { class: 'empty error', text: `Couldn't load IGDB's ${DISCOVER_NAMES[discoverView()]} list${discover.errors && discover.errors[discoverView()] ? `: ${discover.errors[discoverView()]}` : '.'}` });
 		else {
-			rows = discoverRows(discoverView());
-			empty = el('p', { class: 'empty', text: `Nothing new on IGDB's ${DISCOVER_NAMES[discoverView()]} list for your platforms.` });
+			const all = discoverRows(discoverView());
+			rows = byPageQuery(all);
+			empty = all.length && !rows.length ? noMatch() : el('p', { class: 'empty', text: `Nothing new on IGDB's ${DISCOVER_NAMES[discoverView()]} list for your platforms.` });
+			allCount = all.length;
 		}
 		fillStrip('discover-list', rows, empty, (g) => [
 			...tileActions(discoverActions(g)),
 			el('span', { class: 'tile-meta', text: discoverView() === 'anticipated' ? releaseDay(g.released) : (g.year ? String(g.year) : '') }),
 		]);
-		note.textContent = rows.length ? plural(rows.length, 'game') : '';
+		note.textContent = countNote(rows.length, allCount);
 	}
 
 	function renderSearch() {
-		const card = document.getElementById('search-card');
-		card.classList.toggle('hidden', !isLoggedIn());
+		// Logged out the box still filters the page; only IGDB's search needs a login.
+		document.getElementById('search-btn').classList.toggle('hidden', !isLoggedIn());
 		if (!isLoggedIn() && (search.results || search.error || search.loading)) {
 			searchToken++;
 			search = { query: '', results: null, loading: false, error: '' };
-			searchInput.value = '';
-			syncSearchClear();
 		}
 		const box = document.getElementById('search-results');
 		const note = document.getElementById('search-note');
@@ -2428,15 +2435,21 @@
 	const searchInput = document.getElementById('search-input');
 	const searchClear = document.getElementById('search-clear');
 	const syncSearchClear = () => searchClear.classList.toggle('hidden', !searchInput.value);
+	// Typing (or clearing) filters every card; each paged card goes back to its first page.
+	function applyPageFilter() {
+		syncSearchClear();
+		listPage.playing = 0; listPage.dropped = 0; listPage.library = 0;
+		renderLists();
+	}
 	document.getElementById('search-close').addEventListener('click', () => {
 		searchToken++;
 		search = { query: '', results: null, loading: false, error: '' };
 		searchInput.value = '';
-		syncSearchClear();
+		applyPageFilter();
 		renderSearch();
 	});
-	searchInput.addEventListener('input', syncSearchClear);
-	searchClear.addEventListener('click', () => { searchInput.value = ''; syncSearchClear(); searchInput.focus(); });
+	searchInput.addEventListener('input', applyPageFilter);
+	searchClear.addEventListener('click', () => { searchInput.value = ''; applyPageFilter(); searchInput.focus(); });
 	document.getElementById('search-form').addEventListener('submit', (e) => {
 		e.preventDefault();
 		runSearch(searchInput.value);
