@@ -16,6 +16,7 @@ name: Syntax Check
 # mybooks.html, mytv.html and mygames.html are listed because test-mybooks.mjs,
 # test-mytv.mjs and test-mygames.mjs read them; without it a PR
 # touching only that page got no run at all.
+# vercel.json, .vercelignore and shells/ likewise, for test-vercel-redirects.mjs.
 
 on:
   pull_request:
@@ -28,6 +29,9 @@ on:
       - 'mybooks.html'
       - 'mytv.html'
       - 'mygames.html'
+      - 'vercel.json'
+      - '.vercelignore'
+      - 'shells/**'
       - 'CLAUDE.md'
       - '.claude/rules/**'
       - '.github/workflows/syntax-check.yml'
@@ -42,6 +46,9 @@ on:
       - 'mybooks.html'
       - 'mytv.html'
       - 'mygames.html'
+      - 'vercel.json'
+      - '.vercelignore'
+      - 'shells/**'
       - 'CLAUDE.md'
       - '.claude/rules/**'
       - '.github/workflows/syntax-check.yml'
@@ -56,7 +63,9 @@ jobs:
       # Blobless + sparse checkout: skips mfl/PSD and images/, which no
       # workflow here reads. The same five directories as everywhere else
       # (see sync-fantasy-rosters.yml for the reasoning and the numbers),
-      # plus .claude here only, for the rules size check below.
+      # plus .claude here only, for the rules size check below, and shells
+      # (the per-app host shells test-vercel-redirects.mjs reads). Top-level
+      # files such as vercel.json come with any sparse checkout.
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -68,6 +77,7 @@ jobs:
             data
             .github
             .claude
+            shells
 
       - name: Set up Node
         uses: actions/setup-node@v4

@@ -8,11 +8,12 @@
 // and the workflows all call it) or /_vercel/* (Vercel's own internals).
 // Temporary (307), so browsers don't cache it if it ever has to come out.
 //
-// The one exception is tv.melbostads.com, a host of its own for the myTV shell
-// (shells/tv.html; why, in its header): there / is rewritten to the shell, the
-// root icon paths Safari may probe go to myTV's icons, and everything else
-// redirects to Pages as on any other host. A real file beats a rewrite, which
-// is why .vercelignore drops the root index.html; that is pinned here too.
+// The exceptions are the per-app hosts (tv, games, books, ffl .melbostads.com),
+// each serving a shell that frames its app (shells/<key>.html; why, in
+// shells/tv.html): there / is rewritten to the shell, the root icon paths
+// Safari may probe go to that app's icons, and everything else redirects to
+// Pages as on any other host. A real file beats a rewrite, which is why
+// .vercelignore drops the root index.html; that is pinned here too.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -42,27 +43,41 @@ const route = (path, host) => {
 };
 
 const VERCEL = 'shamrock84-github-io.vercel.app';
-const TV = 'tv.melbostads.com';
+const APPS = { tv: ['mytv.html', 'tvicons'], games: ['mygames.html', 'gamesicons'], books: ['mybooks.html', 'booksicons'], ffl: ['myffl.html', 'fflicons'] };
 
-for (const host of [VERCEL, 'melbostads.com']) {
+for (const host of [VERCEL, 'melbostads.com', 'www.melbostads.com']) {
   assert.deepEqual(route('/mytv.html', host), ['redirect', 'https://melbostads.com/mytv.html']);
   assert.deepEqual(route('/', host), ['redirect', 'https://melbostads.com/']);
   assert.deepEqual(route('/tvicons/favicon-32x32.png', host), ['redirect', 'https://melbostads.com/tvicons/favicon-32x32.png']);
   assert.deepEqual(route('/data/rosters.json', host), ['redirect', 'https://melbostads.com/data/rosters.json']);
   assert.deepEqual(route('/apiary.html', host), ['redirect', 'https://melbostads.com/apiary.html'], 'only the api folder is spared');
-  assert.deepEqual(route('/shells/tv.html', host), ['redirect', 'https://melbostads.com/shells/tv.html'], 'the shell is the tv host\'s alone');
+  assert.deepEqual(route('/shells/tv.html', host), ['redirect', 'https://melbostads.com/shells/tv.html'], 'shells are the app hosts\' alone');
   assert.deepEqual(route('/favicon.ico', host), ['redirect', 'https://melbostads.com/favicon.ico']);
 }
-assert.deepEqual(route('/', 'tvXmelbostads.com'), ['redirect', 'https://melbostads.com/'], 'host value is an escaped regex');
+assert.deepEqual(route('/', 'tvXmelbostads.com'), ['redirect', 'https://melbostads.com/'], 'host values are escaped regexes');
+assert.deepEqual(route('/', 'xtv.melbostads.com'), ['redirect', 'https://melbostads.com/'], 'host values are anchored');
 
-assert.deepEqual(route('/', TV), ['rewrite', '/shells/tv.html']);
-assert.deepEqual(route('/apple-touch-icon.png', TV), ['redirect', 'https://melbostads.com/tvicons/apple-touch-icon.png?v=1']);
-assert.deepEqual(route('/apple-touch-icon-precomposed.png', TV), ['redirect', 'https://melbostads.com/tvicons/apple-touch-icon.png?v=1']);
-assert.deepEqual(route('/favicon.ico', TV), ['redirect', 'https://melbostads.com/tvicons/favicon.ico?v=1']);
-assert.deepEqual(route('/mytv.html', TV), ['redirect', 'https://melbostads.com/mytv.html']);
-assert.deepEqual(route('/images/mytvlogo.svg', TV), ['redirect', 'https://melbostads.com/images/mytvlogo.svg']);
+assert.deepEqual((cfg.rewrites || []).map((r) => r.destination).sort(), Object.keys(APPS).map((k) => `/shells/${k}.html`).sort(), 'one rewrite per app');
+for (const [key, [page, icons]] of Object.entries(APPS)) {
+  const host = `${key}.melbostads.com`;
+  assert.deepEqual(route('/', host), ['rewrite', `/shells/${key}.html`]);
+  const touch = route('/apple-touch-icon.png', host);
+  assert.equal(touch[0], 'redirect');
+  assert.match(touch[1], new RegExp(`^https://melbostads\\.com/${icons}/apple-touch-icon\\.png\\?v=\\d+$`));
+  assert.deepEqual(route('/apple-touch-icon-precomposed.png', host), touch);
+  assert.match(route('/favicon.ico', host)[1], new RegExp(`^https://melbostads\\.com/${icons}/favicon\\.ico`));
+  assert.deepEqual(route(`/${page}`, host), ['redirect', `https://melbostads.com/${page}`]);
+  assert.deepEqual(route('/images/mytvlogo.svg', host), ['redirect', 'https://melbostads.com/images/mytvlogo.svg']);
 
-for (const host of [VERCEL, TV]) {
+  // The shell frames its own app and declares the icons its host's root
+  // icon paths redirect to (same ?v=), so the two can't drift apart.
+  const shell = readFileSync(new URL(`shells/${key}.html`, root), 'utf8');
+  assert.ok(shell.includes(`'https://melbostads.com/${page}' + location.search + location.hash`), `shells/${key}.html frames ${page}`);
+  assert.ok(shell.includes(`<link rel="apple-touch-icon" href="${touch[1]}">`), `shells/${key}.html declares ${touch[1]}`);
+  assert.ok(shell.includes('allow="clipboard-write"'), `shells/${key}.html keeps clipboard-write for the framed page`);
+}
+
+for (const host of [VERCEL, ...Object.keys(APPS).map((k) => `${k}.melbostads.com`)]) {
   for (const p of ['/api', '/api/', '/api/fam', '/api/trigger-sync', '/api/live-scoring', '/_vercel/insights/script.js']) {
     assert.equal(route(p, host)[0], 'serve', `${p} must not redirect on ${host}`);
   }

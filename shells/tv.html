@@ -7,26 +7,28 @@
 	<meta property="og:title" content="myTV"/>
 	<meta property="og:image" content="https://melbostads.com/images/mytvlogo_large.png"/>
 	<!--
-		The tv.melbostads.com shell: myTV in a full-screen frame, on a host of
-		its own. Served by Vercel at tv.melbostads.com/ (vercel.json's host
-		rewrite), never by Pages (_config.yml excludes shells/).
+		A per-app host shell: the app in a full-screen frame, on a host of its
+		own. Served by Vercel at <host>.melbostads.com/ (vercel.json's host
+		rewrites), never by Pages (_config.yml excludes shells/). One file per app
+		(tv, games, books, ffl); they differ only in names, icons and the page
+		they frame, and test-vercel-redirects.mjs pins each against vercel.json.
 
-		Why it exists: Safari's Favorites grid appears to keep one icon per host,
-		so every melbostads.com favorite showed whichever app's touch icon was
-		stored first (myFFL's shield), whatever each page declared. Home Screen
-		and bookmarks were fine. A page on its own host gets its own tile. This is
-		a pilot: if the Favorites tile for tv.melbostads.com shows the TV, the
-		other apps follow; if not, the per-host explanation was wrong.
+		Why they exist: Safari's Favorites grid keeps one icon per host, so every
+		melbostads.com favorite showed whichever app's touch icon was stored first
+		(myFFL's shield), whatever each page declared. Home Screen and bookmarks
+		were fine. Confirmed by the tv.melbostads.com pilot: its Favorites tile
+		showed the TV.
 
-		Icons are absolute melbostads.com URLs, since Vercel doesn't carry
-		tvicons/ (.vercelignore); vercel.json also points the host's root
+		Icons are absolute melbostads.com URLs, since Vercel doesn't carry the
+		icon folders (.vercelignore); vercel.json also points each host's root
 		/apple-touch-icon.png and /favicon.ico at them, in case Safari asks there.
 
-		The frame is same-site (tv.melbostads.com and melbostads.com share
-		melbostads.com), so WebKit gives it melbostads.com's own storage and the
-		myTV login carries over. The frame's address can't be read back across
-		origins, so only the starting #tab is passed in; site-switcher.js
-		navigates the whole window when it runs framed.
+		The frame is same-site (every <host>.melbostads.com shares melbostads.com),
+		so WebKit gives it melbostads.com's own storage and the login carries
+		over. The frame's address can't be read back across origins, so only the
+		starting query and #tab are passed in; site-switcher.js navigates the
+		whole window when it runs framed. allow="clipboard-write" is for myFFL's
+		copy button, which a cross-origin frame otherwise can't use.
 	-->
 	<link rel="apple-touch-icon" href="https://melbostads.com/tvicons/apple-touch-icon.png?v=1">
 	<meta name="apple-mobile-web-app-title" content="myTV">
@@ -42,7 +44,7 @@
 	</style>
 </head>
 <body>
-	<iframe id="app" title="myTV"></iframe>
+	<iframe id="app" title="myTV" allow="clipboard-write"></iframe>
 	<noscript><a href="https://melbostads.com/mytv.html">Open myTV</a></noscript>
 	<script>
 		document.getElementById('app').src = 'https://melbostads.com/mytv.html' + location.search + location.hash;

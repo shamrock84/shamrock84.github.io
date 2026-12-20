@@ -6,7 +6,7 @@
       "missing": [
         {
           "type": "host",
-          "value": "tv\\.melbostads\\.com"
+          "value": "(tv|games|books|ffl)\\.melbostads\\.com"
         }
       ],
       "destination": "https://melbostads.com/$1",
@@ -35,11 +35,77 @@
       "permanent": false
     },
     {
+      "source": "/(apple-touch-icon|apple-touch-icon-precomposed).png",
+      "has": [
+        {
+          "type": "host",
+          "value": "games\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/gamesicons/apple-touch-icon.png?v=1",
+      "permanent": false
+    },
+    {
+      "source": "/favicon.ico",
+      "has": [
+        {
+          "type": "host",
+          "value": "games\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/gamesicons/favicon.ico?v=1",
+      "permanent": false
+    },
+    {
+      "source": "/(apple-touch-icon|apple-touch-icon-precomposed).png",
+      "has": [
+        {
+          "type": "host",
+          "value": "books\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/booksicons/apple-touch-icon.png?v=1",
+      "permanent": false
+    },
+    {
+      "source": "/favicon.ico",
+      "has": [
+        {
+          "type": "host",
+          "value": "books\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/booksicons/favicon.ico?v=1",
+      "permanent": false
+    },
+    {
+      "source": "/(apple-touch-icon|apple-touch-icon-precomposed).png",
+      "has": [
+        {
+          "type": "host",
+          "value": "ffl\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/fflicons/apple-touch-icon.png?v=3",
+      "permanent": false
+    },
+    {
+      "source": "/favicon.ico",
+      "has": [
+        {
+          "type": "host",
+          "value": "ffl\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/fflicons/favicon.ico?v=3",
+      "permanent": false
+    },
+    {
       "source": "/((?!api/|api$|_vercel/|shells/).+)",
       "has": [
         {
           "type": "host",
-          "value": "tv\\.melbostads\\.com"
+          "value": "(tv|games|books|ffl)\\.melbostads\\.com"
         }
       ],
       "destination": "https://melbostads.com/$1",
@@ -56,6 +122,36 @@
         }
       ],
       "destination": "/shells/tv.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "games\\.melbostads\\.com"
+        }
+      ],
+      "destination": "/shells/games.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "books\\.melbostads\\.com"
+        }
+      ],
+      "destination": "/shells/books.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "ffl\\.melbostads\\.com"
+        }
+      ],
+      "destination": "/shells/ffl.html"
     }
   ]
 }
