@@ -336,7 +336,7 @@
 		   line up. */
 		.tile-title { font-size: 0.8rem; font-weight: 600; line-height: 1.25; min-height: 2.5em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 		.tile-meta { font-size: 0.8rem; color: var(--muted); }
-		/* Discover's network line (tileNet): the logo on its white pill, or the
+		/* A tile's network line (tileNet; Review and Discover): the logo on its white pill, or the
 		   network's name; a fixed height either way so the buttons under it
 		   line up across the strip. */
 		.tile-net { display: flex; align-items: center; height: 1.1rem; min-width: 0; }
@@ -2047,7 +2047,7 @@ var MyTV = (function () {
 		logo.addEventListener('error', () => (onDead ? onDead(logo) : logo.remove()), { once: true });
 		return logo;
 	}
-	// Discover's network line: the logo, else Trakt's network name as text
+	// A tile's network line (Review and Discover): the logo, else Trakt's network name as text
 	// (a logo not fetched yet, none on TMDB, or a dead link). Always one line
 	// tall, empty when neither is known, so the tiles in the strip line up.
 	function tileNet(row) {
@@ -2544,10 +2544,10 @@ var MyTV = (function () {
 		});
 		window.addEventListener('resize', () => updateStrip(id));
 	}
-	// Fill a strip with tiles (poster and title, stars, a date). Re-rendering
+	// Fill a strip with tiles (poster and title, network, stars, a date). Re-rendering
 	// keeps where the row was scrolled to (a ✓ elsewhere re-renders the page)
-	// unless the shows in it, or their order, changed. `lines` replaces the
-	// stars and date under the title (Discover, whose shows have no rating).
+	// unless the shows in it, or their order, changed. `lines` replaces what
+	// goes under the title (Discover, whose shows have no rating).
 	function fillStrip(id, rows, empty, lines) {
 		const track = document.getElementById(id);
 		const key = rows.map((r) => r.id).join(',');
@@ -2556,7 +2556,7 @@ var MyTV = (function () {
 		track.textContent = '';
 		rows.forEach((r) => {
 			const link = el('a', { class: 'tile-link', href: MyTV.traktUrl(r), target: '_blank', rel: 'noopener', title: `${r.title}${r.year ? ` (${r.year})` : ''}` }, [poster(r), el('span', { class: 'tile-title', text: r.title })]);
-			track.appendChild(el('div', { class: 'tile' }, [link, ...(lines ? lines(r) : [starsLine(r, id), meta2(r.lastWatched ? MyTV.ctDate(r.lastWatched) : (r.year ? String(r.year) : ''))])]));
+			track.appendChild(el('div', { class: 'tile' }, [link, ...(lines ? lines(r) : [tileNet(r), starsLine(r, id), meta2(r.lastWatched ? MyTV.ctDate(r.lastWatched) : (r.year ? String(r.year) : ''))])]));
 		});
 		emptyNote(track, empty);
 		placeStrip(id, keepLeft);
