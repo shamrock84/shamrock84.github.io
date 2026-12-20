@@ -5,6 +5,7 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>myVST</title>
 	<script src="/site-switcher.js" data-site="vst"></script>
+	<script src="/shell-auth.js"></script>
 	<meta property="og:title" content="Vikings Season Tickets"/>
 	<meta property="og:image" content="https://melbostads.com/images/seasonticketlogo_large.png"/>
 	<link rel="apple-touch-icon" href="/vsticons/apple-touch-icon.png?v=1">
@@ -830,6 +831,7 @@
 			if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
 			authToken = body.token;
 			try { localStorage.setItem(AUTH_TOKEN_KEY, authToken); } catch (e) { /* works for this visit */ }
+			if (window.shellAuth) window.shellAuth.save(authToken); // the host shell keeps a copy (shell-auth.js)
 		}
 
 		function doLogout() {
@@ -837,6 +839,7 @@
 			tasks = {};
 			tasksState = 'idle';
 			try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch (e) { /* ignore */ }
+			if (window.shellAuth) window.shellAuth.save(null);
 			setStatus('');
 			renderAll();
 		}
@@ -898,6 +901,7 @@
 					// the page stops claiming a login it no longer has.
 					authToken = null;
 					try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch (e) { /* ignore */ }
+					if (window.shellAuth) window.shellAuth.save(null);
 					renderAll();
 					setStatus('Your session expired — log in again to save.', 'error');
 					return;
@@ -2347,6 +2351,7 @@
 			tasks = {};
 			tasksState = 'idle';
 			try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch (e) { /* ignore */ }
+			if (window.shellAuth) window.shellAuth.save(null);
 			renderAll();
 			setStatus('Your session expired — log in again to save.', 'error');
 		}

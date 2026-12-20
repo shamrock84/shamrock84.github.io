@@ -27,9 +27,12 @@
 		/apple-touch-icon.png and /favicon.ico at them, in case Safari asks there.
 
 		The frame is same-site (every <host>.melbostads.com shares melbostads.com),
-		so WebKit gives it melbostads.com's own storage and the login carries
-		over. The frame's address can't be read back across origins, so only the
-		starting query and #tab are passed in; site-switcher.js navigates the
+		but that did not give it melbostads.com's own storage on iOS Safari: a
+		login made in the frame was gone on the next visit. So the shell keeps a
+		copy of the token in its own storage and hands it to the frame (the
+		script below; the frame's half and why: /shell-auth.js). The frame's
+		address can't be read back across origins, so only the starting query
+		and #tab are passed in; site-switcher.js navigates the
 		whole window when it runs framed. allow="clipboard-write" is for myFFL's
 		copy button, which a cross-origin frame otherwise can't use.
 	-->
@@ -51,6 +54,25 @@
 	<noscript><a href="https://melbostads.com/mytv.html">Open myTV</a></noscript>
 	<script>
 		document.getElementById('app').src = 'https://melbostads.com/mytv.html' + location.search + location.hash;
+		// The login, kept here for the frame: on iOS Safari the frame's own
+		// storage did not keep it between visits. The other half, and why:
+		// /shell-auth.js on melbostads.com. Answers and takes orders only from
+		// the framed page, at melbostads.com.
+		(function () {
+			var FRAME_ORIGIN = 'https://melbostads.com', KEY = 'mflAuthToken';
+			var frame = document.getElementById('app');
+			window.addEventListener('message', function (e) {
+				if (e.origin !== FRAME_ORIGIN || e.source !== frame.contentWindow || !e.data) return;
+				try {
+					if (e.data.type === 'melbostads-auth-get') {
+						frame.contentWindow.postMessage({ type: 'melbostads-auth', token: localStorage.getItem(KEY) }, FRAME_ORIGIN);
+					} else if (e.data.type === 'melbostads-auth-set') {
+						if (typeof e.data.token === 'string' && e.data.token) localStorage.setItem(KEY, e.data.token);
+						else localStorage.removeItem(KEY);
+					}
+				} catch (err) { /* storage blocked: the frame keeps its own */ }
+			});
+		})();
 	</script>
 </body>
 </html>

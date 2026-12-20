@@ -20,6 +20,7 @@
 	<meta name="theme-color" media="(prefers-color-scheme: light)" content="#4F2683">
 	<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#140f1e">
 	<script src="/site-switcher.js" data-site="games"></script>
+	<script src="/shell-auth.js"></script>
 	<!--
 		myGames: the video games the manager is playing, the way myTV
 		(mytv.html) does shows and myBooks (mybooks.html) does books.
@@ -758,6 +759,7 @@
 		if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
 		authToken = body.token;
 		try { localStorage.setItem(AUTH_TOKEN_KEY, authToken); } catch (e) { /* works for this visit */ }
+		if (window.shellAuth) window.shellAuth.save(authToken); // the host shell keeps a copy (shell-auth.js)
 	}
 
 	// Both ways out of a session forget the tasks as well: they are private,
@@ -767,6 +769,7 @@
 		tasks = {};
 		tasksState = 'idle';
 		try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch (e) { /* ignore */ }
+		if (window.shellAuth) window.shellAuth.save(null);
 	}
 
 	function doLogout() {

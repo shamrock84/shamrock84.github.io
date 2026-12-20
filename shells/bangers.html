@@ -26,6 +26,25 @@
 	<noscript><a href="https://melbostads.com/bangers.html">Open myBangers</a></noscript>
 	<script>
 		document.getElementById('app').src = 'https://melbostads.com/bangers.html' + location.search + location.hash;
+		// The login, kept here for the frame: on iOS Safari the frame's own
+		// storage did not keep it between visits. The other half, and why:
+		// /shell-auth.js on melbostads.com. Answers and takes orders only from
+		// the framed page, at melbostads.com.
+		(function () {
+			var FRAME_ORIGIN = 'https://melbostads.com', KEY = 'mflAuthToken';
+			var frame = document.getElementById('app');
+			window.addEventListener('message', function (e) {
+				if (e.origin !== FRAME_ORIGIN || e.source !== frame.contentWindow || !e.data) return;
+				try {
+					if (e.data.type === 'melbostads-auth-get') {
+						frame.contentWindow.postMessage({ type: 'melbostads-auth', token: localStorage.getItem(KEY) }, FRAME_ORIGIN);
+					} else if (e.data.type === 'melbostads-auth-set') {
+						if (typeof e.data.token === 'string' && e.data.token) localStorage.setItem(KEY, e.data.token);
+						else localStorage.removeItem(KEY);
+					}
+				} catch (err) { /* storage blocked: the frame keeps its own */ }
+			});
+		})();
 	</script>
 </body>
 </html>

@@ -16,7 +16,8 @@ name: Syntax Check
 # mybooks.html, mytv.html and mygames.html are listed because test-mybooks.mjs,
 # test-mytv.mjs and test-mygames.mjs read them; without it a PR
 # touching only that page got no run at all.
-# vercel.json, .vercelignore and shells/ likewise, for test-vercel-redirects.mjs.
+# vercel.json, .vercelignore and shells/ likewise, for test-vercel-redirects.mjs,
+# and shell-auth.js for test-shell-auth.mjs.
 
 on:
   pull_request:
@@ -32,6 +33,7 @@ on:
       - 'vercel.json'
       - '.vercelignore'
       - 'shells/**'
+      - 'shell-auth.js'
       - 'CLAUDE.md'
       - '.claude/rules/**'
       - '.github/workflows/syntax-check.yml'
@@ -49,6 +51,7 @@ on:
       - 'vercel.json'
       - '.vercelignore'
       - 'shells/**'
+      - 'shell-auth.js'
       - 'CLAUDE.md'
       - '.claude/rules/**'
       - '.github/workflows/syntax-check.yml'

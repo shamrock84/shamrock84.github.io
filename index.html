@@ -5,6 +5,7 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>myFAM</title>
 	<script src="/site-switcher.js" data-site="fam"></script>
+	<script src="/shell-auth.js"></script>
 	<meta property="og:title" content="The Melbostads"/>
 	<meta property="og:image" content="https://melbostads.com/images/famlogo_large.png"/>
 	<!-- famicons/ is also copied to the site root (/apple-touch-icon.png,
@@ -456,6 +457,7 @@
 			if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
 			authToken = body.token;
 			try { localStorage.setItem(AUTH_TOKEN_KEY, authToken); } catch (e) { /* works for this visit */ }
+			if (window.shellAuth) window.shellAuth.save(authToken); // the host shell keeps a copy (shell-auth.js)
 		}
 
 		// Both ways out of a session forget the tasks as well: they are private,
@@ -465,6 +467,7 @@
 			tasks = {};
 			tasksState = 'idle';
 			try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch (e) { /* ignore */ }
+			if (window.shellAuth) window.shellAuth.save(null);
 		}
 
 		function doLogout() {
