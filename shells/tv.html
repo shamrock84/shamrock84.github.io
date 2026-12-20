@@ -10,8 +10,10 @@
 		A per-app host shell: the app in a full-screen frame, on a host of its
 		own. Served by Vercel at <host>.melbostads.com/ (vercel.json's host
 		rewrites), never by Pages (_config.yml excludes shells/). One file per app
-		(tv, games, books, ffl); they differ only in names, icons and the page
-		they frame, and test-vercel-redirects.mjs pins each against vercel.json.
+		(tv, games, books, ffl, vst, fish, bangers); they differ only in names,
+		icons and the page they frame, and test-vercel-redirects.mjs pins each
+		against vercel.json. Only myFAM stays on melbostads.com itself, so its
+		Favorites tile shows FAM (the root icons; see index.html's head).
 
 		Why they exist: Safari's Favorites grid keeps one icon per host, so every
 		melbostads.com favorite showed whichever app's touch icon was stored first

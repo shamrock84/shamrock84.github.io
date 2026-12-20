@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>myVST</title>
+	<meta property="og:title" content="myVST"/>
+	<meta property="og:image" content="https://melbostads.com/images/seasonticketlogo_large.png"/>
+	<!-- myVST on vst.melbostads.com. Why per-app host shells exist, and
+	     what each line here is for: shells/tv.html. -->
+	<link rel="apple-touch-icon" href="https://melbostads.com/vsticons/apple-touch-icon.png?v=1">
+	<meta name="apple-mobile-web-app-title" content="myVST">
+	<link rel="icon" type="image/png" sizes="32x32" href="https://melbostads.com/vsticons/favicon-32x32.png?v=1">
+	<link rel="icon" type="image/png" sizes="16x16" href="https://melbostads.com/vsticons/favicon-16x16.png?v=1">
+	<link rel="shortcut icon" href="https://melbostads.com/vsticons/favicon.ico?v=1">
+	<meta name="theme-color" media="(prefers-color-scheme: light)" content="#4F2683">
+	<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#140f1e">
+	<style>
+		html, body { margin: 0; height: 100%; background: #f5f3f9; }
+		@media (prefers-color-scheme: dark) { html, body { background: #140f1e; } }
+		iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+	</style>
+</head>
+<body>
+	<iframe id="app" title="myVST" allow="clipboard-write"></iframe>
+	<noscript><a href="https://melbostads.com/vikings.html">Open myVST</a></noscript>
+	<script>
+		document.getElementById('app').src = 'https://melbostads.com/vikings.html' + location.search + location.hash;
+	</script>
+</body>
+</html>

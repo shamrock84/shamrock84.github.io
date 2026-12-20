@@ -8,9 +8,9 @@
 // and the workflows all call it) or /_vercel/* (Vercel's own internals).
 // Temporary (307), so browsers don't cache it if it ever has to come out.
 //
-// The exceptions are the per-app hosts (tv, games, books, ffl .melbostads.com),
-// each serving a shell that frames its app (shells/<key>.html; why, in
-// shells/tv.html): there / is rewritten to the shell, the root icon paths
+// The exceptions are the per-app hosts (tv, games, books, ffl, vst, fish and
+// bangers .melbostads.com), each serving a shell that frames its app
+// (shells/<key>.html; why, in shells/tv.html): there / is rewritten to the shell, the root icon paths
 // Safari may probe go to that app's icons, and everything else redirects to
 // Pages as on any other host. A real file beats a rewrite, which is why
 // .vercelignore drops the root index.html; that is pinned here too.
@@ -43,7 +43,7 @@ const route = (path, host) => {
 };
 
 const VERCEL = 'shamrock84-github-io.vercel.app';
-const APPS = { tv: ['mytv.html', 'tvicons'], games: ['mygames.html', 'gamesicons'], books: ['mybooks.html', 'booksicons'], ffl: ['myffl.html', 'fflicons'] };
+const APPS = { tv: ['mytv.html', 'tvicons'], games: ['mygames.html', 'gamesicons'], books: ['mybooks.html', 'booksicons'], ffl: ['myffl.html', 'fflicons'], vst: ['vikings.html', 'vsticons'], fish: ['fish.html', 'fishicons'], bangers: ['bangers.html', 'bangersicons'] };
 
 for (const host of [VERCEL, 'melbostads.com', 'www.melbostads.com']) {
   assert.deepEqual(route('/mytv.html', host), ['redirect', 'https://melbostads.com/mytv.html']);

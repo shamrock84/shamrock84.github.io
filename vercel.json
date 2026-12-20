@@ -6,7 +6,7 @@
       "missing": [
         {
           "type": "host",
-          "value": "(tv|games|books|ffl)\\.melbostads\\.com"
+          "value": "(tv|games|books|ffl|vst|fish|bangers)\\.melbostads\\.com"
         }
       ],
       "destination": "https://melbostads.com/$1",
@@ -101,11 +101,77 @@
       "permanent": false
     },
     {
+      "source": "/(apple-touch-icon|apple-touch-icon-precomposed).png",
+      "has": [
+        {
+          "type": "host",
+          "value": "vst\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/vsticons/apple-touch-icon.png?v=1",
+      "permanent": false
+    },
+    {
+      "source": "/favicon.ico",
+      "has": [
+        {
+          "type": "host",
+          "value": "vst\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/vsticons/favicon.ico?v=1",
+      "permanent": false
+    },
+    {
+      "source": "/(apple-touch-icon|apple-touch-icon-precomposed).png",
+      "has": [
+        {
+          "type": "host",
+          "value": "fish\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/fishicons/apple-touch-icon.png?v=1",
+      "permanent": false
+    },
+    {
+      "source": "/favicon.ico",
+      "has": [
+        {
+          "type": "host",
+          "value": "fish\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/fishicons/favicon.ico?v=1",
+      "permanent": false
+    },
+    {
+      "source": "/(apple-touch-icon|apple-touch-icon-precomposed).png",
+      "has": [
+        {
+          "type": "host",
+          "value": "bangers\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/bangersicons/apple-touch-icon.png?v=1",
+      "permanent": false
+    },
+    {
+      "source": "/favicon.ico",
+      "has": [
+        {
+          "type": "host",
+          "value": "bangers\\.melbostads\\.com"
+        }
+      ],
+      "destination": "https://melbostads.com/bangersicons/favicon.ico?v=1",
+      "permanent": false
+    },
+    {
       "source": "/((?!api/|api$|_vercel/|shells/).+)",
       "has": [
         {
           "type": "host",
-          "value": "(tv|games|books|ffl)\\.melbostads\\.com"
+          "value": "(tv|games|books|ffl|vst|fish|bangers)\\.melbostads\\.com"
         }
       ],
       "destination": "https://melbostads.com/$1",
@@ -152,6 +218,36 @@
         }
       ],
       "destination": "/shells/ffl.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "vst\\.melbostads\\.com"
+        }
+      ],
+      "destination": "/shells/vst.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "fish\\.melbostads\\.com"
+        }
+      ],
+      "destination": "/shells/fish.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "bangers\\.melbostads\\.com"
+        }
+      ],
+      "destination": "/shells/bangers.html"
     }
   ]
 }
