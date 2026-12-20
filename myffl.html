@@ -5,6 +5,7 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>myFFL</title>
 	<script src="/site-switcher.js" data-site="ffl"></script>
+	<script src="/shell-auth.js"></script>
 	<meta property="og:title" content="Fantasy Football Leagues"/>
 	<meta property="og:image" content="https://melbostads.com/fflicons/apple-touch-icon.png?v=3"/>
 	<link rel="apple-touch-icon" href="/fflicons/apple-touch-icon.png?v=3">
@@ -5847,6 +5848,7 @@
 			if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
 			authToken = body.token;
 			localStorage.setItem(AUTH_TOKEN_KEY, authToken);
+			if (window.shellAuth) window.shellAuth.save(authToken); // the host shell keeps a copy (shell-auth.js)
 			// Logging in is the other moment plans become reachable — the page
 			// may have loaded logged out, when syncPlans() does nothing.
 			syncPlans();
@@ -5855,6 +5857,7 @@
 		function doLogout() {
 			authToken = null;
 			localStorage.removeItem(AUTH_TOKEN_KEY);
+			if (window.shellAuth) window.shellAuth.save(null);
 			clearTimeout(planPushTimer);
 			planPushTimer = null;
 			// Unpushed edits are dropped rather than carried across the logout:

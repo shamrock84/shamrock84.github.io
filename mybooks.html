@@ -13,6 +13,7 @@
 	<meta name="theme-color" media="(prefers-color-scheme: light)" content="#4F2683">
 	<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#140f1e">
 	<script src="/site-switcher.js" data-site="books"></script>
+	<script src="/shell-auth.js"></script>
 	<!--
 		myBooks: the manager's reading, from Hardcover.
 
@@ -1844,6 +1845,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
 		authToken = body.token;
 		try { localStorage.setItem(AUTH_TOKEN_KEY, authToken); } catch (e) { /* works for this visit */ }
+		if (window.shellAuth) window.shellAuth.save(authToken); // the host shell keeps a copy (shell-auth.js)
 	}
 
 	// Both ways out of a session forget the tasks as well: they are private,
@@ -1853,6 +1855,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		tasks = {};
 		tasksState = 'idle';
 		try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch (e) { /* ignore */ }
+		if (window.shellAuth) window.shellAuth.save(null);
 	}
 
 	function doLogout() {

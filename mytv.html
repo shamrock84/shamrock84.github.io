@@ -20,6 +20,7 @@
 	<meta name="theme-color" media="(prefers-color-scheme: light)" content="#4F2683">
 	<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#140f1e">
 	<script src="/site-switcher.js" data-site="tv"></script>
+	<script src="/shell-auth.js"></script>
 	<!--
 		myTV: the shows the manager is watching, episode by episode, the way
 		myBooks (mybooks.html) does books.
@@ -1103,6 +1104,7 @@ var MyTV = (function () {
 		if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
 		authToken = body.token;
 		try { localStorage.setItem(AUTH_TOKEN_KEY, authToken); } catch (e) { /* works for this visit */ }
+		if (window.shellAuth) window.shellAuth.save(authToken); // the host shell keeps a copy (shell-auth.js)
 	}
 
 	// Both ways out of a session forget the tasks as well: they are private,
@@ -1115,6 +1117,7 @@ var MyTV = (function () {
 		trakt = { phase: 'idle', status: null, error: '', code: null, url: null };
 		ttImport = { backup: null, fileName: '', error: '', running: false, log: [] };
 		try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch (e) { /* ignore */ }
+		if (window.shellAuth) window.shellAuth.save(null);
 	}
 
 	function doLogout() {
