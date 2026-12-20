@@ -34,8 +34,10 @@
 		server's import (resource=gamesrefresh, api/_lib/steamimport.mjs and
 		psnimport.mjs) runs on cron-job.org's schedule, and the Admin tab's
 		Imports card shows its last run and runs one now. The Library card
-		(History until replaced) lists every game in the imported libraries
-		(resource=gameslibrary, api/_lib/gameslibrary.mjs). Releasing soon was
+		(which replaced History) lists every game in the imported libraries
+		(resource=gameslibrary, api/_lib/gameslibrary.mjs). History is back
+		after it, myTV's card drawn from what the page already holds: games
+		finished per year, and Recently played from the Library (renderHistory). Releasing soon was
 		dropped as duplicating Discover's Anticipated, and Did not finish took its place beside Playing. Everything rides api/fam.js like myTV's Trakt calls (the
 		12-function cap).
 
@@ -421,6 +423,27 @@
 
 		/* ---- myTV's layout (mytv.html; keep in step) ----
 		   Pages of a list: ‹ 1–5 of 20 ›, at the foot of the card (fillPaged). */
+		/* History, myTV's (mytv.html; keep in step): the chart, the recent list
+		   on the right; they stack on a phone. */
+		.history-split { display: flex; gap: 1.5rem; align-items: stretch; }
+		.history-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.6rem; }
+		.history-recent { flex: 0 0 18rem; border-left: 1px solid var(--border); padding-left: 1.5rem; display: flex; flex-direction: column; gap: 0.4rem; }
+		.history-recent h3 { margin: 0; font-size: 0.95rem; }
+		@media (max-width: 40rem) {
+			.history-split { flex-direction: column; gap: 1rem; }
+			.history-recent { flex-basis: auto; border-left: none; padding-left: 0; border-top: 1px solid var(--border); padding-top: 1rem; }
+		}
+		.chart { display: flex; align-items: flex-end; gap: 0.4rem; height: 9rem; border-bottom: 1px solid var(--border); }
+		.chart-col { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 0.2rem; min-width: 0; }
+		.chart-n { font-size: 0.7rem; font-weight: 600; color: var(--accent); }
+		.chart-bar { width: 100%; max-width: 4rem; background: var(--accent); border-radius: 4px 4px 0 0; min-height: 2px; }
+		.chart-col.current .chart-bar { background: var(--gold); }
+		.chart-labels { display: flex; gap: 0.4rem; }
+		.chart-labels span { flex: 1; text-align: center; font-size: 0.7rem; color: var(--muted); min-width: 0; }
+		.recent-row { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.8rem; padding: 0.15rem 0; }
+		.recent-row span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.recent-row .when { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
+
 		.pager { display: flex; align-items: center; justify-content: center; gap: 0.6rem; margin-top: auto; font-size: 0.8rem; color: var(--muted); }
 		.pager-btn { width: 1.9rem; height: 1.9rem; border-radius: 999px; border: 1px solid var(--border); background: var(--card-bg); color: var(--text); cursor: pointer; font-size: 0.95rem; line-height: 1; }
 		.pager-btn:disabled { opacity: 0.4; cursor: default; }
@@ -608,6 +631,20 @@
 			<div class="game-list" id="library-list"><p class="empty">Loading…</p></div>
 			<div class="pager hidden" id="library-pager"></div>
 			<div id="library-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a game"></div>
+		</section>
+
+		<section class="card" aria-labelledby="h-history">
+			<div class="card-head"><h2 class="card-heading" id="h-history">History</h2><span class="card-note" id="history-note"></span></div>
+			<div class="history-split">
+				<div class="history-main">
+					<div id="history-chart"></div>
+					<p class="card-note" id="history-caption"></p>
+				</div>
+				<div class="history-recent">
+					<h3>Recently played</h3>
+					<div id="history-recent"></div>
+				</div>
+			</div>
 		</section>
 	</div>
 	<div id="admin-view" class="hidden"></div>
@@ -2000,7 +2037,7 @@
 		}
 		renderRateBar();
 		renderDiscover(); // a game added to a list leaves Discover
-		renderLibrary(); // its list labels and stars follow the lists
+		renderLibrary(); // its list labels and stars follow the lists (and redraws History)
 	}
 
 	// The rows each card shows, in its order.
@@ -2292,6 +2329,79 @@
 		shown.forEach((r, i) => r.classList.toggle('col-top', two && i === Math.ceil(shown.length / 2)));
 		// Redrawing the rows dropped an open rating bar with them: put it back.
 		if (rating && rating.card === 'library') renderRateBar();
+		renderHistory(); // its Recently played is the Library's
+	}
+
+	// ---- History (myTV's card; mytv.html renderHistory, keep the look in step) ----
+	// myTV charts episodes per year from Trakt's play log; no source here keeps
+	// a log of plays (Steam and PlayStation give each game's total time and its
+	// last play only), so the chart is games finished per year instead: each
+	// Finished game in the Central Time year of its `since`, the date "Finished
+	// this year" counts (a hand ✓ is dated the last play, gamelist.mjs). Years
+	// run from the first with one through this year, a year with none shown as
+	// 0. Recently played is the Library's games by their last play on any
+	// platform, the 12 newest. Neither follows the Search box, as on myTV.
+	function historyModel(list, lib, thisYear, keep = 12) {
+		const counts = new Map();
+		for (const g of list || []) {
+			const t = g.status === 'beaten' ? Date.parse(g.since) : NaN;
+			if (!Number.isFinite(t)) continue;
+			const y = Number(ctYear(new Date(t)));
+			counts.set(y, (counts.get(y) || 0) + 1);
+		}
+		const perYear = [];
+		if (counts.size) for (let y = Math.min(...counts.keys(), thisYear); y <= thisYear; y++) perYear.push({ year: y, games: counts.get(y) || 0 });
+		const recent = (lib || []).filter((g) => lastPlayOf(g) > 0)
+			.sort((a, b) => lastPlayOf(b) - lastPlayOf(a) || a.name.localeCompare(b.name))
+			.slice(0, keep)
+			.map((g) => ({ igdbId: g.igdbId, name: g.name, at: lastPlayOf(g) * 1000 }));
+		const finished = [...counts.values()].reduce((a, b) => a + b, 0);
+		return { perYear, recent, finished };
+	}
+	// "3 days ago", as myTV's MyTV.timeAgo (ms here, not an ISO string).
+	function timeAgo(ms, now) {
+		if (!ms) return '';
+		const s = Math.max(0, Math.round((now - ms) / 1000));
+		if (s < 90) return 'just now';
+		const m = Math.round(s / 60); if (m < 60) return `${m} min ago`;
+		const h = Math.round(m / 60); if (h < 36) return `${plural(h, 'hour')} ago`;
+		const d = Math.round(h / 24); if (d < 45) return `${plural(d, 'day')} ago`;
+		const mo = Math.round(d / 30.4); if (mo < 18) return `${plural(mo, 'month')} ago`;
+		return `${plural(Math.round(d / 365), 'year')} ago`;
+	}
+	function renderHistory() {
+		const chart = document.getElementById('history-chart');
+		const recentBox = document.getElementById('history-recent');
+		const note = document.getElementById('history-note');
+		const caption = document.getElementById('history-caption');
+		chart.textContent = '';
+		recentBox.textContent = '';
+		const now = Date.now();
+		const thisYear = Number(ctYear(new Date(now)));
+		const h = historyModel(games, library, thisYear);
+		note.textContent = games ? `${plural(h.finished, 'game')} finished` : '';
+		caption.textContent = 'Games finished per year, by the day each moved to Finished.';
+		if (!games) chart.appendChild(el('p', { class: `empty${gamesError ? ' error' : ''}`, text: gamesError ? `Couldn't load the list: ${gamesError}` : 'Loading…' }));
+		else if (!h.perYear.length) chart.appendChild(el('p', { class: 'empty', text: 'No finished games yet.' }));
+		else {
+			const max = Math.max(...h.perYear.map((y) => y.games), 1);
+			const cols = el('div', { class: 'chart', role: 'img', 'aria-label': h.perYear.map((y) => `${y.year}: ${y.games}`).join(', ') });
+			const labels = el('div', { class: 'chart-labels', 'aria-hidden': 'true' });
+			h.perYear.forEach((y) => {
+				const b = el('div', { class: 'chart-bar' });
+				b.style.height = `${Math.round((y.games / max) * 100)}%`;
+				cols.appendChild(el('div', { class: `chart-col${y.year === thisYear ? ' current' : ''}`, title: `${y.year}: ${plural(y.games, 'game')} finished` }, [el('span', { class: 'chart-n', text: String(y.games) }), b]));
+				labels.appendChild(el('span', { text: `’${String(y.year).slice(2)}` }));
+			});
+			chart.append(cols, labels);
+		}
+		h.recent.forEach((r) => {
+			recentBox.appendChild(el('div', { class: 'recent-row', title: `${r.name}, played ${shortDay(r.at)}` }, [
+				el('span', { text: r.name }),
+				el('span', { class: 'when', text: timeAgo(r.at, now) }),
+			]));
+		});
+		if (!recentBox.children.length) recentBox.appendChild(el('p', { class: `empty${libraryError ? ' error' : ''}`, text: !library ? (libraryError ? `Couldn't load the Library: ${libraryError}` : 'Loading…') : 'Nothing played yet.' }));
 	}
 	// Crossing the width keeps the first game shown on the new page.
 	LIBRARY_WIDE.addEventListener('change', () => {
