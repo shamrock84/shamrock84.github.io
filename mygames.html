@@ -1915,7 +1915,7 @@
 	//   Playing: ‖ (pause: to Paused, dated now), ✓ and ×.
 	//   Paused: ▶ (Resume, back to Playing), ✓ and ×.
 	//   Finished: ↺ (Play again, back to Playing) and ×.
-	//   Did not finish: ↺ (Resume), ‖ (to Paused, dated now), ✓ (dated the
+	//   Did not finish: ▶ (Resume, as Paused's), ‖ (to Paused, dated now), ✓ (dated the
 	//   last play, else the day it was given up on) and − (take it off every
 	//   list), behind a confirm,
 	//   since the imports then never add it back (games:dismissed).
@@ -1954,7 +1954,7 @@
 			btn('↺', 'Play again: back to Playing', `Play ${g.name} again`, () => setListed(g, 'playing'));
 			drop();
 		} else if (g.status === 'dropped') {
-			btn('↺', 'Resume: back to Playing', `Resume ${g.name}`, () => setListed(g, 'playing'));
+			btn('▶\uFE0E', 'Resume: back to Playing', `Resume ${g.name}`, () => setListed(g, 'playing'));
 			pause();
 			finish(lastIso || (Date.parse(g.since) ? g.since : null));
 			btn('−', 'Permanently remove from all lists', `Permanently remove ${g.name} from all lists`, () => { if (window.confirm(`Permanently remove ${g.name} from all lists?`)) removeListed(g); }, ' ignore');
