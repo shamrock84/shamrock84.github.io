@@ -1274,7 +1274,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.deepEqual(buttonsFor('playing'), ['‖', '✓', '×'], 'Playing: ‖ pauses, ✓ and × move it, no remove');
   assert.deepEqual(buttonsFor('paused'), ['▶\uFE0E', '✓', '×'], 'Paused: ▶ resumes, ✓ and × as Playing');
   assert.deepEqual(buttonsFor('beaten'), ['↺', '×'], 'Finished: ↺ plays again, × moves to Did not finish');
-  assert.deepEqual(buttonsFor('dropped'), ['↺', '✓', '−'], 'Did not finish: ↺, ✓ (finished after all) and the remove −');
+  assert.deepEqual(buttonsFor('dropped'), ['↺', '‖', '✓', '−'], 'Did not finish: ↺, ‖ (pause), ✓ (finished after all) and the remove −');
   // Finished's row: × moves it to Did not finish at the last play; Wishlist's tile − takes it off.
   {
     const tile = (g) => {
@@ -1331,8 +1331,10 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
       })();
       d.made[0].click();
       assert.deepEqual(d.c.sent, ['playing'], '↺ resumes');
+      d.made[1].click();
+      assert.deepEqual(d.c.sent, ['paused'], '‖ pauses, dated now');
       d.c.sent = null;
-      d.made[2].click();
+      d.made[3].click();
       assert.ok(/Permanently remove W from all lists/.test(d.c.asked), 'asks first');
       assert.deepEqual(d.c.sent, yes ? ['remove'] : null, yes ? 'confirmed: removed' : 'cancelled: nothing sent');
     }
@@ -1343,7 +1345,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
           el: (tag, a) => { const b = { text: a.text, addEventListener(_, f) { b.click = f; } }; c.made.push(b); return b; },
           setListed: (...a) => { c.sent = a.slice(1); }, removeListed() {} };
         runInNewContext(`${la}\nlistActions(${JSON.stringify(g)}, false);`, c);
-        c.made[1].click();
+        c.made[2].click();
         return c.sent;
       };
       assert.deepEqual(dnf({ igdbId: 5, name: 'V', status: 'dropped', since: '2026-01-02T00:00:00.000Z', psn: { lastPlayed: 1761400000 } }), ['beaten', new Date(1761400000 * 1000).toISOString()], 'the last play');
@@ -1377,17 +1379,19 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     };
     const g = { igdbId: 5, name: 'X', steam: { lastPlayed: 1700000000 }, psn: { lastPlayed: 1761400000 } };
     let r = run(g, null);
-    assert.deepEqual(r.made.map((b) => b.text), ['▶\uFE0E', '✓', '×'], 'on no list: all three');
+    assert.deepEqual(r.made.map((b) => b.text), ['▶\uFE0E', '‖', '✓', '×'], 'on no list: all four');
     r.made[1].click();
+    assert.deepEqual(r.c.sent.slice(1), ['paused'], '‖ puts it on Paused, dated now');
+    r.made[2].click();
     assert.deepEqual(r.c.sent.slice(1), ['beaten', new Date(1761400000 * 1000).toISOString()], 'finished at the later last play');
     r.made[0].click();
     assert.deepEqual(r.c.sent.slice(1), ['playing']);
-    r.made[2].click();
+    r.made[3].click();
     assert.deepEqual(r.c.sent.slice(1), ['dropped', new Date(1761400000 * 1000).toISOString()], '× moves to Did not finish at the last play, never removes');
     for (const status of ['playing', 'paused', 'beaten', 'dropped']) assert.deepEqual(run(g, { status }).made, [], `already on ${status}: no buttons`);
-    assert.deepEqual(run(g, { status: 'want' }).made.map((b) => b.text), ['▶\uFE0E', '✓', '×'], 'on Wishlist: all three');
+    assert.deepEqual(run(g, { status: 'want' }).made.map((b) => b.text), ['▶\uFE0E', '‖', '✓', '×'], 'on Wishlist: all four');
     r = run({ igdbId: 6, name: 'Y' }, null);
-    r.made[1].click();
+    r.made[2].click();
     assert.equal(r.c.sent[2], null, 'never played: no since, so now');
     assert.equal(run(g, null, false).made.length, 0, 'logged out: none');
   }
