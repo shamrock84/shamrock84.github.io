@@ -339,6 +339,8 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.equal(validateListWrite({ action: 'set', status: 'playing', game: hit }).value.game.igdbId, 113112);
   assert.equal(validateListWrite({ action: 'set', status: 'beaten', game: hit }).value.status, 'beaten');
   assert.equal(validateListWrite({ action: 'set', status: 'dropped', game: hit }).value.status, 'dropped');
+  assert.equal(validateListWrite({ action: 'set', status: 'paused', game: hit }).value.status, 'paused', 'Paused: a game on a break');
+  assert.ok(validateListWrite({ action: 'set', status: 'paused', game: hit, since: '2025-10-25T18:00:00Z' }).error, 'Paused is dated when paused, never sent');
   assert.ok(validateListWrite({ action: 'set', status: 'finished', game: hit }).error, 'only the four lists');
   assert.ok(validateListWrite({ action: 'set', status: 'want', game: { igdbId: 1 } }).error);
   assert.deepEqual(validateListWrite({ action: 'remove', igdbId: 9 }).value, { action: 'remove', igdbId: 9 });
@@ -934,6 +936,11 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.equal(busy.fallback, false);
   const psnDown = planImport({ plays: plays.filter((p) => p.source === 'steam'), list, dismissed: new Set(), frozen: new Set(['psn']), now });
   assert.deepEqual(psnDown.remove, [], 'PlayStation unread: its entries are left alone');
+  // A paused game is the manager's: a play never moves it back to Playing,
+  // and it isn't one of the fallback's three.
+  const paused = planImport({ plays, list: { ...list, 2: { igdbId: 2, name: 'On a break', status: 'paused' } }, dismissed: new Set(), now });
+  assert.ok(!paused.add.some((a) => a.igdbId === 2) && !paused.move.includes(2), 'played, but Paused stays Paused');
+  assert.deepEqual(paused.add.map((a) => a.igdbId), [3], 'the others are still placed');
   const psnDownBusy = planImport({ plays: [...plays.filter((p) => p.source === 'steam'), { igdbId: 10, lastPlayed: nowS - day, source: 'steam', ref: 10 }, { igdbId: 12, lastPlayed: nowS - 2 * day, source: 'steam', ref: 12 }], list, dismissed: new Set(), frozen: new Set(['psn']), now });
   assert.deepEqual(psnDownBusy.remove, [1], 'only Steam’s own stale entry goes');
   const old = planImport({ plays: [
@@ -1255,27 +1262,27 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   }
   assert.equal(ctx.shortDay(Date.parse('2024-12-18T03:00:00Z')), 'Dec 17, 2024', 'Central, with another year');
 
-  // Finished and Did not finish: the moves each list allows, and the totals.
+  // Playing, Paused, Finished and Did not finish: the moves each list allows, and the totals.
   const la = html.match(/\t(function listActions\([\s\S]*?\n\t\})/)[1];
   const buttonsFor = (status) => {
     const made = [];
-    const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: { want: 'Wishlist', playing: 'Playing', beaten: 'Finished', dropped: 'Did not finish' },
+    const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: { want: 'Wishlist', playing: 'Playing', paused: 'Paused', beaten: 'Finished', dropped: 'Did not finish' }, window: {},
       gameBtn: (text) => { made.push(text); return {}; }, el: (tag, a) => { made.push(a.text); return { addEventListener() {} }; }, setListed() {}, removeListed() {} };
     runInNewContext(`${la}\nlistActions({ igdbId: 1, name: 'X', status: '${status}' });`, c);
     return made;
   };
-  assert.deepEqual(buttonsFor('want'), ['Start', '−']);
-  assert.deepEqual(buttonsFor('playing'), ['✓', '×'], 'Playing: ✓ and × move it, no remove');
-  assert.deepEqual(buttonsFor('beaten'), ['Play again', '−'], 'a wrong tap is one tap to undo');
+  assert.deepEqual(buttonsFor('playing'), ['‖', '✓', '×'], 'Playing: ‖ pauses, ✓ and × move it, no remove');
+  assert.deepEqual(buttonsFor('paused'), ['▶\uFE0E', '✓', '×'], 'Paused: ▶ resumes, ✓ and × as Playing');
+  assert.deepEqual(buttonsFor('beaten'), ['↺', '×'], 'Finished: ↺ plays again, × moves to Did not finish');
   assert.deepEqual(buttonsFor('dropped'), ['↺', '✓', '−'], 'Did not finish: ↺, ✓ (finished after all) and the remove −');
-  // On a tile: Wishlist's × takes it off; Finished's × moves it to Did not finish at the last play.
+  // Finished's row: × moves it to Did not finish at the last play; Wishlist's tile − takes it off.
   {
     const tile = (g) => {
       const made = [];
       const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: { want: 'Wishlist', beaten: 'Finished' },
         el: (tag, a) => { const b = { text: a.text, title: a.title, addEventListener(_, f) { b.click = f; } }; made.push(b); return b; },
         setListed: (...a) => { c.sent = ['set', ...a.slice(1)]; }, removeListed: () => { c.sent = ['remove']; } };
-      runInNewContext(`${la}\nlistActions(${JSON.stringify(g)}, true);`, c);
+      runInNewContext(`${la}\nlistActions(${JSON.stringify(g)}, ${g.status === 'want'});`, c);
       return { made, c };
     };
     let t = tile({ igdbId: 1, name: 'X', status: 'beaten', psn: { lastPlayed: 1761400000 }, steam: { lastPlayed: 1700000000 } });
@@ -1300,9 +1307,18 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     };
     const p = row({ igdbId: 2, name: 'Y', status: 'playing', steam: { lastPlayed: 1761400000 } });
     p.made[0].click();
-    assert.deepEqual(p.c.sent, ['beaten', new Date(1761400000 * 1000).toISOString()], 'Playing ✓: Finished at the last play');
+    assert.deepEqual(p.c.sent, ['paused'], 'Playing ‖: Paused, dated now');
     p.made[1].click();
+    assert.deepEqual(p.c.sent, ['beaten', new Date(1761400000 * 1000).toISOString()], 'Playing ✓: Finished at the last play');
+    p.made[2].click();
     assert.deepEqual(p.c.sent, ['dropped', new Date(1761400000 * 1000).toISOString()], 'Playing ×: Did not finish at the last play');
+    const pz = row({ igdbId: 3, name: 'Z', status: 'paused', psn: { lastPlayed: 1761400000 } });
+    pz.made[0].click();
+    assert.deepEqual(pz.c.sent, ['playing'], 'Paused ▶: back to Playing');
+    pz.made[1].click();
+    assert.deepEqual(pz.c.sent, ['beaten', new Date(1761400000 * 1000).toISOString()], 'Paused ✓: Finished at the last play');
+    pz.made[2].click();
+    assert.deepEqual(pz.c.sent, ['dropped', new Date(1761400000 * 1000).toISOString()], 'Paused ×: Did not finish at the last play');
     // Did not finish: ↺ back to Playing; × removes only once confirmed.
     for (const yes of [false, true]) {
       const d = (() => {
@@ -1344,7 +1360,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
       assert.equal(link({ steamAppId: '1/../x' }), null, 'only a whole number');
     }
     const q = row({ igdbId: 3, name: 'Z', status: 'playing' });
-    q.made[0].click();
+    q.made[1].click();
     assert.deepEqual(q.c.sent, ['beaten', null], 'never played: now');
   }
   // The Library's ▶ and ✓: hidden where the game already is; ✓ sends the last play.
@@ -1368,7 +1384,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     assert.deepEqual(r.c.sent.slice(1), ['playing']);
     r.made[2].click();
     assert.deepEqual(r.c.sent.slice(1), ['dropped', new Date(1761400000 * 1000).toISOString()], '× moves to Did not finish at the last play, never removes');
-    for (const status of ['playing', 'beaten', 'dropped']) assert.deepEqual(run(g, { status }).made, [], `already on ${status}: no buttons`);
+    for (const status of ['playing', 'paused', 'beaten', 'dropped']) assert.deepEqual(run(g, { status }).made, [], `already on ${status}: no buttons`);
     assert.deepEqual(run(g, { status: 'want' }).made.map((b) => b.text), ['▶\uFE0E', '✓', '×'], 'on Wishlist: all three');
     r = run({ igdbId: 6, name: 'Y' }, null);
     r.made[1].click();
@@ -1554,12 +1570,11 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   const { runInNewContext } = await import('node:vm');
   const pick = (name) => { const m = html.match(new RegExp(`\\t(function ${name}\\([\\s\\S]*?\\n\\t\\})`)); assert.ok(m, name); return m[1]; };
   const ctx = {};
-  runInNewContext(`${pick('releaseDay')}\n${pick('ctDayShort')}\n${pick('discoverRows')}\nthis.releaseDay = releaseDay; this.ctDayShort = ctDayShort; this.discoverRows = discoverRows;`, ctx);
+  runInNewContext(`${pick('releaseDay')}\n${pick('discoverRows')}\nthis.releaseDay = releaseDay; this.discoverRows = discoverRows;`, ctx);
   assert.equal(ctx.releaseDay('2027-02-23'), '02/23/27', 'myTV’s tile date');
   assert.equal(ctx.releaseDay('2027-12-31'), '2027', 'IGDB’s year-only date reads as the year');
   assert.equal(ctx.releaseDay('2027-01-01'), '01/01/27', 'a calendar date: no time-zone shift');
   assert.equal(ctx.releaseDay(null), '');
-  assert.equal(ctx.ctDayShort(Date.parse('2026-12-18T03:00:00Z')), '12/17/26', 'a Finished date is Central');
   ctx.discover = { anticipated: [{ igdbId: 1 }, { igdbId: 2 }, { igdbId: 3 }], popular: null };
   ctx.discoverIgnored = new Set([3]);
   ctx.listed = (id) => (id === 2 ? { status: 'want' } : null);
@@ -1593,11 +1608,15 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   boxes['playing-list'].kids = [];
   pc.fillPaged('playing', [], (r) => r, 'EMPTY');
   assert.deepEqual(boxes['playing-list'].kids, ['EMPTY']);
-  for (const id of ['playing-pager', 'dropped-pager']) assert.ok(html.includes(`id="${id}"`), id);
-  for (const id of ['beaten-list', 'want-list', 'discover-list']) assert.ok(html.includes(`<div class="strip" id="${id}">`) && html.includes(`data-strip="${id}" data-dir="1"`), `${id} is a strip with arrows`);
+  for (const key of ['playing', 'paused', 'beaten', 'dropped']) assert.ok(html.includes(`<div class="game-list" id="${key}-list">`) && html.includes(`id="${key}-pager"`), `${key}: rows with a pager`);
+  for (const id of ['want-list', 'discover-list']) assert.ok(html.includes(`<div class="strip" id="${id}">`) && html.includes(`data-strip="${id}" data-dir="1"`), `${id} is a strip with arrows`);
   assert.ok(!html.includes('want-pager') && !html.includes('h-upcoming') && !html.includes('Releasing soon</h2>'), 'Releasing soon is gone; Want to play has no pager');
-  assert.ok(html.indexOf('id="h-playing"') < html.indexOf('id="h-dropped"') && html.indexOf('id="h-dropped"') < html.indexOf('id="h-review"'), 'Did not finish sits beside Playing, above Finished');
-  assert.ok(/fillStrip\('want-list'/.test(html) && /g\.status === 'want'\s*\? el\('button', \{ type: 'button', class: 'tile-btn', text: '▶/.test(html), "Want to play's tiles start with ▶");
+  {
+    const at = (id) => html.indexOf(`id="${id}"`);
+    assert.ok(at('h-playing') < at('h-paused') && at('h-paused') < at('h-beaten') && at('h-beaten') < at('h-dropped') && at('h-dropped') < at('h-wishlist'), 'Playing beside Paused, then Finished beside Did not finish');
+    for (const id of ['h-paused', 'h-beaten', 'h-dropped']) assert.ok(html.includes(`<section class="card half" aria-labelledby="${id}">`), `${id} is a half card`);
+  }
+  assert.ok(/fillStrip\('want-list'/.test(html) && html.includes("btn('▶\\uFE0E', 'Start: move to Playing'"), "Want to play's tiles start with ▶");
   {
     const wc = { releaseDay: runInNewContext(`${pick('releaseDay')}\nreleaseDay`, {}) };
     const wantWhen = runInNewContext(`${pick('wantWhen')}\nwantWhen`, wc);
@@ -1631,8 +1650,9 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
 {
   const { runInNewContext } = await import('node:vm');
   const pick = (name) => { const m = html.match(new RegExp(`\\t(function ${name}\\([\\s\\S]*?\\n\\t\\})`)); assert.ok(m, name); return m[1]; };
-  const ctx = { cardView: { review: 'beaten', dropped: 'rating' }, cardReverse: { dropped: false }, playedAt: () => 0 };
-  runInNewContext(`${pick('stars')}\n${pick('topRated')}\n${pick('byRating')}\n${pick('shelfRows')}\nthis.stars = stars; this.topRated = topRated; this.byRating = byRating; this.shelfRows = shelfRows;`, ctx);
+  const ctx = { cardView: { paused: 'recent', beaten: 'recent', dropped: 'rating' }, cardReverse: { paused: false, beaten: false, dropped: false }, playedAt: () => 0 };
+  const ordered = html.match(/\t(const ORDERED_LISTS = [^\n]*)/)[1];
+  runInNewContext(`${ordered}\n${pick('stars')}\n${pick('byRating')}\n${pick('shelfRows')}\nthis.stars = stars; this.byRating = byRating; this.shelfRows = shelfRows;`, ctx);
   assert.equal(ctx.stars(9), '★★★★½', 'myTV’s look');
   assert.equal(ctx.stars(10), '★★★★★');
   assert.equal(ctx.stars(1), '½');
@@ -1645,7 +1665,6 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     { igdbId: 4, name: 'D', status: 'playing', since: '2026-12-04', rating: 8 },
     { igdbId: 5, name: 'E', status: 'beaten', since: '2026-12-05', rating: 10 },
   ];
-  assert.equal(ids(ctx.topRated(ctx.games)), '[5,4,3,1]', 'every rated game on any list, best first; a tie goes to the latest moved');
   assert.equal(ids(ctx.shelfRows('dropped')), '[3,1,2]', 'Rating: best first, unrated last');
   ctx.cardReverse.dropped = true;
   assert.equal(ids(ctx.shelfRows('dropped')), '[1,3,2]', 'reversed: worst first, unrated still last');
@@ -1653,17 +1672,26 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.equal(ids(ctx.shelfRows('dropped')), '[1,3,2]', 'Recent reversed: oldest first (the list comes newest first)');
   ctx.cardReverse.dropped = false;
   assert.equal(ids(ctx.shelfRows('dropped')), '[2,3,1]', 'Recent: the server’s order, newest first');
-  assert.equal(ids(ctx.shelfRows('beaten')), '[5]');
-  ctx.cardView.review = 'rated';
-  assert.equal(ids(ctx.shelfRows('beaten')), '[5,4,3,1]', 'Finished’s Top rated view');
-  for (const id of ['review-rate-bar', 'playing-rate-bar', 'dropped-rate-bar']) assert.ok(html.includes(`id="${id}"`), id);
-  assert.ok(html.includes('data-card="review" data-view="rated"') && html.includes('data-card="dropped" data-view="rating"'), 'the two new toggles');
+  // Finished and Paused order the same way, each by its own toggle.
+  ctx.games.push({ igdbId: 6, name: 'F', status: 'beaten', since: '2026-12-04' }, { igdbId: 7, name: 'G', status: 'beaten', since: '2026-12-03', rating: 6 },
+    { igdbId: 8, name: 'H', status: 'paused', since: '2026-12-06' }, { igdbId: 9, name: 'I', status: 'paused', since: '2026-12-05', rating: 7 });
+  assert.equal(ids(ctx.shelfRows('beaten')), '[5,6,7]', 'Finished, Recent: newest first, only Finished games');
+  ctx.cardView.beaten = 'rating';
+  assert.equal(ids(ctx.shelfRows('beaten')), '[5,7,6]', 'Finished, Rating: best first, unrated last');
+  ctx.cardReverse.beaten = true;
+  assert.equal(ids(ctx.shelfRows('beaten')), '[7,5,6]', 'reversed: worst first, unrated still last');
+  assert.equal(ids(ctx.shelfRows('paused')), '[8,9]', 'Paused, Recent: newest first');
+  ctx.cardView.paused = 'rating';
+  assert.equal(ids(ctx.shelfRows('paused')), '[9,8]', 'Paused, Rating');
+  for (const key of ['playing', 'paused', 'beaten', 'dropped']) assert.ok(html.includes(`id="${key}-rate-bar"`), `${key}-rate-bar`);
+  for (const key of ['paused', 'beaten', 'dropped']) assert.ok(html.includes(`data-card="${key}" data-view="recent"`) && html.includes(`data-card="${key}" data-view="rating"`), `${key}: Recent / Rating`);
+  assert.ok(!html.includes('data-card="beaten" data-view="rated"') && !html.includes('topRated'), 'Finished has no Top rated view any more');
   assert.ok(html.includes("dropped: { key: 'mygames.droppedView', views: ['recent', 'rating'], start: 'rating'"), 'Did not finish opens on Rating, as myTV');
   assert.ok(html.includes("discover: { key: 'mygames.discoverView'"), 'Discover keeps the view it remembered');
   assert.ok(html.includes("writeList(g.igdbId, { action: 'rate', igdbId: g.igdbId, rating: value }"), 'a rating goes through the list write (one at a time per game)');
   {
     const rh = html.match(/const RATE_HOME = \{[^\n]*\};/)[0];
-    assert.ok(/review: .*playing: .*dropped: .*library: /.test(rh), 'Finished, Playing, Did not finish and the Library have stars');
+    assert.ok(/playing: .*paused: .*beaten: .*dropped: .*library: /.test(rh), 'Playing, Paused, Finished, Did not finish and the Library have stars');
     assert.ok(!/\bwant:/.test(rh), 'Want to play has no stars, as myTV’s Want to watch');
   }
 }

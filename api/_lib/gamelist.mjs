@@ -25,10 +25,11 @@
 
 export const GAMES_LIST_KEY = 'games:list';
 // want: Wishlist (the page's name; once "Want to play"); playing: Playing; beaten: Finished (the page's name; once Beaten, and the card once Review);
-// dropped: Did not finish. Only want and playing are ever set by the Steam
-// import; beaten and dropped are always the manager's own (a hand change,
-// so the import's marks are shed and it never moves them again).
-export const LIST_STATUSES = ['want', 'playing', 'beaten', 'dropped'];
+// dropped: Did not finish; paused: Paused (on a break, meaning to go back).
+// Only want and playing are ever set by the Steam import; beaten, dropped and
+// paused are always the manager's own (a hand change, so the import's marks
+// are shed and it never moves them again).
+export const LIST_STATUSES = ['want', 'playing', 'beaten', 'dropped', 'paused'];
 const MAX_NAME = 200;
 const MAX_PLATFORMS = 30;
 const MAX_PLATFORM = 60;

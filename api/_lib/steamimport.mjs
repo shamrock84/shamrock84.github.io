@@ -143,9 +143,11 @@ export function planImport({ plays, wishlist = [], ownedIds = new Set(), list, d
   const entry = (id) => list[String(id)] || null;
   const ours = (e) => !!e && IMPORT_SOURCES.includes(e.source);
   const live = (e) => ours(e) && !frozen.has(e.source);
-  // Finished and Did not finish games are done: skipped like dismissed ones,
-  // so the fallback's three are three games still in play.
-  const done = new Set(Object.values(list).filter((e) => e && (e.status === 'beaten' || e.status === 'dropped')).map((e) => e.igdbId));
+  // Finished, Did not finish and Paused games are the manager's to move:
+  // skipped like dismissed ones, so the fallback's three are three games
+  // still in play, and a play on a paused game never pulls it back to Playing.
+  const HAND_ONLY = ['beaten', 'dropped', 'paused'];
+  const done = new Set(Object.values(list).filter((e) => e && HAND_ONLY.includes(e.status)).map((e) => e.igdbId));
   const playing = playingIds(plays, new Set([...dismissed, ...done]), now);
   const add = [];
   const move = [];

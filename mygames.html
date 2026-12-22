@@ -39,7 +39,9 @@
 		(resource=gameslibrary, api/_lib/gameslibrary.mjs). History is back
 		after it, myTV's card drawn from what the page already holds: games
 		finished per year, and Recently played from the Library (renderHistory). Releasing soon was
-		dropped as duplicating Discover's Anticipated, and Did not finish took its place beside Playing. Everything rides api/fam.js like myTV's Trakt calls (the
+		dropped as duplicating Discover's Anticipated. The list cards are rows,
+		two by two: Playing beside Paused (games on a break, the manager's own
+		status), Finished beside Did not finish. Everything rides api/fam.js like myTV's Trakt calls (the
 		12-function cap).
 
 		Logged in, an Admin tab adds the Tasks and Quick Links cards the other
@@ -547,12 +549,44 @@
 			<div id="search-results" class="game-list"></div>
 		</section>
 
+		<!-- Four list cards of rows, two by two: Playing beside Paused, then
+		     Finished beside Did not finish. Each but Playing is ordered Recent
+		     or Rating (CARD_VIEWS). -->
 		<div class="row row-even">
 			<section class="card half" aria-labelledby="h-playing">
 				<div class="card-head"><h2 class="card-heading" id="h-playing">Playing</h2><span class="card-note" id="playing-note"></span></div>
 				<div class="game-list" id="playing-list"><p class="empty">Loading…</p></div>
 				<div class="pager hidden" id="playing-pager"></div>
 				<div id="playing-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a game"></div>
+			</section>
+			<section class="card half" aria-labelledby="h-paused">
+				<div class="card-head">
+					<h2 class="card-heading" id="h-paused">Paused</h2>
+					<div class="view-toggle" role="group" aria-label="Order Paused">
+						<button type="button" class="view-btn active" data-card="paused" data-view="recent" aria-pressed="true">Recent</button>
+						<button type="button" class="view-btn" data-card="paused" data-view="rating" aria-pressed="false">Rating</button>
+					</div>
+					<span class="card-note" id="paused-note"></span>
+				</div>
+				<div class="game-list" id="paused-list"><p class="empty">Loading…</p></div>
+				<div class="pager hidden" id="paused-pager"></div>
+				<div id="paused-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a game"></div>
+			</section>
+		</div>
+
+		<div class="row row-even">
+			<section class="card half" aria-labelledby="h-beaten">
+				<div class="card-head">
+					<h2 class="card-heading" id="h-beaten">Finished</h2>
+					<div class="view-toggle" role="group" aria-label="Order Finished">
+						<button type="button" class="view-btn active" data-card="beaten" data-view="recent" aria-pressed="true">Recent</button>
+						<button type="button" class="view-btn" data-card="beaten" data-view="rating" aria-pressed="false">Rating</button>
+					</div>
+					<span class="card-note" id="beaten-note"></span>
+				</div>
+				<div class="game-list" id="beaten-list"><p class="empty">Loading…</p></div>
+				<div class="pager hidden" id="beaten-pager"></div>
+				<div id="beaten-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a game"></div>
 			</section>
 			<section class="card half" aria-labelledby="h-dropped">
 				<div class="card-head">
@@ -568,23 +602,6 @@
 				<div id="dropped-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a game"></div>
 			</section>
 		</div>
-
-		<section class="card" aria-labelledby="h-review">
-			<div class="card-head">
-				<h2 class="card-heading" id="h-review">Finished</h2>
-				<div class="view-toggle" role="group" aria-label="Show in Finished">
-					<button type="button" class="view-btn active" data-card="review" data-view="beaten" aria-pressed="true">Recent</button>
-					<button type="button" class="view-btn" data-card="review" data-view="rated" aria-pressed="false">Top rated</button>
-				</div>
-				<span class="card-note" id="beaten-note"></span>
-			</div>
-			<div class="strip-wrap">
-				<button type="button" class="strip-btn" data-strip="beaten-list" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
-				<div class="strip" id="beaten-list"><p class="empty">Loading…</p></div>
-				<button type="button" class="strip-btn" data-strip="beaten-list" data-dir="1" aria-label="Later in the list" disabled>›</button>
-			</div>
-			<div id="review-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a game"></div>
-		</section>
 
 		<section class="card" aria-labelledby="h-wishlist">
 			<div class="card-head"><h2 class="card-heading" id="h-wishlist">Wishlist</h2><span class="card-note" id="want-note"></span></div>
@@ -1791,18 +1808,19 @@
 		return parts.join(' · ');
 	}
 	// When a game was finished or given up on (its `since`), on those rows.
-	const STATUS_DAY = { beaten: 'Finished', dropped: 'Dropped' };
+	const STATUS_DAY = { beaten: 'Finished', dropped: 'Dropped', paused: 'Paused' };
 	// Playing: last played first (the latest of Steam's and PlayStation's
 	// dates, else when it went on the list).
 	const playedAt = (g) => {
 		const last = Math.max(0, ...['steam', 'psn'].map((k) => (g[k] && g[k].lastPlayed) || 0));
 		return last ? last * 1000 : Date.parse(g.since) || 0;
 	};
-	// Playing and Did not finish show PAGE_SIZE rows a page, with myTV's
-	// ‹ 1–5 of 20 › pager (fillPaged); Finished, Wishlist and Discover are
-	// strips of tiles (fillStrip).
+	// Playing, Paused, Finished and Did not finish show PAGE_SIZE rows a page,
+	// with myTV's ‹ 1–5 of 20 › pager (fillPaged); Wishlist and Discover are
+	// strips of tiles (fillStrip). (Finished was a strip until it took Did not
+	// finish's rows.)
 	const PAGE_SIZE = 5;
-	const listPage = { playing: 0, dropped: 0, library: 0 };
+	const listPage = { playing: 0, paused: 0, beaten: 0, dropped: 0, library: 0 };
 	// The Library: 6 rows a page, or 12 in two columns of 6 on wider screens
 	// (the same 48rem as its CSS).
 	const LIBRARY_WIDE = window.matchMedia('(min-width: 48rem)');
@@ -1817,7 +1835,7 @@
 	let games = null;
 	let gamesError = '';
 	const listBusy = new Set();
-	const LIST_LABEL = { want: 'Wishlist', playing: 'Playing', beaten: 'Finished', dropped: 'Did not finish' };
+	const LIST_LABEL = { want: 'Wishlist', playing: 'Playing', paused: 'Paused', beaten: 'Finished', dropped: 'Did not finish' };
 	const listed = (id) => (games || []).find((g) => g.igdbId === id) || null;
 
 	async function loadGames() {
@@ -1885,68 +1903,54 @@
 		if (on) return [el('span', { class: 'game-on', text: `On ${LIST_LABEL[on.status]}` })];
 		return [gameBtn('Wishlist', () => setListed(g, 'want'), busy), gameBtn('Playing', () => setListed(g, 'playing'), busy)];
 	}
-	// A list row, logged in: the moves that list allows, then ×.
-	//   Playing: ✓ (to Finished) and × (to Did not finish), the Library's
-	//   round buttons, each dated the last time it was played (now if never);
-	//   no × that takes it off the lists.
-	//   Did not finish: ↺ (Resume, back to Playing) and − (take it off every
-	//   list), behind a confirm, since the imports
-	//   then never add it back (games:dismissed).
-	//   Wishlist: Start. Finished: Play again. (Each back to Playing, so a
-	//   wrong tap is one tap to undo.)
-	// On a tile (`onTile`), myTV's small round buttons: a Wishlist tile has ▶
-	// (Start) and − (take it off; − always removes, as Discover's − hides,
-	// and × always means Did not finish); a Finished tile has ↺ (Play again) and ×,
-	// which moves it to Did not finish, dated the last time it was played (as
-	// the Library's ×), and never takes it off the lists.
+	// A list row, logged in: the moves that list allows, as the Library's
+	// small round buttons. ✓ (to Finished) and × (to Did not finish) are dated
+	// the last time the game was played, so "Finished this year" counts it in
+	// the year it was really finished.
+	//   Playing: ‖ (pause: to Paused, dated now), ✓ and ×.
+	//   Paused: ▶ (Resume, back to Playing), ✓ and ×.
+	//   Finished: ↺ (Play again, back to Playing) and ×.
+	//   Did not finish: ↺ (Resume), ✓ (dated the last play, else the day it
+	//   was given up on) and − (take it off every list), behind a confirm,
+	//   since the imports then never add it back (games:dismissed).
+	// Finished and Did not finish differ only in these buttons. On a tile
+	// (`onTile`, Wishlist's): ▶ (Start) and − (take it off; − always
+	// removes, as Discover's − hides, and × always means Did not finish).
 	function listActions(g, onTile) {
 		if (!isLoggedIn()) return [];
 		const busy = listBusy.has(g.igdbId);
 		const out = [];
+		const btn = (text, title, label, click, cls = '') => {
+			const b = el('button', { type: 'button', class: `tile-btn${cls}`, text, title, 'aria-label': label });
+			b.disabled = busy;
+			b.addEventListener('click', click);
+			out.push(b);
+		};
+		const last = Math.max(0, (g.steam && g.steam.lastPlayed) || 0, (g.psn && g.psn.lastPlayed) || 0);
+		const lastIso = last ? new Date(last * 1000).toISOString() : null;
+		const finish = (iso) => btn('✓', 'Move to Finished', `Finished ${g.name}`, () => setListed(g, 'beaten', iso));
+		const drop = () => btn('×', 'Move to Did not finish', `Did not finish ${g.name}`, () => setListed(g, 'dropped', lastIso));
 		if (onTile) {
-			const again = g.status === 'want'
-				? el('button', { type: 'button', class: 'tile-btn', text: '▶\uFE0E', title: 'Start: move to Playing', 'aria-label': `Start ${g.name}` })
-				: el('button', { type: 'button', class: 'tile-btn', text: '↺', title: 'Play again: back to Playing', 'aria-label': `Play ${g.name} again` });
-			const drop = g.status === 'beaten';
-			const last = Math.max(0, (g.steam && g.steam.lastPlayed) || 0, (g.psn && g.psn.lastPlayed) || 0);
-			const x = drop
-				? el('button', { type: 'button', class: 'tile-btn ignore', text: '×', title: 'Move to Did not finish', 'aria-label': `Did not finish ${g.name}` })
-				: el('button', { type: 'button', class: 'tile-btn ignore', text: '−', title: `Take off ${LIST_LABEL[g.status]}`, 'aria-label': `Take ${g.name} off ${LIST_LABEL[g.status]}` });
-			again.disabled = busy; x.disabled = busy;
-			again.addEventListener('click', () => setListed(g, 'playing'));
-			x.addEventListener('click', () => (drop ? setListed(g, 'dropped', last ? new Date(last * 1000).toISOString() : null) : removeListed(g)));
-			return [again, x];
+			btn('▶\uFE0E', 'Start: move to Playing', `Start ${g.name}`, () => setListed(g, 'playing'));
+			btn('−', `Take off ${LIST_LABEL[g.status]}`, `Take ${g.name} off ${LIST_LABEL[g.status]}`, () => removeListed(g), ' ignore');
+			return out;
 		}
 		if (g.status === 'playing') {
-			const last = Math.max(0, (g.steam && g.steam.lastPlayed) || 0, (g.psn && g.psn.lastPlayed) || 0);
-			const lastIso = last ? new Date(last * 1000).toISOString() : null;
-			const done = el('button', { type: 'button', class: 'tile-btn', text: '✓', title: 'Move to Finished', 'aria-label': `Finished ${g.name}` });
-			const drop = el('button', { type: 'button', class: 'tile-btn', text: '×', title: 'Move to Did not finish', 'aria-label': `Did not finish ${g.name}` });
-			done.disabled = busy; drop.disabled = busy;
-			done.addEventListener('click', () => setListed(g, 'beaten', lastIso));
-			drop.addEventListener('click', () => setListed(g, 'dropped', lastIso));
-			return [done, drop];
+			btn('‖', 'Pause: move to Paused, to come back to', `Pause ${g.name}`, () => setListed(g, 'paused'));
+			finish(lastIso);
+			drop();
+		} else if (g.status === 'paused') {
+			btn('▶\uFE0E', 'Resume: back to Playing', `Resume ${g.name}`, () => setListed(g, 'playing'));
+			finish(lastIso);
+			drop();
+		} else if (g.status === 'beaten') {
+			btn('↺', 'Play again: back to Playing', `Play ${g.name} again`, () => setListed(g, 'playing'));
+			drop();
+		} else if (g.status === 'dropped') {
+			btn('↺', 'Resume: back to Playing', `Resume ${g.name}`, () => setListed(g, 'playing'));
+			finish(lastIso || (Date.parse(g.since) ? g.since : null));
+			btn('−', 'Permanently remove from all lists', `Permanently remove ${g.name} from all lists`, () => { if (window.confirm(`Permanently remove ${g.name} from all lists?`)) removeListed(g); }, ' ignore');
 		}
-		if (g.status === 'dropped') {
-			// ✓ for a game finished after all: dated the last play, else the day it
-			// was given up on (its since), the nearest date known; never the tap's.
-			const last = Math.max(0, (g.steam && g.steam.lastPlayed) || 0, (g.psn && g.psn.lastPlayed) || 0);
-			const doneIso = last ? new Date(last * 1000).toISOString() : (Date.parse(g.since) ? g.since : null);
-			const resume = el('button', { type: 'button', class: 'tile-btn', text: '↺', title: 'Resume: back to Playing', 'aria-label': `Resume ${g.name}` });
-			const done = el('button', { type: 'button', class: 'tile-btn', text: '✓', title: 'Move to Finished', 'aria-label': `Finished ${g.name}` });
-			const x = el('button', { type: 'button', class: 'tile-btn ignore', text: '−', title: 'Permanently remove from all lists', 'aria-label': `Permanently remove ${g.name} from all lists` });
-			resume.disabled = busy; done.disabled = busy; x.disabled = busy;
-			resume.addEventListener('click', () => setListed(g, 'playing'));
-			done.addEventListener('click', () => setListed(g, 'beaten', doneIso));
-			x.addEventListener('click', () => { if (window.confirm(`Permanently remove ${g.name} from all lists?`)) removeListed(g); });
-			return [resume, done, x];
-		}
-		if (g.status === 'want') out.push(gameBtn('Start', () => setListed(g, 'playing'), busy, 'Move to Playing'));
-		if (g.status === 'beaten') out.push(gameBtn('Play again', () => setListed(g, 'playing'), busy, 'Move back to Playing'));
-		const x = el('button', { type: 'button', class: 'game-remove', text: '−', title: `Take off ${LIST_LABEL[g.status]}`, 'aria-label': `Take ${g.name} off ${LIST_LABEL[g.status]}` });
-		x.disabled = busy;
-		x.addEventListener('click', () => removeListed(g));
-		out.push(x);
 		return out;
 	}
 
@@ -2017,7 +2021,7 @@
 	}
 	// A tile's buttons sit in one row; none, no row.
 	const tileActions = (btns) => (btns.length ? [el('div', { class: 'tile-actions' }, btns)] : []);
-	for (const id of ['beaten-list', 'want-list', 'discover-list']) {
+	for (const id of ['want-list', 'discover-list']) {
 		const track = document.getElementById(id);
 		track.addEventListener('scroll', () => updateStrip(id), { passive: true });
 		document.querySelectorAll(`.strip-btn[data-strip="${id}"]`).forEach((btn) => {
@@ -2029,8 +2033,9 @@
 	function renderLists() {
 		const shelves = [
 			['playing', 'stat-playing', 'Games in progress will appear here.'],
+			['paused', null, 'Games you’re taking a break from will appear here.'],
 			['want', 'stat-want', 'Games you mean to start will appear here.'],
-			['beaten', 'stat-beaten', 'Games you’ve beaten will appear here.'],
+			['beaten', 'stat-beaten', 'Games you’ve finished will appear here.'],
 			['dropped', null, 'Games you gave up on will appear here.'],
 		];
 		renderViewButtons();
@@ -2043,20 +2048,12 @@
 			if (statId) document.getElementById(statId).textContent = games ? String(games.filter((g) => g.status === status).length) : '—';
 			document.getElementById(`${status}-note`).textContent = games ? countNote(rows.length, all.length) : '';
 			const waiting = !games ? el('p', { class: `empty${gamesError ? ' error' : ''}`, text: gamesError ? `Couldn't load the list: ${gamesError}` : 'Loading…' }) : null;
-			const rated = status === 'beaten' && cardView.review === 'rated';
-			const empty = waiting || (all.length && !rows.length ? noMatch() : el('p', { class: 'empty', text: rated ? 'No rated games yet. Rate one from its stars.' : emptyText }));
-			// Finished's tiles: stars, then (a finished game) ↺ and ×, then the day it
-			// was finished; on Top rated, any other game says which list it's on.
-			if (status === 'beaten') fillStrip('beaten-list', games ? rows : [], empty, (g) => [
-				starsLine(g, 'review'),
-				...(g.status === 'beaten' ? tileActions(listActions(g, true)) : []),
-				el('span', { class: 'tile-meta', text: g.status !== 'beaten' ? LIST_LABEL[g.status] : Date.parse(g.since) ? ctDayShort(Date.parse(g.since)) : '' }),
-			]);
+			const empty = waiting || (all.length && !rows.length ? noMatch() : el('p', { class: 'empty', text: emptyText }));
 			// Wishlist's tiles: ▶ and ×, then when it's out (unreleased: the
 			// day, as Anticipated shows it; else the year), then (logged in, a
 			// game the Steam import added) a link to its Steam store page, where
 			// it can come off the Steam wishlist: Valve's API can't do that.
-			else if (status === 'want') fillStrip('want-list', games ? rows : [], empty, (g) => [
+			if (status === 'want') fillStrip('want-list', games ? rows : [], empty, (g) => [
 				...tileActions(listActions(g, true)),
 				el('span', { class: 'tile-meta', text: wantWhen(g) }),
 				steamLink(g),
@@ -2070,9 +2067,10 @@
 
 	// The rows each card shows, in its order.
 	//   Playing: last played first. Wishlist: newest first (the server's).
-	//   Finished: Recent (last finished first) or Top rated (every rated game, any
-	//   list, best first). Did not finish: Recent (last dropped first) or
-	//   Rating (best first, unrated last); the chosen button again reverses.
+	//   Paused, Finished and Did not finish: Recent (last moved there first,
+	//   the server's order by `since`) or Rating (best first, unrated last);
+	//   the chosen button again reverses. (Finished had a Top rated view of
+	//   every rated game on any list until it took Did not finish's format.)
 	// The Search card's box filters every card by name as it's typed (the
 	// Search IGDB button, or Enter, searches IGDB instead). Case and accents
 	// ignored, as the Library's filter (libraryFiltered) always did.
@@ -2082,11 +2080,11 @@
 	// "3 of 149 games" while filtered; the empty text says what was typed.
 	const countNote = (shown, all) => (!shown ? '' : shown === all ? plural(all, 'game') : `${shown} of ${plural(all, 'game')}`);
 	const noMatch = () => el('p', { class: 'empty', text: `No game here matches “${searchInput.value.trim()}”.` });
+	const ORDERED_LISTS = ['paused', 'beaten', 'dropped'];
 	function shelfRows(status) {
 		const rows = (games || []).filter((g) => g.status === status);
 		if (status === 'playing') return rows.sort((a, b) => playedAt(b) - playedAt(a) || a.name.localeCompare(b.name));
-		if (status === 'beaten') return cardView.review === 'rated' ? topRated(games || []) : rows;
-		if (status === 'dropped') return cardView.dropped === 'rating' ? byRating(rows, cardReverse.dropped) : cardReverse.dropped ? rows.reverse() : rows;
+		if (ORDERED_LISTS.includes(status)) return cardView[status] === 'rating' ? byRating(rows, cardReverse[status]) : cardReverse[status] ? rows.reverse() : rows;
 		return rows;
 	}
 
@@ -2095,11 +2093,6 @@
 	function stars(rating) {
 		if (!(rating >= 1)) return '';
 		return '★'.repeat(Math.floor(rating / 2)) + (rating % 2 ? '½' : '');
-	}
-	// Top rated: every rated game on any list, best first; ties go to the most
-	// recently moved, then by name.
-	function topRated(list) {
-		return list.filter((g) => g.rating >= 1).sort((a, b) => b.rating - a.rating || (b.since || '').localeCompare(a.since || '') || a.name.localeCompare(b.name));
 	}
 	// Best first (worstFirst: worst first), unrated last either way; ties keep
 	// the order they came in. A copy.
@@ -2114,7 +2107,7 @@
 	// none, as myTV's Want to watch).
 	// The Library's rows carry IGDB's rating as `rating`; the bar wants the
 	// manager's there, so it gets libraryRating's.
-	const RATE_HOME = { review: () => shelfRows('beaten'), playing: () => shelfRows('playing'), dropped: () => shelfRows('dropped'), library: () => (library || []).map((g) => ({ ...g, rating: libraryRating(g) })) };
+	const RATE_HOME = { playing: () => shelfRows('playing'), paused: () => shelfRows('paused'), beaten: () => shelfRows('beaten'), dropped: () => shelfRows('dropped'), library: () => (library || []).map((g) => ({ ...g, rating: libraryRating(g) })) };
 	const RATE_BAR_EL = Object.fromEntries(Object.keys(RATE_HOME).map((id) => [id, document.getElementById(`${id}-rate-bar`)]));
 	const RATE_BAR_HOME = Object.fromEntries(Object.keys(RATE_HOME).map((id) => [id, RATE_BAR_EL[id].parentNode]));
 	let rating = null; // the game being rated: { id, card }
@@ -2135,8 +2128,8 @@
 		return btn;
 	}
 	// The bar opens in the card whose stars were clicked. A list card's moves
-	// into the clicked row, after its stars; Finished's stays under its strip,
-	// as does a list card's when the row isn't on the page showing. Every
+	// into the clicked row, after its stars; it stays at the card's foot when
+	// the row isn't on the page showing. Every
 	// render puts each bar back at its card's foot first (a re-render empties
 	// the row that held one). It closes when the game leaves that card.
 	function renderRateBar() {
@@ -2179,14 +2172,15 @@
 	}
 
 	// ---- Card views (myTV's CARD_VIEWS; keep in step) -------------------------------------
-	// Finished is Recent or Top rated; Discover is Anticipated or Popular; Did
-	// not finish is ordered by Recent or Rating (opens on Rating). Each card's
+	// Discover is Anticipated or Popular; Paused, Finished and Did not finish
+	// are ordered by Recent or Rating (Did not finish opens on Rating). Each card's
 	// last view is kept in this browser. A card with `orders` sorts rather than
 	// switches lists: clicking its chosen button again reverses the order (↓ as
 	// named, ↑ reversed), kept too. Switching returns a paged card to page one
 	// and closes that card's rating bar.
 	const CARD_VIEWS = {
-		review: { key: 'mygames.reviewView', views: ['beaten', 'rated'] },
+		paused: { key: 'mygames.pausedView', views: ['recent', 'rating'], orders: { recent: ['Most recently paused first', 'Oldest first'], rating: ['Best first', 'Worst first'] } },
+		beaten: { key: 'mygames.beatenView', views: ['recent', 'rating'], orders: { recent: ['Most recently finished first', 'Oldest first'], rating: ['Best first', 'Worst first'] } },
 		discover: { key: 'mygames.discoverView', views: ['anticipated', 'popular'] },
 		dropped: { key: 'mygames.droppedView', views: ['recent', 'rating'], start: 'rating', orders: { recent: ['Most recent first', 'Oldest first'], rating: ['Best first', 'Worst first'] } },
 		library: { key: 'mygames.libraryView', views: ['recent', 'played', 'released', 'rated', 'name'], orders: { recent: ['Most recently played first', 'Least recently played first'], played: ['Most hours first', 'Fewest hours first'], released: ['Newest first', 'Oldest first'], rated: ["Best IGDB rating first", "Worst IGDB rating first"], mine: ['My best first', 'My worst first'] } },
@@ -2484,9 +2478,6 @@
 	function wantWhen(g) {
 		if (!g.released) return 'TBA';
 		return Date.parse(g.released) > Date.now() ? `Out ${releaseDay(g.released)}` : String(g.year || g.released.slice(0, 4));
-	}
-	function ctDayShort(ms) {
-		return new Date(ms).toLocaleString('en-US', { timeZone: 'America/Chicago', month: '2-digit', day: '2-digit', year: '2-digit' });
 	}
 
 	function discoverRows(view) {
