@@ -1910,8 +1910,9 @@
 	//   Playing: ‖ (pause: to Paused, dated now), ✓ and ×.
 	//   Paused: ▶ (Resume, back to Playing), ✓ and ×.
 	//   Finished: ↺ (Play again, back to Playing) and ×.
-	//   Did not finish: ↺ (Resume), ✓ (dated the last play, else the day it
-	//   was given up on) and − (take it off every list), behind a confirm,
+	//   Did not finish: ↺ (Resume), ‖ (to Paused, dated now), ✓ (dated the
+	//   last play, else the day it was given up on) and − (take it off every
+	//   list), behind a confirm,
 	//   since the imports then never add it back (games:dismissed).
 	// Finished and Did not finish differ only in these buttons. On a tile
 	// (`onTile`, Wishlist's): ▶ (Start) and − (take it off; − always
@@ -1929,6 +1930,7 @@
 		const last = Math.max(0, (g.steam && g.steam.lastPlayed) || 0, (g.psn && g.psn.lastPlayed) || 0);
 		const lastIso = last ? new Date(last * 1000).toISOString() : null;
 		const finish = (iso) => btn('✓', 'Move to Finished', `Finished ${g.name}`, () => setListed(g, 'beaten', iso));
+		const pause = () => btn('‖', 'Pause: move to Paused, to come back to', `Pause ${g.name}`, () => setListed(g, 'paused'));
 		const drop = () => btn('×', 'Move to Did not finish', `Did not finish ${g.name}`, () => setListed(g, 'dropped', lastIso));
 		if (onTile) {
 			btn('▶\uFE0E', 'Start: move to Playing', `Start ${g.name}`, () => setListed(g, 'playing'));
@@ -1936,7 +1938,7 @@
 			return out;
 		}
 		if (g.status === 'playing') {
-			btn('‖', 'Pause: move to Paused, to come back to', `Pause ${g.name}`, () => setListed(g, 'paused'));
+			pause();
 			finish(lastIso);
 			drop();
 		} else if (g.status === 'paused') {
@@ -1948,6 +1950,7 @@
 			drop();
 		} else if (g.status === 'dropped') {
 			btn('↺', 'Resume: back to Playing', `Resume ${g.name}`, () => setListed(g, 'playing'));
+			pause();
 			finish(lastIso || (Date.parse(g.since) ? g.since : null));
 			btn('−', 'Permanently remove from all lists', `Permanently remove ${g.name} from all lists`, () => { if (window.confirm(`Permanently remove ${g.name} from all lists?`)) removeListed(g); }, ' ignore');
 		}
@@ -2294,13 +2297,14 @@
 			&& (!playedOnly || minutesOf(g) > 0)
 			&& (!q || fold(g.name).includes(q)));
 	}
-	// A Library row's buttons (logged in): ▶ puts the game on Playing, ✓ on
+	// A Library row's buttons (logged in): ▶ puts the game on Playing, ‖ on
+	// Paused (dated now), ✓ on
 	// Finished, dated the last time it was played (now if never), so "Finished
 	// this year" counts it in the year it was really finished, and × on Did
 	// not finish, dated the same way (it never takes a game off the lists,
-	// unlike the × on a list row). A game already on Playing, Finished or Did
+	// unlike the × on a list row). A game already on Playing, Paused, Finished or Did
 	// not finish gets none (move it from that list's own row); one on no list,
-	// or on Wishlist, gets all three, and any one adds or moves it.
+	// or on Wishlist, gets all four, and any one adds or moves it.
 	function libraryActions(g, on) {
 		if (!isLoggedIn() || !games || (on && on.status !== 'want')) return [];
 		const busy = listBusy.has(g.igdbId);
@@ -2312,6 +2316,7 @@
 			out.push(b);
 		};
 		btn('▶\uFE0E', 'Move to Playing', `Play ${g.name}`, () => setListed(g, 'playing'));
+		btn('‖', 'Move to Paused, to come back to', `Pause ${g.name}`, () => setListed(g, 'paused'));
 		const last = lastPlayOf(g);
 		const lastIso = last ? new Date(last * 1000).toISOString() : null;
 		btn('✓', last ? `Move to Finished, finished ${shortDay(last * 1000)}` : 'Move to Finished', `Finished ${g.name}`, () => setListed(g, 'beaten', lastIso));
