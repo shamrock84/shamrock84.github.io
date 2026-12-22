@@ -11350,13 +11350,7 @@
 						updateVisibility();
 					}
 					const target = document.querySelector(`.card[data-view="scoring"][data-league-id="${e.league.id}"]`);
-					if (target) {
-						// The sticky #quicklinks bar (several rows on a phone) would
-						// cover the top of the card, so stop short by its height.
-						const bar = document.getElementById('quicklinks');
-						const barHeight = bar ? bar.getBoundingClientRect().height : 0;
-						window.scrollTo({ top: window.scrollY + target.getBoundingClientRect().top - barHeight - 8, behavior: 'smooth' });
-					}
+					if (target) scrollBelowQuickLinks(target);
 				});
 				head.appendChild(nameLink);
 				box.appendChild(head);
@@ -12728,6 +12722,16 @@
 			}
 		}
 
+		// Every in-page jump goes through here, never scrollIntoView with
+		// block: 'start': the sticky #quicklinks bar would cover the top of
+		// whatever it landed on. The bar is measured at the moment of the jump
+		// because its height varies (it wraps to several rows on a phone).
+		function scrollBelowQuickLinks(target) {
+			const bar = document.getElementById('quicklinks');
+			const barHeight = bar ? bar.getBoundingClientRect().height : 0;
+			window.scrollTo({ top: window.scrollY + target.getBoundingClientRect().top - barHeight - 8, behavior: 'smooth' });
+		}
+
 		// A digest row lands on the league's Rosters card: that card carries
 		// the lineup editor, which is where every lineup-shaped problem is
 		// actually fixed. Re-rendering the grid (rather than poking classes)
@@ -12751,7 +12755,7 @@
 			}
 			renderGrid();
 			const card = document.querySelector(`.card[data-view="rosters"][data-league-id="${league.id}"]`);
-			if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+			if (card) scrollBelowQuickLinks(card);
 		}
 
 		// Injury and Loss Exposure: the same question as player exposure, asked
@@ -18234,7 +18238,7 @@
 		function goToTasksCard(target = 'tasks') {
 			// Both targets land on the Admin tab with the Tasks card expanded.
 			// 'problems' aligns the top of the page's Problems Digest strip
-			// (#digest, which sits above every tab) to the top of the screen,
+			// (#digest, which sits above every tab) just under the toolbar,
 			// so the strip and the Tasks card under it are visible together;
 			// with no strip showing it falls back to the Tasks card itself.
 			const card = document.querySelector('.planning-card');
@@ -18246,7 +18250,7 @@
 			if (card.classList.contains('card-collapsed')) card.querySelector('.card-collapse-toggle')?.click();
 			const digest = target === 'problems' ? document.getElementById('digest') : null;
 			const anchor = digest && !digest.classList.contains('hidden') ? digest : card;
-			anchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+			scrollBelowQuickLinks(anchor);
 		}
 
 		// Shared by every red task-count marker (the toolbar footnote's <sup>,

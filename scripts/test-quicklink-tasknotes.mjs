@@ -49,7 +49,7 @@ function node(tag = 'div') {
 		addEventListener(type, fn) { (n.listeners[type] = n.listeners[type] || []).push(fn); },
 		removeEventListener() {},
 		setAttribute(k, v) { n.attrs[k] = v; },
-		focus() {}, remove() {}, scrollIntoView() {},
+		focus() {}, remove() {}, getBoundingClientRect: () => ({ top: 0, height: 0 }),
 		appendChild(c) { n.children.push(c); return c; },
 		insertBefore(c) { n.children.push(c); return c; },
 		querySelector: () => null, querySelectorAll: () => [], closest: () => null,
@@ -308,6 +308,17 @@ const realSwitchToView = context.switchToView;
 	context.switchToView = realSwitchToView;
 }
 
+// Jumps scroll the window themselves, to stop short of the sticky toolbar.
+// Page scrolled 100, toolbar 40 tall, 8 of breathing room.
+let scrolls = [];
+const toolbar = node();
+toolbar.getBoundingClientRect = () => ({ top: 0, height: 40 });
+context.window.scrollY = 100;
+context.window.scrollTo = ({ top }) => scrolls.push(top);
+context.document.getElementById = (id) => (id === 'quicklinks' ? toolbar : node());
+const placeAt = (n, top) => { n.getBoundingClientRect = () => ({ top, height: 200 }); };
+const landing = (top) => 100 + top - 40 - 8;
+
 {
 	// Collapsed: switches tabs, expands via the toggle's own click handling
 	// (not a hand-rolled class flip), and scrolls to it.
@@ -320,13 +331,13 @@ const realSwitchToView = context.switchToView;
 	const card = node('div');
 	card.className = 'planning-card card-collapsed';
 	card.querySelector = (sel) => (sel === '.card-collapse-toggle' ? toggle : null);
-	let scrolled = 0;
-	card.scrollIntoView = () => { scrolled++; };
+	scrolls = [];
+	placeAt(card, 500);
 	context.document.querySelector = (sel) => (sel === '.planning-card' ? card : null);
 	goToTasksCard();
 	assert.deepEqual(calls, ['admin'], 'switches to the Admin tab');
 	assert.equal(toggleClicked, 1, 'expands a collapsed card via its own toggle');
-	assert.equal(scrolled, 1, 'and scrolls it into view');
+	assert.deepEqual(scrolls, [landing(500)], 'and scrolls it to just below the sticky toolbar');
 	context.switchToView = realSwitchToView;
 }
 
@@ -341,13 +352,13 @@ const realSwitchToView = context.switchToView;
 	const card = node('div');
 	card.className = 'planning-card';
 	card.querySelector = () => toggle;
-	let scrolled = 0;
-	card.scrollIntoView = () => { scrolled++; };
+	scrolls = [];
+	placeAt(card, 500);
 	context.document.querySelector = () => card;
 	goToTasksCard();
 	assert.deepEqual(calls, ['admin']);
 	assert.equal(toggleClicked, 0, 'an already-expanded card is left alone');
-	assert.equal(scrolled, 1);
+	assert.deepEqual(scrolls, [landing(500)]);
 	context.switchToView = realSwitchToView;
 }
 
@@ -363,19 +374,17 @@ const realSwitchToView = context.switchToView;
 		const card = node('div');
 		card.className = 'planning-card card-collapsed';
 		card.querySelector = () => toggle;
-		let cardScrolled = 0;
-		card.scrollIntoView = () => { cardScrolled++; };
+		scrolls = [];
+		placeAt(card, 500);
 		const digest = node('div');
 		if (hidden) digest.className = 'hidden';
-		let digestScrolled = 0;
-		digest.scrollIntoView = () => { digestScrolled++; };
+		placeAt(digest, 300);
 		context.document.querySelector = () => card;
-		context.document.getElementById = (id) => (id === 'digest' ? digest : node());
+		context.document.getElementById = (id) => (id === 'digest' ? digest : id === 'quicklinks' ? toolbar : node());
 		goToTasksCard('problems');
 		assert.deepEqual(calls, ['admin']);
 		assert.equal(toggleClicked, 1, 'the Tasks card is expanded when collapsed');
-		assert.equal(digestScrolled, hidden ? 0 : 1, 'scrolls to the digest strip when it is showing');
-		assert.equal(cardScrolled, hidden ? 1 : 0, 'otherwise to the Tasks card');
+		assert.deepEqual(scrolls, [landing(hidden ? 500 : 300)], 'scrolls to the digest strip when it is showing, otherwise to the Tasks card');
 		context.switchToView = realSwitchToView;
 	}
 }
