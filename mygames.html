@@ -412,6 +412,11 @@
 		/* A row's buttons: on a search result, the two lists; on a list row,
 		   its moves and ×. */
 		.game-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35rem; align-items: center; max-width: 50%; }
+		/* More than two round buttons on a row (Playing's ‖ ✓ ×, Paused's, Did
+		   not finish's, a Library row's): two to a line, the rest wrapped
+		   under them, right-aligned, on every card. Two widths of .tile-btn
+		   plus the gap. */
+		.game-actions:has(> .tile-btn:nth-child(3)) { max-width: calc(2 * 1.5rem + 0.35rem); }
 		.game-btn {
 			border: 1px solid var(--accent); background: none; color: var(--accent); border-radius: 999px;
 			padding: 0.25rem 0.65rem; font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer; white-space: nowrap;
