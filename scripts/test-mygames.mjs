@@ -1274,7 +1274,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.deepEqual(buttonsFor('playing'), ['‖', '✓', '×'], 'Playing: ‖ pauses, ✓ and × move it, no remove');
   assert.deepEqual(buttonsFor('paused'), ['▶\uFE0E', '✓', '×'], 'Paused: ▶ resumes, ✓ and × as Playing');
   assert.deepEqual(buttonsFor('beaten'), ['↺', '×'], 'Finished: ↺ plays again, × moves to Did not finish');
-  assert.deepEqual(buttonsFor('dropped'), ['↺', '‖', '✓', '−'], 'Did not finish: ↺, ‖ (pause), ✓ (finished after all) and the remove −');
+  assert.deepEqual(buttonsFor('dropped'), ['▶\uFE0E', '‖', '✓', '−'], 'Did not finish: ▶ (resume), ‖ (pause), ✓ (finished after all) and the remove −');
   // Finished's row: × moves it to Did not finish at the last play; Wishlist's tile − takes it off.
   {
     const tile = (g) => {
@@ -1319,7 +1319,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     assert.deepEqual(pz.c.sent, ['beaten', new Date(1761400000 * 1000).toISOString()], 'Paused ✓: Finished at the last play');
     pz.made[2].click();
     assert.deepEqual(pz.c.sent, ['dropped', new Date(1761400000 * 1000).toISOString()], 'Paused ×: Did not finish at the last play');
-    // Did not finish: ↺ back to Playing; × removes only once confirmed.
+    // Did not finish: ▶ back to Playing; × removes only once confirmed.
     for (const yes of [false, true]) {
       const d = (() => {
         const made = [];
@@ -1330,7 +1330,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
         return { made, c };
       })();
       d.made[0].click();
-      assert.deepEqual(d.c.sent, ['playing'], '↺ resumes');
+      assert.deepEqual(d.c.sent, ['playing'], '▶ resumes');
       d.made[1].click();
       assert.deepEqual(d.c.sent, ['paused'], '‖ pauses, dated now');
       d.c.sent = null;
