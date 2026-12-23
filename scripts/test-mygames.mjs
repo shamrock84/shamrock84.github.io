@@ -1267,39 +1267,39 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   const buttonsFor = (status) => {
     const made = [];
     const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: { want: 'Wishlist', playing: 'Playing', paused: 'Paused', beaten: 'Finished', dropped: 'Did not finish' }, window: {},
-      gameBtn: (text) => { made.push(text); return {}; }, el: (tag, a) => { made.push(a.text); return { addEventListener() {} }; }, setListed() {}, removeListed() {} };
+      gameBtn: (text) => { made.push(text); return {}; }, el: (tag, a) => { made.push(a.text || a.class.split(' ')[1]); return { addEventListener() {} }; }, setListed() {}, removeListed() {} };
     runInNewContext(`${la}\nlistActions({ igdbId: 1, name: 'X', status: '${status}' });`, c);
     return made;
   };
-  assert.deepEqual(buttonsFor('playing'), ['‖', '✓', '×'], 'Playing: ‖ pauses, ✓ and × move it, no remove');
-  assert.deepEqual(buttonsFor('paused'), ['▶\uFE0E', '✓', '×'], 'Paused: ▶ resumes, ✓ and × as Playing');
-  assert.deepEqual(buttonsFor('beaten'), ['↺', '×'], 'Finished: ↺ plays again, × moves to Did not finish');
-  assert.deepEqual(buttonsFor('dropped'), ['▶\uFE0E', '‖', '✓', '−'], 'Did not finish: ▶ (resume), ‖ (pause), ✓ (finished after all) and the remove −');
-  // Finished's row: × moves it to Did not finish at the last play; Wishlist's tile − takes it off.
+  assert.deepEqual(buttonsFor('playing'), ['pause', '✓', 'stop'], 'Playing: ‖ pauses, ✓ and ■ move it, no remove');
+  assert.deepEqual(buttonsFor('paused'), ['▶\uFE0E', '✓', 'stop'], 'Paused: ▶ resumes, ✓ and ■ as Playing');
+  assert.deepEqual(buttonsFor('beaten'), ['↺', 'stop'], 'Finished: ↺ plays again, ■ moves to Did not finish');
+  assert.deepEqual(buttonsFor('dropped'), ['▶\uFE0E', 'pause', '✓', '−'], 'Did not finish: ▶ (resume), ‖ (pause), ✓ (finished after all) and the remove −');
+  // Finished's row: ■ moves it to Did not finish at the last play; Wishlist's tile − takes it off.
   {
     const tile = (g) => {
       const made = [];
       const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: { want: 'Wishlist', beaten: 'Finished' },
-        el: (tag, a) => { const b = { text: a.text, title: a.title, addEventListener(_, f) { b.click = f; } }; made.push(b); return b; },
+        el: (tag, a) => { const b = { text: a.text || a.class.split(' ')[1], title: a.title, addEventListener(_, f) { b.click = f; } }; made.push(b); return b; },
         setListed: (...a) => { c.sent = ['set', ...a.slice(1)]; }, removeListed: () => { c.sent = ['remove']; } };
       runInNewContext(`${la}\nlistActions(${JSON.stringify(g)}, ${g.status === 'want'});`, c);
       return { made, c };
     };
     let t = tile({ igdbId: 1, name: 'X', status: 'beaten', psn: { lastPlayed: 1761400000 }, steam: { lastPlayed: 1700000000 } });
-    assert.deepEqual(t.made.map((b) => b.text), ['↺', '×']);
+    assert.deepEqual(t.made.map((b) => b.text), ['↺', 'stop']);
     t.made[1].click();
-    assert.deepEqual(t.c.sent, ['set', 'dropped', new Date(1761400000 * 1000).toISOString()], 'Finished × moves, dated the last play');
+    assert.deepEqual(t.c.sent, ['set', 'dropped', new Date(1761400000 * 1000).toISOString()], 'Finished ■ moves, dated the last play');
     t = tile({ igdbId: 1, name: 'X', status: 'beaten' });
     t.made[1].click();
     assert.deepEqual(t.c.sent, ['set', 'dropped', null], 'never played: dated now');
     t = tile({ igdbId: 1, name: 'X', status: 'want' });
     t.made[1].click();
-    assert.deepEqual(t.c.sent, ['remove'], 'Wishlist × still takes it off');
-    // A Playing row: ✓ and × move it, dated the last play (null = now).
+    assert.deepEqual(t.c.sent, ['remove'], 'Wishlist − still takes it off');
+    // A Playing row: ✓ and ■ move it, dated the last play (null = now).
     const row = (g) => {
       const made = [];
       const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: {},
-        el: (tag, a) => { const b = { text: a.text, addEventListener(_, f) { b.click = f; } }; made.push(b); return b; },
+        el: (tag, a) => { const b = { text: a.text || a.class.split(' ')[1], addEventListener(_, f) { b.click = f; } }; made.push(b); return b; },
         gameBtn: (text) => { made.push({ text }); return {}; },
         setListed: (...a) => { c.sent = a.slice(1); }, removeListed: () => { c.sent = ['remove']; } };
       runInNewContext(`${la}\nlistActions(${JSON.stringify(g)}, false);`, c);
@@ -1311,20 +1311,20 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     p.made[1].click();
     assert.deepEqual(p.c.sent, ['beaten', new Date(1761400000 * 1000).toISOString()], 'Playing ✓: Finished at the last play');
     p.made[2].click();
-    assert.deepEqual(p.c.sent, ['dropped', new Date(1761400000 * 1000).toISOString()], 'Playing ×: Did not finish at the last play');
+    assert.deepEqual(p.c.sent, ['dropped', new Date(1761400000 * 1000).toISOString()], 'Playing ■: Did not finish at the last play');
     const pz = row({ igdbId: 3, name: 'Z', status: 'paused', psn: { lastPlayed: 1761400000 } });
     pz.made[0].click();
     assert.deepEqual(pz.c.sent, ['playing'], 'Paused ▶: back to Playing');
     pz.made[1].click();
     assert.deepEqual(pz.c.sent, ['beaten', new Date(1761400000 * 1000).toISOString()], 'Paused ✓: Finished at the last play');
     pz.made[2].click();
-    assert.deepEqual(pz.c.sent, ['dropped', new Date(1761400000 * 1000).toISOString()], 'Paused ×: Did not finish at the last play');
-    // Did not finish: ▶ back to Playing; × removes only once confirmed.
+    assert.deepEqual(pz.c.sent, ['dropped', new Date(1761400000 * 1000).toISOString()], 'Paused ■: Did not finish at the last play');
+    // Did not finish: ▶ back to Playing; − removes only once confirmed.
     for (const yes of [false, true]) {
       const d = (() => {
         const made = [];
         const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: {}, window: { confirm: (m) => { c.asked = m; return yes; } },
-          el: (tag, a) => { const b = { text: a.text, addEventListener(_, f) { b.click = f; } }; made.push(b); return b; },
+          el: (tag, a) => { const b = { text: a.text || a.class.split(' ')[1], addEventListener(_, f) { b.click = f; } }; made.push(b); return b; },
           setListed: (...a) => { c.sent = a.slice(1); }, removeListed: () => { c.sent = ['remove']; } };
         runInNewContext(`${la}\nlistActions({ igdbId: 4, name: 'W', status: 'dropped' }, false);`, c);
         return { made, c };
@@ -1342,7 +1342,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     {
       const dnf = (g) => {
         const c = { isLoggedIn: () => true, listBusy: new Set(), LIST_LABEL: {}, window: { confirm: () => true }, made: [],
-          el: (tag, a) => { const b = { text: a.text, addEventListener(_, f) { b.click = f; } }; c.made.push(b); return b; },
+          el: (tag, a) => { const b = { text: a.text || a.class.split(' ')[1], addEventListener(_, f) { b.click = f; } }; c.made.push(b); return b; },
           setListed: (...a) => { c.sent = a.slice(1); }, removeListed() {} };
         runInNewContext(`${la}\nlistActions(${JSON.stringify(g)}, false);`, c);
         c.made[2].click();
@@ -1372,14 +1372,14 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
       const made = [];
       const c = { isLoggedIn: () => logged, games: [], listBusy: new Set(), shortDay: () => 'Oct 25',
         lastPlayOf: (x) => Math.max(0, (x.steam && x.steam.lastPlayed) || 0, (x.psn && x.psn.lastPlayed) || 0),
-        el: (tag, a) => { const b = { text: a.text, title: a.title, addEventListener(_, f) { b.click = f; } }; made.push(b); return b; },
+        el: (tag, a) => { const b = { text: a.text || a.class.split(' ')[1], title: a.title, addEventListener(_, f) { b.click = f; } }; made.push(b); return b; },
         setListed: (...a) => { c.sent = a; } };
       runInNewContext(`${lib}\nthis.out = libraryActions(${JSON.stringify(g)}, ${JSON.stringify(on)});`, c);
       return { made, c };
     };
     const g = { igdbId: 5, name: 'X', steam: { lastPlayed: 1700000000 }, psn: { lastPlayed: 1761400000 } };
     let r = run(g, null);
-    assert.deepEqual(r.made.map((b) => b.text), ['▶\uFE0E', '‖', '✓', '×'], 'on no list: all four');
+    assert.deepEqual(r.made.map((b) => b.text), ['▶\uFE0E', 'pause', '✓', 'stop'], 'on no list: all four');
     r.made[1].click();
     assert.deepEqual(r.c.sent.slice(1), ['paused'], '‖ puts it on Paused, dated now');
     r.made[2].click();
@@ -1387,9 +1387,9 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     r.made[0].click();
     assert.deepEqual(r.c.sent.slice(1), ['playing']);
     r.made[3].click();
-    assert.deepEqual(r.c.sent.slice(1), ['dropped', new Date(1761400000 * 1000).toISOString()], '× moves to Did not finish at the last play, never removes');
+    assert.deepEqual(r.c.sent.slice(1), ['dropped', new Date(1761400000 * 1000).toISOString()], '■ moves to Did not finish at the last play, never removes');
     for (const status of ['playing', 'paused', 'beaten', 'dropped']) assert.deepEqual(run(g, { status }).made, [], `already on ${status}: no buttons`);
-    assert.deepEqual(run(g, { status: 'want' }).made.map((b) => b.text), ['▶\uFE0E', '‖', '✓', '×'], 'on Wishlist: all four');
+    assert.deepEqual(run(g, { status: 'want' }).made.map((b) => b.text), ['▶\uFE0E', 'pause', '✓', 'stop'], 'on Wishlist: all four');
     r = run({ igdbId: 6, name: 'Y' }, null);
     r.made[2].click();
     assert.equal(r.c.sent[2], null, 'never played: no since, so now');

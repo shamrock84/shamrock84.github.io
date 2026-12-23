@@ -412,7 +412,7 @@
 		/* A row's buttons: on a search result, the two lists; on a list row,
 		   its moves and ×. */
 		.game-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35rem; align-items: center; max-width: 50%; }
-		/* More than two round buttons on a row (Playing's ‖ ✓ ×, Paused's, Did
+		/* More than two round buttons on a row (Playing's ‖ ✓ ■, Paused's, Did
 		   not finish's, a Library row's): two to a line, the rest wrapped
 		   under them, right-aligned, on every card. Two widths of .tile-btn
 		   plus the gap. */
@@ -497,6 +497,12 @@
 		.tile-btn.ignore { border-color: var(--border); color: var(--muted); }
 		.tile-btn.ignore:hover:not(:disabled) { background: var(--muted); border-color: var(--muted); color: #fff; }
 		.tile-btn:disabled { opacity: 0.4; cursor: default; }
+		/* Pause and Did not finish's stop button: drawn, not glyphs (‖ stands as
+		   tall as a whole line), so they sit dead centre in the circle at one
+		   height whatever the font. */
+		.tile-btn.pause, .tile-btn.stop { padding: 0; }
+		.tile-btn.pause::before { content: ''; box-sizing: border-box; width: 0.5rem; height: 0.5rem; border: solid currentColor; border-width: 0 0.17rem; }
+		.tile-btn.stop::before { content: ''; width: 0.5rem; height: 0.5rem; border-radius: 1px; background: currentColor; }
 		.tile-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 		@media (max-width: 40rem) {
 			.strip-wrap { grid-template-columns: minmax(0, 1fr); position: relative; }
@@ -1909,19 +1915,19 @@
 		return [gameBtn('Wishlist', () => setListed(g, 'want'), busy), gameBtn('Playing', () => setListed(g, 'playing'), busy)];
 	}
 	// A list row, logged in: the moves that list allows, as the Library's
-	// small round buttons. ✓ (to Finished) and × (to Did not finish) are dated
+	// small round buttons. ✓ (to Finished) and ■ (to Did not finish) are dated
 	// the last time the game was played, so "Finished this year" counts it in
 	// the year it was really finished.
-	//   Playing: ‖ (pause: to Paused, dated now), ✓ and ×.
-	//   Paused: ▶ (Resume, back to Playing), ✓ and ×.
-	//   Finished: ↺ (Play again, back to Playing) and ×.
+	//   Playing: ‖ (pause: to Paused, dated now), ✓ and ■.
+	//   Paused: ▶ (Resume, back to Playing), ✓ and ■.
+	//   Finished: ↺ (Play again, back to Playing) and ■.
 	//   Did not finish: ▶ (Resume, as Paused's), ‖ (to Paused, dated now), ✓ (dated the
 	//   last play, else the day it was given up on) and − (take it off every
 	//   list), behind a confirm,
 	//   since the imports then never add it back (games:dismissed).
 	// Finished and Did not finish differ only in these buttons. On a tile
 	// (`onTile`, Wishlist's): ▶ (Start) and − (take it off; − always
-	// removes, as Discover's − hides, and × always means Did not finish).
+	// removes, as Discover's − hides, and ■ always means Did not finish).
 	function listActions(g, onTile) {
 		if (!isLoggedIn()) return [];
 		const busy = listBusy.has(g.igdbId);
@@ -1935,8 +1941,8 @@
 		const last = Math.max(0, (g.steam && g.steam.lastPlayed) || 0, (g.psn && g.psn.lastPlayed) || 0);
 		const lastIso = last ? new Date(last * 1000).toISOString() : null;
 		const finish = (iso) => btn('✓', 'Move to Finished', `Finished ${g.name}`, () => setListed(g, 'beaten', iso));
-		const pause = () => btn('‖', 'Pause: move to Paused, to come back to', `Pause ${g.name}`, () => setListed(g, 'paused'));
-		const drop = () => btn('×', 'Move to Did not finish', `Did not finish ${g.name}`, () => setListed(g, 'dropped', lastIso));
+		const pause = () => btn('', 'Pause: move to Paused, to come back to', `Pause ${g.name}`, () => setListed(g, 'paused'), ' pause');
+		const drop = () => btn('', 'Move to Did not finish', `Did not finish ${g.name}`, () => setListed(g, 'dropped', lastIso), ' stop');
 		if (onTile) {
 			btn('▶\uFE0E', 'Start: move to Playing', `Start ${g.name}`, () => setListed(g, 'playing'));
 			btn('−', `Take off ${LIST_LABEL[g.status]}`, `Take ${g.name} off ${LIST_LABEL[g.status]}`, () => removeListed(g), ' ignore');
@@ -2305,27 +2311,27 @@
 	// A Library row's buttons (logged in): ▶ puts the game on Playing, ‖ on
 	// Paused (dated now), ✓ on
 	// Finished, dated the last time it was played (now if never), so "Finished
-	// this year" counts it in the year it was really finished, and × on Did
+	// this year" counts it in the year it was really finished, and ■ on Did
 	// not finish, dated the same way (it never takes a game off the lists,
-	// unlike the × on a list row). A game already on Playing, Paused, Finished or Did
+	// like the ■ on a list row). A game already on Playing, Paused, Finished or Did
 	// not finish gets none (move it from that list's own row); one on no list,
 	// or on Wishlist, gets all four, and any one adds or moves it.
 	function libraryActions(g, on) {
 		if (!isLoggedIn() || !games || (on && on.status !== 'want')) return [];
 		const busy = listBusy.has(g.igdbId);
 		const out = [];
-		const btn = (text, title, label, click) => {
-			const b = el('button', { type: 'button', class: 'tile-btn', text, title, 'aria-label': label });
+		const btn = (text, title, label, click, cls = '') => {
+			const b = el('button', { type: 'button', class: `tile-btn${cls}`, text, title, 'aria-label': label });
 			b.disabled = busy;
 			b.addEventListener('click', click);
 			out.push(b);
 		};
 		btn('▶\uFE0E', 'Move to Playing', `Play ${g.name}`, () => setListed(g, 'playing'));
-		btn('‖', 'Move to Paused, to come back to', `Pause ${g.name}`, () => setListed(g, 'paused'));
+		btn('', 'Move to Paused, to come back to', `Pause ${g.name}`, () => setListed(g, 'paused'), ' pause');
 		const last = lastPlayOf(g);
 		const lastIso = last ? new Date(last * 1000).toISOString() : null;
 		btn('✓', last ? `Move to Finished, finished ${shortDay(last * 1000)}` : 'Move to Finished', `Finished ${g.name}`, () => setListed(g, 'beaten', lastIso));
-		btn('×', last ? `Move to Did not finish, dropped ${shortDay(last * 1000)}` : 'Move to Did not finish', `Did not finish ${g.name}`, () => setListed(g, 'dropped', lastIso));
+		btn('', last ? `Move to Did not finish, dropped ${shortDay(last * 1000)}` : 'Move to Did not finish', `Did not finish ${g.name}`, () => setListed(g, 'dropped', lastIso), ' stop');
 		return out;
 	}
 	// The manager's stars on a Library game: its list's (the lists are live),
