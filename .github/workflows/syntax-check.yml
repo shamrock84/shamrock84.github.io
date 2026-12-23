@@ -17,7 +17,8 @@ name: Syntax Check
 # test-mytv.mjs and test-mygames.mjs read them; without it a PR
 # touching only that page got no run at all.
 # vercel.json, .vercelignore and shells/ likewise, for test-vercel-redirects.mjs,
-# and shell-auth.js for test-shell-auth.mjs.
+# shell-auth.js for test-shell-auth.mjs, and blanka/ and images/blanka/ for
+# test-blanka.mjs.
 
 on:
   pull_request:
@@ -34,6 +35,8 @@ on:
       - '.vercelignore'
       - 'shells/**'
       - 'shell-auth.js'
+      - 'blanka/**'
+      - 'images/blanka/**'
       - 'CLAUDE.md'
       - '.claude/rules/**'
       - '.github/workflows/syntax-check.yml'
@@ -52,6 +55,8 @@ on:
       - '.vercelignore'
       - 'shells/**'
       - 'shell-auth.js'
+      - 'blanka/**'
+      - 'images/blanka/**'
       - 'CLAUDE.md'
       - '.claude/rules/**'
       - '.github/workflows/syntax-check.yml'
@@ -67,7 +72,8 @@ jobs:
       # workflow here reads. The same five directories as everywhere else
       # (see sync-fantasy-rosters.yml for the reasoning and the numbers),
       # plus .claude here only, for the rules size check below, and shells
-      # (the per-app host shells test-vercel-redirects.mjs reads). Top-level
+      # (the per-app host shells test-vercel-redirects.mjs reads), blanka and
+      # images/blanka (test-blanka.mjs rebuilds those pages). Top-level
       # files such as vercel.json come with any sparse checkout.
       - name: Checkout
         uses: actions/checkout@v4
@@ -81,6 +87,8 @@ jobs:
             .github
             .claude
             shells
+            blanka
+            images/blanka
 
       - name: Set up Node
         uses: actions/setup-node@v4
