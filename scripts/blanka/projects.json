@@ -1,0 +1,391 @@
+[
+  {
+    "slug": "london-calling",
+    "title": "London Calling",
+    "category": "Branding · Packaging · Campaign · Illustration",
+    "tile": {
+      "bg": "#C6D0EA",
+      "spread": [
+        "coronation",
+        "teaser-tall",
+        "instagram"
+      ]
+    },
+    "body": "london-calling.body.html",
+    "description": "A complete identity for a limited-edition mystery quilt by Gudrun Erla of GE Designs."
+  },
+  {
+    "slug": "logos",
+    "title": "Logos",
+    "category": "Logo & Brand Identity",
+    "tile": {
+      "cover": "cover"
+    },
+    "introTitle": "Hometown Opera",
+    "intro": "Created a distinctive logo and visual identity that reimagines opera as welcoming and accessible through expressive typography and a refined purple palette.",
+    "images": [
+      ["01", "Hometown Opera Co. logo on four backgrounds with its purple color palette"],
+      ["02", "Hometown Opera Co. business cards on lilac"],
+      ["03", "London Calling badge logo"],
+      ["04", "London Calling brand kit: logo, colors and typography"],
+      ["05", "Goody's Tip of the Day logo"],
+      ["06", "1 Yard Wednesday logo"],
+      ["07", "Perfect Pairing logo"],
+      ["08", "Stripology logo refresh, before and after"],
+      ["09", "GE Designs packaging logo refresh, before and after"],
+      ["10", "Minne Opera Project logo and benefit concert invitation"]
+    ]
+  },
+  {
+    "slug": "packaging",
+    "title": "Packaging",
+    "category": "Boxes, Pouches & Labels",
+    "tile": {
+      "cover": "05"
+    },
+    "images": [
+      ["01", "Perfect Pairing gift box with inside sticker, note card and promotional banner"],
+      ["02", "Perfect Pairing note card"],
+      ["03", "GE Designs box with blue organic shapes"],
+      ["04", "GE Designs box die line"],
+      ["05", "Advent Box 2023 packaging"],
+      ["06", "G-Easy Clips pouch in purple"],
+      ["07", "G-Easy Clips purple pouch print layout"],
+      ["08", "G-Easy Clips pouch in green"],
+      ["09", "G-Easy Clips green pouch print layout"],
+      ["10", "GE Designs candle tin label"],
+      ["11", "Pattern covers, original and updated"],
+      ["12", "Braid Runner pattern packaging relaunch with video page and web banner"],
+      ["13", "Arianna headband hang card"],
+      ["14", "Small J-hook packaging layout"]
+    ]
+  },
+  {
+    "slug": "illustrations",
+    "title": "Illustrations",
+    "category": "Posters, Stickers & Scenes",
+    "tile": {
+      "bg": "#F4B9C1",
+      "spread": [
+        "06",
+        "02",
+        "03"
+      ]
+    },
+    "images": [
+      ["01", "Sticker set for GE Designs"],
+      ["02", "Tiger in blue glasses, red bow and pink jacket"],
+      ["03", "Let's Make Pour Choices beer mug poster"],
+      ["04", "That's the Spirit! martini glass"],
+      ["05", "Ski Club mountain line drawing"],
+      ["06", "Walking My Own Path: a woman between two lions"],
+      ["07", "Minneapolis skyline with First Avenue, wide"],
+      ["08", "Minneapolis poster with guitar, spoon and cherry and First Avenue"],
+      ["09", "New Orleans street band"],
+      ["10", "Stripology Virtual Retreat day 1, New Orleans"],
+      ["11", "Stripology Virtual Retreat day 2, Memphis"],
+      ["12", "Stripology Virtual Retreat 2023 riverboat in watercolor"],
+      ["13", "I'm Supersizing! quilt along banner"],
+      ["14", "Halloween special banner"],
+      ["15", "Christmas and winter special banner"],
+      ["16", "Advent Box storefront"],
+      ["17", "Holiday sale banner"]
+    ]
+  },
+  {
+    "slug": "theatre-opera",
+    "title": "Theatre & Opera",
+    "category": "Web & Print Promotion",
+    "tile": {
+      "cover": "04"
+    },
+    "images": [
+      ["01", "Opera company website on desktop, laptop and tablet"],
+      ["02", "New Media Opera web pages"],
+      ["03", "New Media Opera poster, postcard and social media set"],
+      ["04", "New Media Opera campaign across screens"]
+    ]
+  },
+  {
+    "slug": "master-your-stripology-rulers",
+    "title": "Master Your Stripology Rulers",
+    "category": "Books, Booklets & Brochures",
+    "tile": {
+      "bg": "#8CBF45",
+      "spread": [
+        "27",
+        "01",
+        "28"
+      ]
+    },
+    "intro": "Under the director’s supervision I was in charge of designing the front and back covers of the book, which included taking and editing photos and creating page layouts. I also took part in selecting and editing all the remaining photos and their layout, as well as prepping the files for printing.",
+    "images": [
+      ["01", "Front cover"],
+      ["02", "Book page 1"],
+      ["03", "Book page 2"],
+      ["04", "Book page 3"],
+      ["05", "Book page 4"],
+      ["06", "Book page 5"],
+      ["07", "Book page 6"],
+      ["08", "Book page 7"],
+      ["09", "Book page 8"],
+      ["10", "Book page 9"],
+      ["11", "Book page 10"],
+      ["12", "Book page 11"],
+      ["13", "Book page 12"],
+      ["14", "Book page 13"],
+      ["15", "Book page 14"],
+      ["16", "Book page 15"],
+      ["17", "Book page 16"],
+      ["18", "Book page 17"],
+      ["19", "Book page 18"],
+      ["20", "Book page 19"],
+      ["21", "Book page 20"],
+      ["22", "Book page 21"],
+      ["23", "Book page 22"],
+      ["24", "Book page 23"],
+      ["25", "Book page 24"],
+      ["26", "Book page 25"],
+      ["27", "Inside back cover with four quilts"],
+      ["28", "Back cover"]
+    ]
+  },
+  {
+    "slug": "stripology-virtual-retreat",
+    "title": "Stripology Virtual Retreat",
+    "category": "Books, Booklets & Brochures",
+    "tile": {
+      "bg": "#2B9C90",
+      "spread": [
+        "12",
+        "08",
+        "16"
+      ]
+    },
+    "images": [
+      ["01", "Cover: Welcome Aboard!"],
+      ["02", "Welcome letter"],
+      ["03", "What's in your retreat box checklist"],
+      ["04", "Introduction to the quilts"],
+      ["05", "Quilt gallery"],
+      ["06", "Quilt gallery, continued"],
+      ["07", "Itinerary along the river: New Orleans, Memphis, Minneapolis"],
+      ["08", "New Orleans illustration"],
+      ["09", "Day 1 schedule"],
+      ["10", "Gumbo recipe"],
+      ["11", "Cocktail recipe"],
+      ["12", "Memphis illustration"],
+      ["13", "Day 2 schedule"],
+      ["14", "Barbecue sauce recipe"],
+      ["15", "Drink recipe"],
+      ["16", "Minneapolis illustration"],
+      ["17", "Day 3 schedule"],
+      ["18", "Corn recipe"],
+      ["19", "Green cocktail recipe"],
+      ["20", "Thank you page"]
+    ]
+  },
+  {
+    "slug": "show-promos",
+    "title": "Show Promos",
+    "category": "Social & Video Promotion",
+    "tile": {
+      "bg": "#243B6B",
+      "spread": [
+        "10",
+        "14",
+        "02"
+      ]
+    },
+    "images": [
+      ["01", "1 Yard Wednesday weekly show"],
+      ["02", "1 Yard Wednesday teaser: What is Coleen up to?"],
+      ["03", "Goody's Tip Tuesday"],
+      ["04", "Goody's Tip of the Day, vertical"],
+      ["05", "Perfect Pair with Nancy and Kara, vertical"],
+      ["06", "Perfect Pair with Nancy and Kara"],
+      ["07", "Tipsy Tuesday live show"],
+      ["08", "Tipsy Tuesday holiday episode"],
+      ["09", "Happy Friday with Kara and Nancy, wide"],
+      ["10", "Happy Friday with Kara and Nancy"],
+      ["11", "Happy Friday"],
+      ["12", "Tipsy Tuesday 200th episode, wide"],
+      ["13", "Tipsy Tuesday 200th episode web banner"],
+      ["14", "Tipsy Tuesday 200th episode"]
+    ]
+  },
+  {
+    "slug": "digital-media",
+    "title": "Digital Media",
+    "category": "Covers, Banners & Posts",
+    "tile": {
+      "cover": "10",
+      "at": "top"
+    },
+    "images": [
+      ["01", "GE Fams Rewards banners in three formats"],
+      ["02", "Blissful subscription banners in three formats"],
+      ["03", "Sewing for a Cause web banner"],
+      ["04", "Sewing for a Cause post"],
+      ["05", "Goody's Color Club: new spots available"],
+      ["06", "Color Club: Apricot"],
+      ["07", "Braid Runner 20th anniversary banner"],
+      ["08", "Remnant bag special banner"],
+      ["09", "Quilt along special post"],
+      ["10", "Prairie Dreams fabric cover"],
+      ["11", "Goody's Color Club cover"],
+      ["12", "New Arrivals banner"],
+      ["13", "Fabric and Events blog banner"],
+      ["14", "Color Club: Rose Hips"],
+      ["15", "Color Club: Basalt"]
+    ]
+  },
+  {
+    "slug": "listen-to-your-heart",
+    "title": "Listen to Your Heart",
+    "category": "Goody’s Bundle Club · Booklet",
+    "tile": {
+      "bg": "#E8B23A",
+      "spread": [
+        "03",
+        "01",
+        "07"
+      ]
+    },
+    "images": [
+      ["01", "Cover"],
+      ["02", "Designer page"],
+      ["03", "The bundle"],
+      ["04", "Millie quilt"],
+      ["05", "Inga quilt"],
+      ["06", "Strip Ribbons quilt"],
+      ["07", "Quilt photos"],
+      ["08", "Back cover"]
+    ]
+  },
+  {
+    "slug": "anew",
+    "title": "Anew",
+    "category": "Goody’s Bundle Club · Booklet",
+    "tile": {
+      "bg": "#6B2347",
+      "spread": [
+        "04",
+        "01",
+        "05"
+      ]
+    },
+    "images": [
+      ["01", "Cover, July 2023"],
+      ["02", "Designer page"],
+      ["03", "The bundle"],
+      ["04", "Clarissa quilt"],
+      ["05", "Helena quilt"],
+      ["06", "Charm Shuffle quilt"],
+      ["07", "Bob & Weave quilt"],
+      ["08", "Back cover"]
+    ]
+  },
+  {
+    "slug": "ge-famfest-brochure",
+    "title": "GE FamFest Visitor’s Guide",
+    "category": "Books, Booklets & Brochures",
+    "tile": {
+      "bg": "#7F9BB0",
+      "spread": [
+        "02",
+        "01",
+        "04"
+      ]
+    },
+    "images": [
+      ["01", "Cover with hotel accommodations"],
+      ["02", "Food and drinks"],
+      ["03", "Food and drinks, continued, and area attractions"],
+      ["04", "Area attractions, continued"],
+      ["05", "Map"]
+    ]
+  },
+  {
+    "slug": "blissful",
+    "title": "Blissful",
+    "category": "Goody’s Bundle Club · Booklet",
+    "tile": {
+      "bg": "#14808F",
+      "spread": [
+        "04",
+        "01",
+        "07"
+      ]
+    },
+    "images": [
+      ["01", "Cover, January 2023"],
+      ["02", "About the fabric"],
+      ["03", "The bundle"],
+      ["04", "Alberta quilt"],
+      ["05", "Criss Cross Double Toss quilt"],
+      ["06", "Annie quilt"],
+      ["07", "Strip Cocoon quilt"],
+      ["08", "Back cover"]
+    ]
+  },
+  {
+    "slug": "image-alterations",
+    "title": "Image Alterations",
+    "category": "Photo Editing",
+    "tile": {
+      "cover": "cover"
+    },
+    "images": [
+      ["01", "Willow Bark, before and after"],
+      ["02", "Silver Bells, before and after"],
+      ["03", "Norway Spruce, before and after"]
+    ]
+  },
+  {
+    "slug": "filigree",
+    "title": "Filigree",
+    "category": "Goody’s Bundle Club · Booklet",
+    "tile": {
+      "bg": "#C98B2E",
+      "spread": [
+        "04",
+        "01",
+        "05"
+      ]
+    },
+    "images": [
+      ["01", "Cover, March 2023"],
+      ["02", "Designer page"],
+      ["03", "The bundle"],
+      ["04", "Kite Runner quilt"],
+      ["05", "Zoe quilt"],
+      ["06", "Strips & Salsa quilt"],
+      ["07", "Fabrics and patterns"],
+      ["08", "Back cover"]
+    ]
+  },
+  {
+    "slug": "sea-sisters",
+    "title": "Sea Sisters",
+    "category": "Goody’s Bundle Club · Booklet",
+    "tile": {
+      "bg": "#5E7C93",
+      "spread": [
+        "05",
+        "02",
+        "08"
+      ]
+    },
+    "images": [
+      ["02", "Cover, October 2023"],
+      ["03", "Designer page"],
+      ["04", "The bundle"],
+      ["05", "Coral quilt"],
+      ["06", "Wanda quilt"],
+      ["07", "Hang Glide quilt"],
+      ["08", "Nikki quilt"],
+      ["09", "Back cover"]
+    ]
+  }
+]

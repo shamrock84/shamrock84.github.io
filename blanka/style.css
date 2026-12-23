@@ -1,0 +1,124 @@
+/* Site frame: plain white and black, so the only color is the work. */
+* { box-sizing: border-box; }
+body { margin: 0; background: #fff; color: #1d1d1b; font: 16px/1.65 Montserrat, sans-serif; }
+img { display: block; max-width: 100%; height: auto; }
+h1, h2, .brand, .name { font-family: 'Libre Bodoni', Didot, serif; font-weight: 400; line-height: 1.15; }
+a { color: inherit; }
+a:focus-visible, button:focus-visible { outline: 3px solid #1d1d1b; outline-offset: 3px; }
+:root { --pad: clamp(16px, 3vw, 44px); --gap: clamp(10px, 1.2vw, 18px); }
+
+header.site { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 24px; padding: 32px var(--pad); }
+.brand { font-size: 28px; text-decoration: none; }
+.job, .cat { color: #5c5c58; font-size: 14px; }
+footer.site { padding: 48px var(--pad); font-size: 14px; color: #5c5c58; }
+
+/* Main page */
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 36px var(--gap); padding: 0 var(--pad) 48px; }
+.tile { display: block; text-decoration: none; }
+.art { aspect-ratio: 4 / 3; overflow: hidden; background: #eee; }
+.art.cover img { width: 100%; height: 100%; object-fit: cover; object-position: var(--at, center); transition: transform .5s; }
+.art.spread { display: flex; align-items: center; justify-content: center; }
+.art.spread img { width: 32%; box-shadow: 0 10px 28px rgb(0 0 0 / .28); transition: transform .5s; }
+.art.spread img:nth-child(1) { transform: translateX(14%) rotate(-5deg); }
+.art.spread img:nth-child(2) { position: relative; z-index: 1; width: 37%; }
+.art.spread img:nth-child(3) { transform: translateX(-14%) rotate(5deg); }
+.tile:hover .cover img { transform: scale(1.03); }
+.tile:hover .spread img:nth-child(1) { transform: translateX(4%) rotate(-7deg); }
+.tile:hover .spread img:nth-child(3) { transform: translateX(-4%) rotate(7deg); }
+.cap { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 16px; padding-top: 12px; }
+.name { font-size: 22px; }
+.tile:hover .name { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+
+/* Project page */
+.project { padding: 24px var(--pad) 72px; }
+.intro { display: grid; grid-template-columns: 1fr 1fr; gap: 24px var(--gap); padding-bottom: 48px; }
+.intro h1 { margin: 0; font-size: clamp(38px, 5vw, 64px); }
+.intro h2 { margin: 0 0 8px; font-size: 24px; }
+.intro p { margin: 0; max-width: 62ch; }
+.intro .cat { margin-top: 12px; }
+.row { display: flex; gap: var(--gap); margin-bottom: var(--gap); }
+.zoom { display: block; cursor: zoom-in; }
+.row .zoom { flex: var(--ar) 1 0; min-width: 0; }
+.row img { width: 100%; outline: 1px solid rgb(0 0 0 / .08); outline-offset: -1px; }
+
+.more { display: grid; grid-template-columns: 1fr 1fr; gap: 32px var(--gap); padding: 48px var(--pad); background: #f3f2ee; }
+.more p { margin: 0 0 12px; }
+.more .all { grid-column: 1 / -1; justify-self: center; padding: 12px 28px; border: 1px solid; text-decoration: none; }
+.more .all:hover { background: #1d1d1b; color: #fff; }
+
+.viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; padding: 0; border: 0; background: rgb(20 20 19 / .94); }
+.viewer img { position: absolute; inset: 0; margin: auto; max-width: calc(100% - 32px); max-height: calc(100% - 32px); }
+.viewer button { position: absolute; width: 48px; height: 48px; border: 0; border-radius: 50%; background: #fff; color: #1d1d1b; font: 28px/1 Montserrat, sans-serif; cursor: pointer; }
+.viewer .close { top: 16px; right: 16px; }
+.viewer .prev { left: 16px; top: calc(50% - 24px); }
+.viewer .next { right: 16px; top: calc(50% - 24px); }
+
+/* London Calling: its own colors and layout, from the approved design. */
+.lc { background: #FAFAF6; color: #23384B; }
+.lc section, .lc .hero { padding: 72px 24px; }
+.lc .in { max-width: 1152px; margin: 0 auto; }
+.lc .white { background: #fff; }
+.lc h1 { margin: 0; font-size: clamp(44px, 6vw, 72px); font-weight: 700; line-height: 1; text-transform: uppercase; }
+.lc h2 { margin: 0; font-size: 36px; font-weight: 700; line-height: 1.2; }
+.lc p { margin: 0; }
+.lc h2 + p { margin-top: 8px; max-width: 640px; }
+.lc .hero { background: #23384B; color: #FAFAF6; }
+.lc .hero .in, .lc .about { display: flex; flex-wrap: wrap; gap: 48px; align-items: center; }
+.lc .hero .words { flex: 1 1 400px; display: flex; flex-direction: column; gap: 24px; font-size: 19px; }
+.lc .hero .kinds { color: #C6D0EA; font-size: 15px; }
+.lc .hero .screen { flex: 1 1 460px; background: #fff; padding: 24px; }
+.lc .about { align-items: flex-start; }
+.lc .about .story { flex: 2 1 520px; display: grid; gap: 16px; }
+.lc .about .story p { max-width: none; margin: 0; }
+.lc .about .facts { flex: 1 1 260px; display: grid; gap: 16px; border-top: 3px solid #9C2D36; padding-top: 16px; }
+.lc .pics { display: flex; flex-wrap: wrap; gap: 24px; justify-content: center; align-items: center; margin-top: 40px; }
+.lc .pics .zoom { flex: var(--ar) 1 calc(var(--ar) * 230px); }
+.lc .pics img { width: 100%; }
+.lc .pics.one .zoom { flex: 0 1 860px; }
+.lc .pics.labels .zoom { flex-basis: calc(var(--ar) * 130px); }
+.lc .pics.products .zoom { flex: 0 1 380px; }
+.lc .pics.event .zoom { align-self: stretch; display: flex; align-items: center; background: #fff; }
+
+.sheet { max-width: 1080px; margin: 40px auto 0; padding: 32px; display: grid; gap: 20px; background: #C6D0EA; font-size: 14px; line-height: 1.45; }
+.sheet h3, .sheet h4 { margin: 0; font-family: 'Libre Bodoni', serif; font-weight: 400; }
+.sheet h3 { font-size: clamp(34px, 5.4vw, 58px); text-align: center; line-height: 1.2; padding: 10px 0; }
+.sheet h4 { font-size: 26px; }
+.sheet .card { border: 2px solid #23384B; border-radius: 10px; background: #fff; padding: 20px; }
+.sheet .four { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.sheet .four .card { padding: 14px; text-align: center; }
+.sheet .four h4 { font-size: 22px; }
+.sheet .four .pic { height: 160px; margin: 10px 0; display: flex; align-items: center; justify-content: center; }
+.sheet .four .pic img { max-height: 158px; width: auto; }
+.sheet .tint { background: #C6D0EA; }
+.sheet .sw { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin: 10px 0 18px; }
+.sheet .sw.nine { grid-template-columns: repeat(9, 1fr); margin-bottom: 0; font-size: 12px; }
+.sheet .sw i { display: block; height: 72px; margin-bottom: 4px; background: var(--c); border: 1px solid rgb(35 56 75 / .2); }
+.sheet .sw.nine i { height: 44px; }
+.sheet .type { display: grid; grid-template-columns: 2fr 3fr; gap: 16px; }
+.sheet .type .card:first-child { display: grid; gap: 12px; }
+.sheet .type .card:last-child { display: flex; align-items: center; justify-content: center; }
+.sheet .assets { display: flex; flex-wrap: wrap; gap: 20px; align-items: center; }
+.sheet .assets > div:first-child { flex: 1 1 200px; }
+.sheet .assets > .zoom img { width: 215px; height: 200px; object-fit: cover; }
+.sheet .props { flex: 2 1 300px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; place-items: center; }
+.sheet .props img { height: 88px; width: auto; }
+.sheet .six { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.sheet .six .pic { aspect-ratio: 1.17; background: #fff; display: flex; align-items: center; justify-content: center; }
+.sheet .six img { width: 90%; height: 92%; object-fit: contain; }
+.sheet a.zoom { display: contents; }
+
+@media (max-width: 640px) {
+  .grid, .intro { grid-template-columns: 1fr; }
+  .cap { display: block; }
+  .cap .cat { display: block; }
+  /* Wide pictures take the full width; pages sit two across. */
+  .row { flex-wrap: wrap; max-width: none !important; }
+  .row .zoom { flex: 1 0 min(100%, max(calc(50% - var(--gap) / 2), (var(--ar) - 1) * 9999px)); }
+  .lc section, .lc .hero { padding: 48px 16px; }
+  .sheet { margin: 32px -16px 0; padding: 20px 16px; }
+  .sheet .four, .sheet .six { grid-template-columns: 1fr 1fr; }
+  .sheet .type { grid-template-columns: 1fr; }
+  .sheet .sw { grid-template-columns: repeat(3, 1fr); }
+  .sheet .sw.nine { grid-template-columns: repeat(3, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { .art img { transition: none !important; } }
