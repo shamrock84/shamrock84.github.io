@@ -1067,6 +1067,12 @@ async function handleGamesRefresh(req, res, fetchFn) {
       status.library = { error: `Couldn't fetch the Library's details: ${err.message}` };
     }
     await storeSet(store, STEAM_STATUS_KEY, status);
+    // The schedule gets the outcome only: cron-job.org fails a job whose answer
+    // is too large, and the whole list (~165KB) is. Only the page reads the list.
+    if (byCron) {
+      res.status(200).json({ status });
+      return;
+    }
     const [after, ratings] = await storeHashGetAll(store, [GAMES_LIST_KEY, GAMES_RATINGS_KEY]);
     res.setHeader('Cache-Control', 'no-store');
     res.status(200).json({ status, games: withRatings(await withPlay(store, listGames(after)), ratings) });
