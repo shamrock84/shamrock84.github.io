@@ -324,8 +324,8 @@
 		.wins-name { font-size: 0.8rem; text-align: center; overflow-wrap: anywhere; }
 		/* Narrow enough for ten years on a phone. */
 		.wins-chart.by-year .wins-col { flex-basis: 1.6rem; }
-		/* Artists table: one row per artist, the bar's gold end being the
-		   nominations that won. The Noms and Wins headings are the sort buttons. */
+		/* Artists table: one row per artist, the bar's gold start being the
+		   nominations that won. The Wins and Noms headings are the sort buttons. */
 		.artists-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 		.artists-table th { padding: 0 0 0.35rem; font-size: 0.78rem; font-weight: 600; color: #d9c48e; text-align: left; }
 		.artists-table td { padding: 0.3rem 0; }
@@ -854,7 +854,7 @@
 			const most = Math.max(...all.map((a) => a.noms));
 			const body = el('tbody');
 			const more = el('button', { type: 'button', class: 'artist-more' });
-			const sortBtns = [['noms', 'Noms'], ['wins', 'Wins']].map(([id, text]) => {
+			const sortBtns = [['wins', 'Wins'], ['noms', 'Noms']].map(([id, text]) => {
 				const b = el('button', { type: 'button', class: 'artist-sort', title: id === 'noms' ? 'Sort by nominations' : 'Sort by wins', text });
 				b.addEventListener('click', () => { artistSort = id; fill(); });
 				return { id, b };
@@ -864,7 +864,7 @@
 				body.textContent = '';
 				for (const a of sortArtists(artistsAll || !repeat.length ? all : repeat, artistSort)) {
 					const bar = el('div', { class: 'artist-bar', 'aria-hidden': 'true' });
-					for (const [count, cls] of [[a.noms - a.wins, ''], [a.wins, 'won']]) {
+					for (const [count, cls] of [[a.wins, 'won'], [a.noms - a.wins, '']]) {
 						if (!count) continue;
 						const part = el('span', { class: cls });
 						part.style.width = `${(count / most) * 100}%`;
@@ -873,15 +873,15 @@
 					body.appendChild(el('tr', { title: a.songs.join('\n') }, [
 						el('th', { class: 'artist-name', scope: 'row', text: a.name }),
 						el('td', {}, [bar]),
-						el('td', { class: 'artist-num', text: String(a.noms) }),
 						el('td', { class: 'artist-num', text: String(a.wins) }),
+						el('td', { class: 'artist-num', text: String(a.noms) }),
 					]));
 				}
 				more.textContent = artistsAll ? 'Show fewer' : `Show all ${all.length} artists`;
 			}
 			more.addEventListener('click', () => { artistsAll = !artistsAll; fill(); });
 			fill();
-			const key = el('div', { class: 'artist-key', 'aria-hidden': 'true' }, [el('span', { text: 'Nominated, didn’t win' }), el('span', { class: 'won', text: 'Won' })]);
+			const key = el('div', { class: 'artist-key', 'aria-hidden': 'true' }, [el('span', { class: 'won', text: 'Won' }), el('span', { text: 'Nominated, didn’t win' })]);
 			const table = el('table', { class: 'artists-table' }, [
 				el('thead', {}, [el('tr', {}, [
 					el('th', { scope: 'col', text: 'Artist' }),
