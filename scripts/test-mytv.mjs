@@ -644,7 +644,7 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.ok(html.includes('...(authToken ? { Authorization: `Bearer ${authToken}` } : {})'), 'no token, no header');
   const fn = (name) => html.slice(html.indexOf(`function ${name}(`), html.indexOf(`function ${name}(`) + 200);
   for (const name of ['startButton', 'restoreButton', 'chartActions']) assert.ok(fn(name).includes('if (!isLoggedIn()) return null;'), `${name}: logged in only`);
-  assert.ok(html.includes("const actions = !isLoggedIn() ? null : undo ?"), 'Watching rows: no ✓ or stop logged out');
+  assert.ok(html.includes("const actions = !isLoggedIn() ? null : el('div', { class: 'row-actions' }"), 'Watching rows: no ✓ or stop logged out');
   assert.ok(!html.includes("getElementById('h-search').closest('.card').classList.toggle('hidden'"), 'the Search card shows logged out too: its box filters the page');
   assert.ok(html.includes('<button type="submit" id="search-btn">Search Trakt</button>'));
   assert.ok(html.includes("document.getElementById('search-btn').classList.toggle('hidden', !isLoggedIn());"), 'only Trakt search needs a login');
@@ -795,12 +795,16 @@ const posts = (calls, path) => calls.filter((c) => c.method === 'POST' && c.path
   assert.ok(/TV_TRAKT_ACTIONS = \[[^\]]*'watched', 'unwatched'/.test(src));
   assert.ok(!/TV_TRAKT_ACTIONS = \[[^\]]*'history-remove'/.test(src), 'no raw remove from the page: only Undo, by history id');
   // The page: one write at a time, never retried, locked after an unclear failure.
-  const mw = html.slice(html.indexOf('async function markWatched'), html.indexOf('function undoButton'));
-  // Undo is the row's own button turned ✗ for a while, not a link elsewhere.
-  assert.ok(/const UNDO_MS = \d+;/.test(html) && mw.includes('setTimeout(clearUndo, UNDO_MS)'));
-  assert.ok(!html.includes('undo-btn'), 'no separate Undo links');
+  const mw = html.slice(html.indexOf('async function markWatched'), html.indexOf('async function unmarkWatched'));
+  // No delay: the row moves on at once, and Undo is a link in the status line
+  // (as on Discover's −), offered only with a history id to remove by.
+  assert.ok(!/UNDO_MS|undoTimer|undoButton|departedRow/.test(html), 'no timed ✗ in the row');
+  assert.ok(mw.includes("if (r.historyId) {") && mw.includes("class: 'undo-link', text: 'Undo'") && mw.includes('unmarkWatched(entry)') && mw.includes('statusEl.appendChild(undo)'), 'Undo in the status line');
+  assert.ok(mw.indexOf("setStatus(`Marked ${name} watched.") < mw.indexOf('statusEl.appendChild(undo)'), 'the link follows the status it belongs to');
+  const um = html.slice(html.indexOf('async function unmarkWatched'), html.indexOf('function plainRow'));
+  assert.ok(um.includes('if (watchBusy !== null || !isLoggedIn()) return;'), 'Undo: one write at a time, logged in only');
   const wr = html.slice(html.indexOf('function watchingRow'), html.indexOf('function watchButton'));
-  assert.ok(wr.includes("undo ? undoButton() : el('div', { class: 'row-actions' }, [row.next ? watchButton(row) : null, stopButton(row)])"), '✗ replaces both; otherwise ✓ then stop');
+  assert.ok(wr.includes("el('div', { class: 'row-actions' }, [row.next ? watchButton(row) : null, stopButton(row)])"), '✓ then stop');
   assert.ok(mw.includes('if (watchBusy !== null || !row.next) return;'));
   assert.equal((mw.match(/postTrakt\(/g) || []).length, 1, 'one write per click');
   assert.ok(mw.includes('lockedShows.add(row.id)'));
@@ -1100,7 +1104,7 @@ const play = (id, show, season, number, at, title = `Show ${show}`) => ({ id, wa
   assert.equal(T.libraryState(null, 1), null);
   const rr = html.slice(html.indexOf('function resultRow'), html.indexOf('function renderSearch'));
   assert.ok(rr.includes("if (!state || state.list === 'watchlist')"), 'only a show not started yet can be started or listed');
-  assert.ok(rr.includes('markWatched({ ...row, next: { season: 1, number: 1, title: null } })'), '✓ S01E01 is the watched button (one write, ✗ undo)');
+  assert.ok(rr.includes('markWatched({ ...row, next: { season: 1, number: 1, title: null } })'), '✓ S01E01 is the watched button (one write, its Undo)');
   const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
   assert.ok(/TV_TRAKT_ACTIONS = \[[^\]]*'search', 'watchlist'/.test(src));
 }
@@ -1169,7 +1173,7 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   // The endpoint passes only a literal true; the page decides by the Watchlist card.
   const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
   assert.ok(src.includes('unlist: req.body.unlist === true') && src.includes('relist: req.body.relist === true'));
-  const mw = html.slice(html.indexOf('async function markWatched'), html.indexOf('function undoButton'));
+  const mw = html.slice(html.indexOf('async function markWatched'), html.indexOf('async function unmarkWatched'));
   assert.ok(mw.includes('const unlist = !!(shows && shows.watchlist && shows.watchlist.some((r) => r.id === row.id));'));
   assert.ok(mw.includes('...ep, unlist });') && mw.includes('relist: !!r.unlisted'));
 }
