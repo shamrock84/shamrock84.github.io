@@ -130,3 +130,34 @@ jobs:
 
       - name: Check snapshot consistency
         run: node scripts/check-snapshot.mjs
+
+  # Recounts myFFL's Problems Digest from the new snapshot, for the badge on its
+  # logo in the site switcher (scripts/report-problems.mjs). Its own job after
+  # the push, like check-snapshot, so a failure shows red without holding back
+  # the data; the last count then stands until the next run.
+  report-problems:
+    needs: sync
+    runs-on: ubuntu-latest
+    steps:
+      # `ref: main` for the snapshot just pushed, as in check-snapshot.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Update the problem count
+        env:
+          SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+        run: node scripts/report-problems.mjs

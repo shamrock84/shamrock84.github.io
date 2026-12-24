@@ -107,7 +107,8 @@
 // reads across the sites' task keys, and it only ever answers counts. myFFL's
 // Problems Digest is computed in myffl.html (it needs the live game states),
 // so POST { problems } is that page reporting its own count, kept in
-// `myffl:problems`; it is as fresh as the last time myFFL was open, on any device.
+// `myffl:problems`; scripts/report-problems.mjs posts it too, after every sync,
+// by running the page's own script.
 //
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
 // code and cache rules, but the token is the FISH_PHOTOS_ALBUM Vercel variable

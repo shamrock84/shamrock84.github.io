@@ -44,8 +44,8 @@
 // server, so its page calls SiteSwitcher.report() whenever its own count is
 // drawn (updateAdminTabBadge) and that number wins; report() is also how a
 // login or logout gets here. The digest exists only in myffl.html, so myFFL's
-// report is posted for the other sites to show: elsewhere it is as old as the
-// last time myFFL was open. A failed call leaves what is shown, or nothing.
+// report is posted for the other sites to show, and every sync recounts it
+// (scripts/report-problems.mjs). A failed call leaves what is shown, or nothing.
 // The badges sit in a layer over the track, placed from each logo's measured
 // box, because inside it the track's edge fade and the neighbours' opacity
 // would wash them out.
