@@ -499,7 +499,7 @@ check('Banger of the Decade is left out of the artist counts', () => {
   if (decade) assert.deepEqual(artistCounts([decade]), []);
   assert.deepEqual(artistCounts([{ id: 'ymwh7kzs8yi5pnu', label: 'x', nominees: [nominee()] }]), []);
 });
-const yearSource = page.slice(page.indexOf('function nomsByYear'), page.indexOf('function participationCard'));
+const yearSource = page.slice(page.indexOf('function nomsByYear'), page.indexOf('// ---- Winners and Nominees'));
 const nomsByYear = new Function(`${yearSource}\nreturn nomsByYear;`)();
 check('nominations per year run oldest first, and only real years count', () => {
   const year = (label, n) => ({ label, nominees: Array(n).fill(nominee()) });
