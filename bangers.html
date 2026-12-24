@@ -343,6 +343,14 @@
 		.artist-key span.won::before { background: var(--won); }
 		.artist-more { font: inherit; font-size: 0.85rem; color: #f4e4a6; text-decoration: underline; text-underline-offset: 3px; background: none; border: 0; padding: 0.6rem 0 0.2rem; cursor: pointer; }
 		.artist-sort:focus-visible, .artist-more:focus-visible { outline: 2px solid #fff3c4; outline-offset: 2px; }
+		.genres { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 1rem 2.5rem; }
+		.genre-pie { width: 13rem; max-width: 100%; }
+		.genre-pie path, .genre-pie circle { stroke: #1d0d06; stroke-width: 1.5; }
+		.genre-list { list-style: none; margin: 0; padding: 0; font-size: 0.95rem; }
+		.genre-list li { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0; }
+		.genre-list i { width: 0.8rem; height: 0.8rem; border-radius: 2px; flex-shrink: 0; }
+		.genre-list b { font-variant-numeric: lining-nums; }
+		.genre-list small { font-size: 0.82rem; color: #d9c48e; }
 		.stat-empty { text-align: center; color: #f4e4a6; }
 		@media (max-width: 600px) {
 			.stat-panel { padding: 0.8rem 0.55rem; }
@@ -400,6 +408,7 @@
 		.nom-artist { flex: 2 1 10rem; }
 		.nom-by { flex: 1 1 7rem; }
 		.nom-link { flex: 2 1 12rem; }
+		.nom-genre { flex: 1 1 7rem; }
 		.nom-field .task-input { width: 100%; }
 		.nom-win {
 			display: flex; align-items: center; gap: 0.35rem; align-self: center; flex: 0 0 auto;
@@ -596,14 +605,14 @@
 		const copyYears = (list) => list.map((y) => ({
 			id: y.id,
 			label: y.label || '',
-			nominees: (y.nominees || []).map((n) => ({ id: n.id, title: n.title || '', artist: n.artist || '', by: n.by || '', link: n.link || '', winner: !!n.winner })),
+			nominees: (y.nominees || []).map((n) => ({ id: n.id, title: n.title || '', artist: n.artist || '', by: n.by || '', link: n.link || '', genre: n.genre || '', winner: !!n.winner })),
 		}));
 		// The same list trimmed, as a string: what Save would send, and how
 		// "unsaved changes" is told apart from a field someone typed a space into.
 		const normalized = (list) => copyYears(list).map((y) => ({
 			...y,
 			label: y.label.trim(),
-			nominees: y.nominees.map((n) => ({ ...n, title: n.title.trim(), artist: n.artist.trim(), by: n.by.trim(), link: n.link.trim() })),
+			nominees: y.nominees.map((n) => ({ ...n, title: n.title.trim(), artist: n.artist.trim(), by: n.by.trim(), link: n.link.trim(), genre: n.genre.trim() })),
 		}));
 		const normalizedKey = (list) => JSON.stringify(normalized(list));
 		const makeId = (prefix) => `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -884,6 +893,64 @@
 			return [key, table, repeat.length && repeat.length < all.length ? more : null];
 		}
 
+		// Winners per genre, biggest first. The genre is typed in the Years card (it
+		// was filled in from Apple Music for the first winners); a winner without one
+		// is "Not set", always last. Banger of the Decade is left out, as above.
+		const GENRE_UNSET = 'Not set';
+		function winnersByGenre(list) {
+			const genres = new Map();
+			for (const y of list) for (const n of REPEAT_BALLOTS.includes(y.id) ? [] : y.nominees) {
+				if (!n.winner) continue;
+				const name = (n.genre || '').trim() || GENRE_UNSET;
+				const key = name.toLowerCase();
+				if (!genres.has(key)) genres.set(key, { name, count: 0, songs: [] });
+				const g = genres.get(key);
+				g.count++;
+				g.songs.push(n.title);
+			}
+			return [...genres.values()].sort((a, b) => (a.name === GENRE_UNSET) - (b.name === GENRE_UNSET) || b.count - a.count || a.name.localeCompare(b.name));
+		}
+
+		// Past five genres the smallest share one "Other" slice, so no colour repeats.
+		const GENRE_COLORS = ['#c98500', '#3987e5', '#d95926', '#9085e9', '#199e70'];
+		function genresStat() {
+			const all = winnersByGenre(shownYears());
+			if (!all.length) return statEmpty('No winners yet.');
+			const unset = all.filter((g) => g.name === GENRE_UNSET);
+			const named = all.filter((g) => g.name !== GENRE_UNSET);
+			const kept = named.length > GENRE_COLORS.length ? named.slice(0, GENRE_COLORS.length - 1) : named;
+			const rest = named.slice(kept.length);
+			if (rest.length) kept.push({ name: 'Other', count: rest.reduce((sum, g) => sum + g.count, 0), songs: rest.flatMap((g) => g.songs) });
+			const rows = [...kept.map((g, i) => ({ ...g, color: GENRE_COLORS[i] })), ...unset.map((g) => ({ ...g, color: '#8d8275' }))];
+			const total = rows.reduce((sum, g) => sum + g.count, 0);
+			const svgEl = (tag, attrs) => {
+				const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+				for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+				return node;
+			};
+			const pie = svgEl('svg', { class: 'genre-pie', viewBox: '0 0 100 100', role: 'img', 'aria-label': `Winners by genre: ${rows.map((g) => `${g.name} ${g.count}`).join(', ')}` });
+			const at = (share) => `${50 + 48 * Math.sin(share * 2 * Math.PI)} ${50 - 48 * Math.cos(share * 2 * Math.PI)}`;
+			let done = 0;
+			for (const g of rows) {
+				const from = done / total;
+				done += g.count;
+				// An arc that ends where it starts draws nothing, so 100% is a circle.
+				const slice = g.count === total
+					? svgEl('circle', { cx: 50, cy: 50, r: 48, fill: g.color })
+					: svgEl('path', { d: `M50 50 L${at(from)} A48 48 0 ${g.count / total > 0.5 ? 1 : 0} 1 ${at(done / total)} Z`, fill: g.color });
+				const tip = svgEl('title', {});
+				tip.textContent = `${g.name}: ${g.songs.join(', ')}`;
+				slice.appendChild(tip);
+				pie.appendChild(slice);
+			}
+			const list = el('ul', { class: 'genre-list' }, rows.map((g) => {
+				const swatch = el('i', { 'aria-hidden': 'true' });
+				swatch.style.background = g.color;
+				return el('li', { title: g.songs.join('\n') }, [swatch, el('span', { text: g.name }), el('b', { text: String(g.count) }), el('small', { text: `${Math.round((g.count / total) * 100)}%` })]);
+			}));
+			return el('div', { class: 'genres' }, [pie, list]);
+		}
+
 		const statEmpty = (text) => el('div', { class: 'stat-empty', text });
 
 		// One stat on the board: a gold band that folds it, like a year on the
@@ -912,6 +979,7 @@
 				statSection('Wins', 'stats-wins', wins.length ? columnChart('Wins per person', wins) : statEmpty('No winners yet.')),
 				statSection('Nominations', 'stats-participation', noms.length ? columnChart('Nominations per year', noms, 'by-year') : statEmpty('No nominees yet.')),
 				statSection('Top Artists', 'stats-artists', artistsStat()),
+				statSection('Genres', 'stats-genres', genresStat()),
 			])];
 		}
 
@@ -1415,6 +1483,7 @@
 				field('nom-artist', 'Artist', text('artist', 'optional', 120)),
 				field('nom-by', 'Nominated by', text('by', 'optional', 60)),
 				field('nom-link', 'Link', text('link', 'optional, e.g. Apple Music URL', 500)),
+				field('nom-genre', 'Genre', text('genre', 'for a winner, e.g. Country', 40)),
 				remove,
 			);
 			return row;
@@ -1499,7 +1568,7 @@
 			const add = el('button', { type: 'button', class: 'task-add-btn', text: '+ Add nominee' });
 			add.style.alignSelf = 'flex-start';
 			add.addEventListener('click', () => {
-				const n = { id: makeId('n'), title: '', artist: '', by: '', link: '', winner: false };
+				const n = { id: makeId('n'), title: '', artist: '', by: '', link: '', genre: '', winner: false };
 				y.nominees.push(n);
 				openYears.add(y.id);
 				focusId = n.id;
