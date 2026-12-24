@@ -13,8 +13,8 @@ name: Syntax Check
 # keeps the every-4-hours "Update MFL rosters data" commit, which only touches
 # data/rosters.json, from triggering a pointless run.
 #
-# mybooks.html, mytv.html and mygames.html are listed because test-mybooks.mjs,
-# test-mytv.mjs and test-mygames.mjs read them; without it a PR
+# mybooks.html, mytv.html, mygames.html and bangers.html are listed because test-mybooks.mjs,
+# test-mytv.mjs, test-mygames.mjs and test-bangers.mjs read them; without it a PR
 # touching only that page got no run at all.
 # vercel.json, .vercelignore and shells/ likewise, for test-vercel-redirects.mjs,
 # shell-auth.js for test-shell-auth.mjs, site-switcher.js for
@@ -32,6 +32,7 @@ on:
       - 'mybooks.html'
       - 'mytv.html'
       - 'mygames.html'
+      - 'bangers.html'
       - 'vercel.json'
       - '.vercelignore'
       - 'shells/**'
@@ -53,6 +54,7 @@ on:
       - 'mybooks.html'
       - 'mytv.html'
       - 'mygames.html'
+      - 'bangers.html'
       - 'vercel.json'
       - '.vercelignore'
       - 'shells/**'
