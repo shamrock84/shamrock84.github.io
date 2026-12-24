@@ -358,6 +358,24 @@
 		.wins-bar { width: 100%; min-height: 2px; border-radius: 6px 6px 0 0; background: var(--accent); }
 		.wins-count { font-weight: 700; font-size: 0.9rem; }
 		.wins-name { font-size: 0.78rem; text-align: center; overflow-wrap: anywhere; }
+		/* Artists table: one row per artist, the bar's gold end being the
+		   nominations that won. The Noms and Wins headings are the sort buttons. */
+		.artists-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+		.artists-table th { padding: 0 0 0.35rem; font-size: 0.75rem; font-weight: 600; color: var(--muted); text-align: left; }
+		.artists-table td { padding: 0.3rem 0; }
+		.artists-table .artist-name { width: 34%; padding: 0.3rem 0.75rem 0.3rem 0; overflow-wrap: anywhere; font-weight: 400; font-size: inherit; color: inherit; }
+		.artists-table .artist-num { width: 4rem; text-align: right; font-variant-numeric: tabular-nums; }
+		.artists-table td.artist-num { font-weight: 700; }
+		.artist-sort { font: inherit; color: inherit; background: none; border: 0; padding: 0.4rem 0 0.4rem 0.4rem; cursor: pointer; white-space: nowrap; }
+		.artist-sort[aria-pressed="true"] { color: var(--text); text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+		.artist-bar { display: flex; gap: 2px; height: 0.9rem; }
+		.artist-bar span { background: var(--accent); }
+		.artist-bar span.won { background: var(--gold); }
+		.artist-bar span:last-child { border-radius: 0 4px 4px 0; }
+		.artist-key { display: flex; gap: 1rem; margin-bottom: 0.4rem; font-size: 0.75rem; color: var(--muted); }
+		.artist-key span::before { content: ''; display: inline-block; width: 0.7rem; height: 0.7rem; margin-right: 0.35rem; border-radius: 2px; background: var(--accent); vertical-align: -1px; }
+		.artist-key span.won::before { background: var(--gold); }
+		.artist-more { font: inherit; font-size: 0.82rem; color: var(--accent); background: none; border: 0; padding: 0.6rem 0 0.2rem; cursor: pointer; }
 		.nom-link { flex: 2 1 12rem; }
 		.nom-field .task-input { width: 100%; }
 		.nom-win {
@@ -752,7 +770,108 @@
 			return { rows };
 		}
 
-		function statsView() {
+		// A credit names everyone on the song ("Nelly & Florida Georgia Line"), and
+		// each of them gets the nomination. Acts whose own name has an "&" in it are
+		// listed here so they stay whole; so does any "X & the Ys" / "X & His Ys".
+		// Commas and the word "and" never split: they are usually part of a name.
+		const AMPERSAND_ACTS = ['Simon & Garfunkel', 'Brooks & Dunn', 'Big & Rich', 'Dan & Shay', 'Maddie & Tae', 'Mumford & Sons', 'Earth, Wind & Fire', 'Hall & Oates', 'Love & Theft', 'Sam & Dave', 'Sonny & Cher', 'Ike & Tina Turner', 'Kool & the Gang'];
+		function splitArtists(credit) {
+			let text = credit.trim();
+			const joined = '\u0001'; // stands in for an "&" that must not split
+			for (const act of AMPERSAND_ACTS) {
+				const at = text.toLowerCase().indexOf(act.toLowerCase());
+				if (at >= 0) text = text.slice(0, at) + text.slice(at, at + act.length).replace('&', joined) + text.slice(at + act.length);
+			}
+			text = text.replace(/&(?=\s+(?:the|his|her)\s)/gi, joined);
+			return text.split(/\s+&\s+|\s*[([]?\b(?:ft|feat|featuring)\b\.?\s+/i)
+				.map((a) => a.split(joined).join('&').replace(/^[\s([]+|[\s)\]]+$/g, ''))
+				.filter(Boolean);
+		}
+
+		// Nominations and wins per artist, over the years the Nominees tab shows
+		// except Banger of the Decade: its nominees are past winners, so counting it
+		// would credit the same songs twice. Matched by id, so a rename is safe; a
+		// future ballot of past winners needs its id added here.
+		const REPEAT_BALLOTS = ['ymwh7kzs8yi5pnu'];
+		function artistCounts(list) {
+			const artists = new Map();
+			for (const y of list) for (const n of REPEAT_BALLOTS.includes(y.id) ? [] : y.nominees) {
+				const names = new Map(splitArtists(n.artist).map((name) => [name.toLowerCase(), name]));
+				for (const [key, name] of names) {
+					if (!artists.has(key)) artists.set(key, { name, noms: 0, wins: 0, songs: [] });
+					const a = artists.get(key);
+					a.noms++;
+					if (n.winner) a.wins++;
+					a.songs.push(`${n.title} (${y.label}${n.winner ? ', won' : ''})`);
+				}
+			}
+			return [...artists.values()];
+		}
+		// By the chosen count, then the other one, then name.
+		const sortArtists = (rows, by) => {
+			const other = by === 'wins' ? 'noms' : 'wins';
+			return [...rows].sort((a, b) => b[by] - a[by] || b[other] - a[other] || a.name.localeCompare(b.name));
+		};
+
+		let artistSort = 'noms';
+		let artistsAll = false; // off: only artists with more than one nomination
+		function artistsCard() {
+			const card = el('div', { class: 'card' });
+			const head = el('h2', { class: 'card-heading', text: 'Top Artists' });
+			card.appendChild(head);
+			makeCollapsible(card, head, 'stats-artists');
+			const all = artistCounts(shownYears());
+			if (!all.length) {
+				card.appendChild(el('div', { class: 'task-empty', text: 'No nominees yet.' }));
+				return card;
+			}
+			const repeat = all.filter((a) => a.noms > 1);
+			const most = Math.max(...all.map((a) => a.noms));
+			const body = el('tbody');
+			const more = el('button', { type: 'button', class: 'artist-more' });
+			const sortBtns = [['noms', 'Noms'], ['wins', 'Wins']].map(([id, text]) => {
+				const b = el('button', { type: 'button', class: 'artist-sort', title: id === 'noms' ? 'Sort by nominations' : 'Sort by wins', text });
+				b.addEventListener('click', () => { artistSort = id; fill(); });
+				return { id, b };
+			});
+			function fill() {
+				for (const { id, b } of sortBtns) b.setAttribute('aria-pressed', String(id === artistSort));
+				body.textContent = '';
+				for (const a of sortArtists(artistsAll || !repeat.length ? all : repeat, artistSort)) {
+					const bar = el('div', { class: 'artist-bar', 'aria-hidden': 'true' });
+					for (const [count, cls] of [[a.noms - a.wins, ''], [a.wins, 'won']]) {
+						if (!count) continue;
+						const part = el('span', { class: cls });
+						part.style.width = `${(count / most) * 100}%`;
+						bar.appendChild(part);
+					}
+					body.appendChild(el('tr', { title: a.songs.join('\n') }, [
+						el('th', { class: 'artist-name', scope: 'row', text: a.name }),
+						el('td', {}, [bar]),
+						el('td', { class: 'artist-num', text: String(a.noms) }),
+						el('td', { class: 'artist-num', text: String(a.wins) }),
+					]));
+				}
+				more.textContent = artistsAll ? 'Show fewer' : `Show all ${all.length} artists`;
+			}
+			more.addEventListener('click', () => { artistsAll = !artistsAll; fill(); });
+			fill();
+			card.appendChild(el('div', { class: 'artist-key', 'aria-hidden': 'true' }, [el('span', { text: 'Nominated, didn’t win' }), el('span', { class: 'won', text: 'Won' })]));
+			card.appendChild(el('table', { class: 'artists-table' }, [
+				el('thead', {}, [el('tr', {}, [
+					el('th', { scope: 'col', text: 'Artist' }),
+					el('td'),
+					...sortBtns.map(({ b }) => el('th', { class: 'artist-num', scope: 'col' }, [b])),
+				])]),
+				body,
+			]));
+			if (repeat.length && repeat.length < all.length) card.appendChild(more);
+			return card;
+		}
+
+		const statsView = () => [winsCard(), artistsCard()];
+
+		function winsCard() {
 			const card = el('div', { class: 'card' });
 			const head = el('h2', { class: 'card-heading', text: 'Wins' });
 			card.appendChild(head);
@@ -760,7 +879,7 @@
 			const { rows } = winsByPerson(shownYears());
 			if (!rows.length) {
 				card.appendChild(el('div', { class: 'task-empty', text: 'No winners yet.' }));
-				return [card];
+				return card;
 			}
 			const top = rows[0].wins;
 			const chart = el('div', { class: 'wins-chart', role: 'img', 'aria-label': `Wins per person: ${rows.map((r) => `${r.name} ${r.wins}`).join(', ')}` });
@@ -774,7 +893,7 @@
 				]));
 			}
 			card.appendChild(chart);
-			return [card];
+			return card;
 		}
 
 		// ---- Winners and Nominees -----------------------------------------------
