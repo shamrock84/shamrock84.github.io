@@ -476,6 +476,33 @@ for (const k of Object.keys(process.env)) if (!(k in voteSaved)) delete process.
 Object.assign(process.env, voteSaved);
 check('phases and votes live in their own keys', () => { assert.equal(STATE_KEY, 'bangers:year-states'); assert.equal(VOTING_KEY, 'bangers:voting'); assert.equal(NOMINATING_KEY, 'bangers:nominating'); assert.equal(votesKey('y1'), 'bangers:votes:y1'); });
 
+// The Stats tab's artist counts, cut out of the page itself.
+const page = readFileSync(new URL('../bangers.html', import.meta.url), 'utf8');
+const artistSource = page.slice(page.indexOf('const AMPERSAND_ACTS'), page.indexOf('let artistSort'));
+const { splitArtists, artistCounts, sortArtists } = new Function(`${artistSource}\nreturn { splitArtists, artistCounts, sortArtists };`)();
+check('a credit is split into its artists, but an act with an & stays whole', () => {
+  for (const [credit, want] of [
+    ['Nelly & Florida Georgia Line', ['Nelly', 'Florida Georgia Line']],
+    ['Jason Aldean ft. Ludacris', ['Jason Aldean', 'Ludacris']],
+    ['Cody Johnson (feat. Carrie Underwood)', ['Cody Johnson', 'Carrie Underwood']],
+    ['Simon & Garfunkel', ['Simon & Garfunkel']],
+    ['brooks & dunn & Luke Combs', ['brooks & dunn', 'Luke Combs']],
+    ['Hootie & the Blowfish', ['Hootie & the Blowfish']],
+    ['Tyler, the Creator', ['Tyler, the Creator']],
+    ['Daft Punk', ['Daft Punk']],
+    ['', []],
+  ]) assert.deepEqual(splitArtists(credit), want);
+});
+check('artists are counted across years and sorted by either count', () => {
+  const rows = artistCounts([
+    { label: '2', nominees: [nominee({ artist: 'Nelly & Hardy', winner: false }), nominee({ artist: 'NELLY', winner: false }), nominee({ artist: 'Kenny Chesney' })] },
+    { label: '1', nominees: [nominee({ artist: 'Nelly', winner: false }), nominee({ artist: 'Kenny Chesney' }), nominee({ artist: '' })] },
+  ]);
+  const show = (by) => sortArtists(rows, by).map((a) => [a.name, a.noms, a.wins]);
+  assert.deepEqual(show('noms'), [['Nelly', 3, 0], ['Kenny Chesney', 2, 2], ['Hardy', 1, 0]]);
+  assert.deepEqual(show('wins'), [['Kenny Chesney', 2, 2], ['Nelly', 3, 0], ['Hardy', 1, 0]]);
+});
+
 for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];
 Object.assign(process.env, savedEnv);
 
