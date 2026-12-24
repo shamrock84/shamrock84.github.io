@@ -5186,10 +5186,28 @@
 		// card's heading shows, so they show from any tab. Run by
 		// writeTasksLocal and by renderViewTabs, which rebuilds the button;
 		// hidden at zero. The tab only exists logged in.
+		function openTaskTotal() {
+			return Object.values(loadTasks()).filter((t) => t && typeof t === 'object' && !t.done).length;
+		}
+		// The count on this site's logo in the header switcher: open tasks plus
+		// the digest's undismissed rows. site-switcher.js draws it and posts the
+		// problem count for the other sites. The problems wait for the game
+		// states, as computeLeagueProblems' per-player rows do, or every load
+		// would first report a count that is too low.
+		function reportSwitcherBadge() {
+			if (!window.SiteSwitcher) return;
+			const known = isLoggedIn() && pageData && gameStatesAttempted;
+			window.SiteSwitcher.report({
+				loggedIn: isLoggedIn(),
+				tasks: isLoggedIn() ? openTaskTotal() : null,
+				problems: known ? Object.values(leagueProblemCounts()).reduce((n, c) => n + c, 0) : null,
+			});
+		}
 		function updateAdminTabBadge() {
+			reportSwitcherBadge();
 			const btn = document.getElementById('admin-tab');
 			if (!btn) return;
-			const open = Object.values(loadTasks()).filter((t) => t && typeof t === 'object' && !t.done).length;
+			const open = openTaskTotal();
 			let badge = btn.querySelector('.tab-badge');
 			if (!open) {
 				if (badge) badge.remove();
@@ -12652,6 +12670,7 @@
 		// gate deters a league mate opening the URL, nothing more). Login and
 		// logout both re-render the grid, which calls this again.
 		function renderProblemsDigest() {
+			reportSwitcherBadge();
 			const digestEl = document.getElementById('digest');
 			if (!digestEl) return;
 			digestEl.innerHTML = '';

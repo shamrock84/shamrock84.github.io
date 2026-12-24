@@ -36,6 +36,20 @@
 // breakpoint, so resizing needs no JS. With fewer than five sites the outer
 // pair would repeat the inner one (or the page itself), so it is left out.
 //
+// Badges: logged in, each logo carries its site's count of open tasks (myFFL's
+// adds its Problems Digest rows); none at zero, none logged out. The counts
+// come in one call (`resource=sitebadges`, api/fam.js) on load and on coming
+// back to the page, with this tab's last answer (sessionStorage) painted first
+// so a switch doesn't blink. The site being viewed knows better than the
+// server, so its page calls SiteSwitcher.report() whenever its own count is
+// drawn (updateAdminTabBadge) and that number wins; report() is also how a
+// login or logout gets here. The digest exists only in myffl.html, so myFFL's
+// report is posted for the other sites to show: elsewhere it is as old as the
+// last time myFFL was open. A failed call leaves what is shown, or nothing.
+// The badges sit in a layer over the track, placed from each logo's measured
+// box, because inside it the track's edge fade and the neighbours' opacity
+// would wash them out.
+//
 // Not done on purpose: no prefetch of the neighbours (myffl.html is ~1MB and
 // a visit to myVST would pay for it every time), and no ← → keyboard shortcut
 // (it fights text fields and the tables' own scrolling).
@@ -73,7 +87,19 @@
 		};
 	}
 
-	var api = { SITES: SITES, neighbours: neighbours };
+	// A site's badge from its { tasks, problems } entry: the number, and the words
+	// for a screen reader or tooltip. null when there is nothing to show.
+	function badgeFor(entry) {
+		var tasks = (entry && entry.tasks) || 0, problems = (entry && entry.problems) || 0;
+		var total = tasks + problems;
+		if (!total) return null;
+		var words = [];
+		if (tasks) words.push(tasks + ' open task' + (tasks === 1 ? '' : 's'));
+		if (problems) words.push(problems + ' problem' + (problems === 1 ? '' : 's'));
+		return { text: total > 99 ? '99+' : String(total), label: words.join(', ') };
+	}
+
+	var api = { SITES: SITES, neighbours: neighbours, badgeFor: badgeFor, report: function () {} };
 	if (typeof globalThis !== 'undefined') globalThis.SiteSwitcher = api;
 
 	var script = typeof document !== 'undefined' ? document.currentScript : null;
@@ -121,6 +147,12 @@
 		'.sw-arrow.sw-l { left: 0; } .sw-arrow.sw-r { right: 0; }',
 		'.sw-arrow svg { width: 11px; height: 40px; }',
 		'.sw-item.sw-outer { display: none; }',
+		'.sw-badges { position: absolute; inset: 0; z-index: 1; pointer-events: none; }',
+		'.sw-badge { position: absolute; transform: translate(-50%, -50%); box-sizing: border-box; min-width: 18px; height: 18px;',
+		'  padding: 0 5px; border-radius: 999px; background: var(--accent, #4F2683); color: #fff;',
+		'  font: 700 11px/18px system-ui, -apple-system, sans-serif; text-align: center; }',
+		// The dark theme's accent is light, so white on it would be hard to read.
+		'@media (prefers-color-scheme: dark) { .sw-badge { color: #140f1e; } }',
 		'@media (min-width: 900px) {',
 		// Breaks out of the page's own container (index.html and vikings.html cap
 		// theirs narrower), centred on it, so the strip is the same width on
@@ -177,6 +209,162 @@
 			function () { root.removeAttribute('data-sw-dir'); });
 	});
 
+	// ---- badges -----------------------------------------------------------------
+	var BADGES_URL = 'https://shamrock84-github-io.vercel.app/api/fam';
+	var TOKEN_KEY = 'mflAuthToken';
+	var COUNTS_KEY = 'siteSwitchCounts';
+	var REFRESH_GAP_MS = 60000;
+	var POST_DELAY_MS = 3000; // myFFL re-renders in bursts as its plans and games arrive
+	var logos = []; // { key, name, item, img, link?, badge }
+	var strip = null, layer = null;
+	var counts = {};
+	var own = {}; // what this page reported about itself
+	var token = null, loadedAt = 0;
+	var postedProblems = null, postTimer = null;
+
+	function readToken() {
+		try { return localStorage.getItem(TOKEN_KEY) || null; } catch (e) { return null; }
+	}
+
+	function entryFor(key) {
+		var e = counts[key] || {};
+		if (key !== siteKey) return e;
+		return {
+			tasks: own.tasks === undefined ? e.tasks : own.tasks,
+			problems: own.problems === undefined ? e.problems : own.problems,
+		};
+	}
+
+	function paint() {
+		if (!layer) return;
+		logos.forEach(function (l) {
+			var b = token ? badgeFor(entryFor(l.key)) : null;
+			if (l.link) {
+				l.link.setAttribute('aria-label', l.name + (b ? ', ' + b.label : ''));
+				if (b) l.link.title = b.label; else l.link.removeAttribute('title');
+			}
+			if (!b) {
+				if (l.badge) { l.badge.remove(); l.badge = null; }
+				return;
+			}
+			if (!l.badge) {
+				l.badge = document.createElement('span');
+				l.badge.className = 'sw-badge';
+				layer.appendChild(l.badge);
+			}
+			l.badge.textContent = b.text;
+			// The link says it for a neighbour; the page's own h1 has no label.
+			if (l.link) l.badge.setAttribute('aria-hidden', 'true');
+			else { l.badge.setAttribute('role', 'img'); l.badge.setAttribute('aria-label', b.label); }
+		});
+		place();
+	}
+
+	// On each logo's top right corner. A logo with no box (the outer pair on a
+	// phone, or an image still loading) hides its badge.
+	function place() {
+		if (!strip) return;
+		var s = strip.getBoundingClientRect();
+		logos.forEach(function (l) {
+			if (!l.badge) return;
+			var r = l.img.getBoundingClientRect();
+			l.badge.style.display = r.width ? '' : 'none';
+			// Kept clear of the arrow: a phone's right-hand logo ends beneath it.
+			l.badge.style.left = Math.min(r.right - s.left, s.width - 26 - l.badge.offsetWidth / 2) + 'px';
+			l.badge.style.top = Math.max(10, r.top - s.top + 4) + 'px';
+		});
+	}
+
+	function saveCounts() {
+		counts[siteKey] = entryFor(siteKey);
+		try { sessionStorage.setItem(COUNTS_KEY, JSON.stringify(counts)); } catch (e) { /* no head start next time */ }
+	}
+
+	function loadCounts() {
+		var asked = token;
+		if (!asked) return;
+		loadedAt = Date.now();
+		fetch(BADGES_URL + '?resource=sitebadges', { headers: { Authorization: 'Bearer ' + asked }, cache: 'no-store' })
+			.then(function (res) {
+				if (res.status === 401) return { counts: {} };
+				if (!res.ok) throw new Error('HTTP ' + res.status);
+				return res.json();
+			})
+			.then(function (body) {
+				if (asked !== token) return; // logged out, or in again, meanwhile
+				counts = body.counts || {};
+				saveCounts();
+				paint();
+			})
+			.catch(function () { /* keep what is shown */ });
+	}
+
+	function setToken(next) {
+		if (next === token) return;
+		token = next;
+		if (token) { loadCounts(); return; }
+		counts = {};
+		own = {};
+		postedProblems = null;
+		clearTimeout(postTimer);
+		postTimer = null;
+		try { sessionStorage.removeItem(COUNTS_KEY); } catch (e) { /* nothing kept */ }
+	}
+
+	function postProblems() {
+		clearTimeout(postTimer);
+		postTimer = null;
+		var n = own.problems;
+		if (!token || n === undefined || n === postedProblems) return;
+		postedProblems = n;
+		fetch(BADGES_URL, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+			body: JSON.stringify({ resource: 'sitebadges', problems: n }),
+			keepalive: true, // it may be sent as the page is left
+		}).then(function (res) { if (!res.ok) postedProblems = null; }, function () { postedProblems = null; });
+	}
+
+	// The page's own state: { loggedIn, tasks, problems }. A count it doesn't
+	// know yet is null or left out, and the last known one stands.
+	api.report = function (state) {
+		setToken(state.loggedIn ? readToken() : null);
+		if (token) {
+			if (typeof state.tasks === 'number') own.tasks = state.tasks;
+			if (typeof state.problems === 'number') {
+				own.problems = state.problems;
+				if (own.problems !== postedProblems) {
+					clearTimeout(postTimer);
+					postTimer = setTimeout(postProblems, POST_DELAY_MS);
+				}
+			}
+			saveCounts();
+		}
+		paint();
+	};
+
+	function startBadges() {
+		layer = document.createElement('div');
+		layer.className = 'sw-badges';
+		strip.appendChild(layer);
+		if (window.ResizeObserver) {
+			// The items too: the "my" font arriving moves a logo without resizing it.
+			var ro = new ResizeObserver(place);
+			ro.observe(strip);
+			logos.forEach(function (l) { ro.observe(l.item); ro.observe(l.img); });
+		} else window.addEventListener('resize', place);
+		try { counts = JSON.parse(sessionStorage.getItem(COUNTS_KEY)) || {}; } catch (e) { counts = {}; }
+		setToken(readToken());
+		paint();
+		var again = function () {
+			if (document.visibilityState === 'hidden') { if (postTimer) postProblems(); return; }
+			if (Date.now() - loadedAt > REFRESH_GAP_MS) loadCounts();
+		};
+		document.addEventListener('visibilitychange', again);
+		window.addEventListener('pageshow', function (e) { if (e.persisted) { loadedAt = 0; again(); } });
+		window.addEventListener('pagehide', function () { if (postTimer) postProblems(); });
+	}
+
 	// ---- the strip --------------------------------------------------------------
 	function arrowSvg(dir) {
 		var ns = 'http://www.w3.org/2000/svg';
@@ -209,6 +397,7 @@
 		img.alt = '';
 		a.appendChild(pre);
 		a.appendChild(img);
+		logos.push({ key: site.key, name: site.name, item: a, img: img, link: a, badge: null });
 		a.addEventListener('click', function (e) {
 			if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
 			e.preventDefault();
@@ -231,7 +420,7 @@
 		var title = document.querySelector('header .site-title');
 		if (!title || document.querySelector('.site-switcher')) return;
 
-		var strip = document.createElement('div');
+		strip = document.createElement('div');
 		strip.className = 'site-switcher';
 		strip.setAttribute('role', 'navigation');
 		strip.setAttribute('aria-label', 'Switch site');
@@ -254,6 +443,9 @@
 		strip.appendChild(track);
 		strip.appendChild(arrowButton(around.prev, -1));
 		strip.appendChild(arrowButton(around.next, 1));
+		var logo = title.querySelector('.site-logo');
+		if (logo) logos.push({ key: siteKey, name: around.current.name, item: title, img: logo, link: null, badge: null });
+		startBadges();
 
 		// Swipe: a mostly-horizontal drag of SWIPE_PX or more on the strip.
 		// Left (negative dx) reveals the next site, like turning a page.

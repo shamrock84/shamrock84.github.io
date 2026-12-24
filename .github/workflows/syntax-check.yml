@@ -17,7 +17,8 @@ name: Syntax Check
 # test-mytv.mjs and test-mygames.mjs read them; without it a PR
 # touching only that page got no run at all.
 # vercel.json, .vercelignore and shells/ likewise, for test-vercel-redirects.mjs,
-# shell-auth.js for test-shell-auth.mjs, and blanka/ and images/blanka/ for
+# shell-auth.js for test-shell-auth.mjs, site-switcher.js for
+# test-site-switcher.mjs, and blanka/ and images/blanka/ for
 # test-blanka.mjs.
 
 on:
@@ -35,6 +36,7 @@ on:
       - '.vercelignore'
       - 'shells/**'
       - 'shell-auth.js'
+      - 'site-switcher.js'
       - 'blanka/**'
       - 'images/blanka/**'
       - 'CLAUDE.md'
@@ -55,6 +57,7 @@ on:
       - '.vercelignore'
       - 'shells/**'
       - 'shell-auth.js'
+      - 'site-switcher.js'
       - 'blanka/**'
       - 'images/blanka/**'
       - 'CLAUDE.md'

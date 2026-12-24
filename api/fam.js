@@ -101,6 +101,14 @@
 // lists them unless dryRun is false.
 // The Trakt tokens live in the store (tv:trakt:*) and never leave the server.
 //
+// `resource=sitebadges` (login-gated both ways) is the counts on the header
+// switcher's logos (site-switcher.js): GET → { counts: { <site key>: { tasks,
+// problems? } } }, every site's open tasks in one read. The one place that
+// reads across the sites' task keys, and it only ever answers counts. myFFL's
+// Problems Digest is computed in myffl.html (it needs the live game states),
+// so POST { problems } is that page reporting its own count, kept in
+// `myffl:problems`; it is as fresh as the last time myFFL was open, on any device.
+//
 // fish.html's Photos tab reads its own album through `?resource=fishphotos`: same
 // code and cache rules, but the token is the FISH_PHOTOS_ALBUM Vercel variable
 // and the cache entry is separate from myFAM's.
@@ -133,10 +141,11 @@
 import { verifyToken, cronAuthorized } from './_lib/auth.mjs';
 import { applyCors } from './_lib/cors.mjs';
 import { storeGet, storeSet, storeClaim, storeRelease, storeHashGetAll, storeHashSet, storeHashSetNew, storeHashSetMany, storeHashDelete } from './_lib/store.mjs';
-import { resolveStore } from './plans.js';
+import { resolveStore, PLANS_KEY } from './plans.js';
 import { fetchSharedAlbum } from './_lib/sharedalbum.mjs';
 import { fetchCalendar, monthWindow } from './_lib/calendarfeed.mjs';
-import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLinks } from './vikings.js';
+import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLinks, TASKS_KEY as VIKINGS_TASKS_KEY } from './vikings.js';
+import { TASKS_KEY as BANGERS_TASKS_KEY } from './bangers.js';
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
 import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
@@ -185,6 +194,16 @@ export { TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY, FISH_TR
 // on this endpoint. Quick-links reads are public; task reads need the login.
 const TASK_RESOURCES = { tasks: TASKS_KEY, fishtasks: FISH_TASKS_KEY, bookstasks: BOOKS_TASKS_KEY, tvtasks: TV_TASKS_KEY, gamestasks: GAMES_TASKS_KEY };
 const QUICKLINK_RESOURCES = { quicklinks: QUICKLINKS_KEY, fishquicklinks: FISH_QUICKLINKS_KEY, booksquicklinks: BOOKS_QUICKLINKS_KEY, tvquicklinks: TV_QUICKLINKS_KEY, gamesquicklinks: GAMES_QUICKLINKS_KEY };
+
+// site-switcher.js's SITES keys → where that site's tasks live. myFFL's are
+// inside its plans document, so its reader differs (openTasks).
+const BADGE_TASK_KEYS = { fam: TASKS_KEY, vst: VIKINGS_TASKS_KEY, ffl: PLANS_KEY, fish: FISH_TASKS_KEY, books: BOOKS_TASKS_KEY, tv: TV_TASKS_KEY, games: GAMES_TASKS_KEY, bangers: BANGERS_TASKS_KEY };
+const FFL_PROBLEMS_KEY = 'myffl:problems';
+const MAX_PROBLEMS = 9999;
+export { BADGE_TASK_KEYS, FFL_PROBLEMS_KEY };
+
+// Same rule as every page's Admin tab count (updateAdminTabBadge).
+const openTasks = (tasks) => Object.values(tasks || {}).filter((t) => t && typeof t === 'object' && !t.done).length;
 
 // Public, store-less feeds share one cached path (Calendar), and Photos has its
 // own below. Module-level: resets on a cold start, which is fine.
@@ -296,6 +315,25 @@ async function handleStoreResource(req, res, resource) {
     return;
   }
   try {
+    if (resource === 'sitebadges') {
+      if (req.method === 'POST') {
+        const problems = (req.body || {}).problems;
+        if (!Number.isInteger(problems) || problems < 0 || problems > MAX_PROBLEMS) {
+          res.status(400).json({ error: 'Nothing was saved — problems must be a whole number.' });
+          return;
+        }
+        await storeSet(store, FFL_PROBLEMS_KEY, { count: problems, at: Date.now() });
+        res.status(200).json({ problems });
+        return;
+      }
+      const keys = Object.keys(BADGE_TASK_KEYS);
+      const [problems, ...docs] = await Promise.all([FFL_PROBLEMS_KEY, ...keys.map((k) => BADGE_TASK_KEYS[k])].map((k) => storeGet(store, k)));
+      const counts = {};
+      keys.forEach((k, i) => { counts[k] = { tasks: openTasks(k === 'ffl' ? docs[i] && docs[i].tasks : docs[i]) }; });
+      counts.ffl.problems = (problems && problems.count) || 0;
+      res.status(200).json({ counts });
+      return;
+    }
     if (resource === 'fishtrips') {
       if (req.method === 'GET') {
         const stored = await storeGet(store, FISH_TRIPS_KEY);
@@ -1140,14 +1178,14 @@ export default async function handler(req, res, fetchFn = fetch) {
     return;
   }
   // Only the store resources exist here; anything else is a mistake.
-  const STORE_RESOURCES = [...Object.keys(TASK_RESOURCES), ...Object.keys(QUICKLINK_RESOURCES), 'fishtrips', 'fishlures', 'fishlurephoto'];
+  const STORE_RESOURCES = [...Object.keys(TASK_RESOURCES), ...Object.keys(QUICKLINK_RESOURCES), 'fishtrips', 'fishlures', 'fishlurephoto', 'sitebadges'];
   if (!STORE_RESOURCES.includes(resource)) {
     res.status(req.method === 'GET' ? 405 : 400).json({ error: `Unknown resource: use ${STORE_RESOURCES.map((r) => `"${r}"`).join(', ')} or (GET) "photos" / "fishphotos" / "calendar".` });
     return;
   }
 
   // Everything but the public quick-links, trip-log, lures and lure-picture reads needs a login.
-  if (req.method === 'POST' || Object.hasOwn(TASK_RESOURCES, resource)) {
+  if (req.method === 'POST' || resource === 'sitebadges' || Object.hasOwn(TASK_RESOURCES, resource)) {
     const sessionSecret = process.env.SESSION_SECRET;
     if (!sessionSecret) {
       res.status(500).json({ error: 'SESSION_SECRET is not configured on this deployment.' });
