@@ -301,6 +301,55 @@
 		.year-band small { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-size: 0.7rem; font-weight: 600; letter-spacing: 0.03em; color: #5a4414; text-shadow: none; }
 		.board-empty { padding: 1.2rem; text-align: center; color: #f4e4a6; font-family: Georgia, 'Times New Roman', serif; }
 
+		/* ---- Stats: the same board, a band per stat ---------------------------
+		   Each stat sits in a pocket cut darker than the wood, so cream text stays
+		   readable over the grain. Bright gold is a win, as on the plaques; copper
+		   is a nomination that didn't win. */
+		.stat-panel {
+			margin-top: 1.1rem; padding: 0.9rem 1rem; border-radius: 8px; color: #f7ecc6;
+			background: rgba(18, 7, 2, 0.62);
+			box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.7), 0 1px 0 rgba(255, 205, 150, 0.22);
+			font-family: Georgia, 'Times New Roman', serif;
+			--won: linear-gradient(165deg, #f7e9b0 0%, #e3c36a 45%, #c79a3c 100%);
+			--lost: linear-gradient(165deg, #c98a63 0%, #a9683f 100%);
+		}
+		.year-section.folded .stat-panel { display: none; }
+		/* Columns. The track is a fixed height so a bar's percentage has something
+		   to be a percentage of. */
+		.wins-chart { display: flex; align-items: flex-end; gap: 0.35rem; overflow-x: auto; padding-bottom: 0.25rem; }
+		.wins-col { flex: 1 0 2.5rem; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 0.25rem; }
+		.wins-track { width: 100%; max-width: 6rem; height: 11rem; display: flex; align-items: flex-end; }
+		.wins-bar { width: 100%; min-height: 2px; border-radius: 4px 4px 0 0; background: var(--plate-bg); box-shadow: inset 0 1px 0 rgba(255, 252, 225, 0.95), inset -1px 0 0 rgba(85, 55, 5, 0.3); }
+		.wins-count { font-weight: 700; font-size: 0.95rem; }
+		.wins-name { font-size: 0.8rem; text-align: center; overflow-wrap: anywhere; }
+		/* Narrow enough for ten years on a phone. */
+		.wins-chart.by-year .wins-col { flex-basis: 1.6rem; }
+		/* Artists table: one row per artist, the bar's gold end being the
+		   nominations that won. The Noms and Wins headings are the sort buttons. */
+		.artists-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+		.artists-table th { padding: 0 0 0.35rem; font-size: 0.78rem; font-weight: 600; color: #d9c48e; text-align: left; }
+		.artists-table td { padding: 0.3rem 0; }
+		.artists-table .artist-name { width: 34%; padding: 0.3rem 0.75rem 0.3rem 0; overflow-wrap: anywhere; font-weight: 400; font-size: inherit; color: inherit; }
+		.artists-table .artist-num { width: 3.6rem; text-align: right; font-variant-numeric: lining-nums tabular-nums; }
+		.artists-table td.artist-num { font-weight: 700; }
+		.artist-sort { font: inherit; color: inherit; background: none; border: 0; padding: 0.4rem 0 0.4rem 0.4rem; cursor: pointer; white-space: nowrap; }
+		.artist-sort[aria-pressed="true"] { color: #fff3c4; text-decoration: underline; text-decoration-color: #e3c36a; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+		.artist-bar { display: flex; gap: 2px; height: 0.9rem; }
+		.artist-bar span { background: var(--lost); }
+		.artist-bar span.won { background: var(--won); }
+		.artist-bar span:last-child { border-radius: 0 4px 4px 0; }
+		.artist-key { display: flex; gap: 1rem; margin-bottom: 0.4rem; font-size: 0.78rem; color: #d9c48e; }
+		.artist-key span::before { content: ''; display: inline-block; width: 0.7rem; height: 0.7rem; margin-right: 0.35rem; border-radius: 2px; background: var(--lost); vertical-align: -1px; }
+		.artist-key span.won::before { background: var(--won); }
+		.artist-more { font: inherit; font-size: 0.85rem; color: #f4e4a6; text-decoration: underline; text-underline-offset: 3px; background: none; border: 0; padding: 0.6rem 0 0.2rem; cursor: pointer; }
+		.artist-sort:focus-visible, .artist-more:focus-visible { outline: 2px solid #fff3c4; outline-offset: 2px; }
+		.stat-empty { text-align: center; color: #f4e4a6; }
+		@media (max-width: 600px) {
+			.stat-panel { padding: 0.8rem 0.55rem; }
+			.wins-name { font-size: 0.74rem; }
+			.artists-table .artist-num { width: 2.9rem; }
+		}
+
 		/* ---- Admin ------------------------------------------------------------ */
 		#view > * + * { margin-top: 0.8rem; }
 		.task-input {
@@ -350,35 +399,6 @@
 		.nom-song { flex: 2 1 12rem; }
 		.nom-artist { flex: 2 1 10rem; }
 		.nom-by { flex: 1 1 7rem; }
-		/* Wins chart: columns, most wins on the left. The track is a fixed height so
-		   a bar's percentage has something to be a percentage of. */
-		.wins-chart { display: flex; align-items: flex-end; gap: 0.6rem; overflow-x: auto; padding-bottom: 0.25rem; }
-		.wins-col { flex: 1 0 3.2rem; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 0.25rem; }
-		.wins-track { width: 100%; height: 11rem; display: flex; align-items: flex-end; }
-		.wins-bar { width: 100%; min-height: 2px; border-radius: 6px 6px 0 0; background: var(--accent); }
-		.wins-count { font-weight: 700; font-size: 0.9rem; }
-		.wins-name { font-size: 0.78rem; text-align: center; overflow-wrap: anywhere; }
-		/* Artists table: one row per artist, the bar's gold end being the
-		   nominations that won. The Noms and Wins headings are the sort buttons. */
-		.artists-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
-		.artists-table th { padding: 0 0 0.35rem; font-size: 0.75rem; font-weight: 600; color: var(--muted); text-align: left; }
-		.artists-table td { padding: 0.3rem 0; }
-		.artists-table .artist-name { width: 34%; padding: 0.3rem 0.75rem 0.3rem 0; overflow-wrap: anywhere; font-weight: 400; font-size: inherit; color: inherit; }
-		.artists-table .artist-num { width: 4rem; text-align: right; font-variant-numeric: tabular-nums; }
-		.artists-table td.artist-num { font-weight: 700; }
-		.artist-sort { font: inherit; color: inherit; background: none; border: 0; padding: 0.4rem 0 0.4rem 0.4rem; cursor: pointer; white-space: nowrap; }
-		.artist-sort[aria-pressed="true"] { color: var(--text); text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 4px; }
-		.artist-bar { display: flex; gap: 2px; height: 0.9rem; }
-		.artist-bar span { background: var(--accent); }
-		.artist-bar span.won { background: var(--gold); }
-		.artist-bar span:last-child { border-radius: 0 4px 4px 0; }
-		.artist-key { display: flex; gap: 1rem; margin-bottom: 0.4rem; font-size: 0.75rem; color: var(--muted); }
-		.artist-key span::before { content: ''; display: inline-block; width: 0.7rem; height: 0.7rem; margin-right: 0.35rem; border-radius: 2px; background: var(--accent); vertical-align: -1px; }
-		.artist-key span.won::before { background: var(--gold); }
-		.artist-more { font: inherit; font-size: 0.82rem; color: var(--accent); background: none; border: 0; padding: 0.6rem 0 0.2rem; cursor: pointer; }
-		/* Participation: the same columns, narrow enough for ten years on a phone. */
-		.wins-chart.by-year { gap: 0.35rem; }
-		.wins-chart.by-year .wins-col { flex-basis: 1.8rem; }
 		.nom-link { flex: 2 1 12rem; }
 		.nom-field .task-input { width: 100%; }
 		.nom-win {
@@ -818,16 +838,9 @@
 
 		let artistSort = 'noms';
 		let artistsAll = false; // off: only artists with more than one nomination
-		function artistsCard() {
-			const card = el('div', { class: 'card' });
-			const head = el('h2', { class: 'card-heading', text: 'Top Artists' });
-			card.appendChild(head);
-			makeCollapsible(card, head, 'stats-artists');
+		function artistsStat() {
 			const all = artistCounts(shownYears());
-			if (!all.length) {
-				card.appendChild(el('div', { class: 'task-empty', text: 'No nominees yet.' }));
-				return card;
-			}
+			if (!all.length) return [statEmpty('No nominees yet.')];
 			const repeat = all.filter((a) => a.noms > 1);
 			const most = Math.max(...all.map((a) => a.noms));
 			const body = el('tbody');
@@ -859,33 +872,47 @@
 			}
 			more.addEventListener('click', () => { artistsAll = !artistsAll; fill(); });
 			fill();
-			card.appendChild(el('div', { class: 'artist-key', 'aria-hidden': 'true' }, [el('span', { text: 'Nominated, didn’t win' }), el('span', { class: 'won', text: 'Won' })]));
-			card.appendChild(el('table', { class: 'artists-table' }, [
+			const key = el('div', { class: 'artist-key', 'aria-hidden': 'true' }, [el('span', { text: 'Nominated, didn’t win' }), el('span', { class: 'won', text: 'Won' })]);
+			const table = el('table', { class: 'artists-table' }, [
 				el('thead', {}, [el('tr', {}, [
 					el('th', { scope: 'col', text: 'Artist' }),
 					el('td'),
 					...sortBtns.map(({ b }) => el('th', { class: 'artist-num', scope: 'col' }, [b])),
 				])]),
 				body,
-			]));
-			if (repeat.length && repeat.length < all.length) card.appendChild(more);
-			return card;
+			]);
+			return [key, table, repeat.length && repeat.length < all.length ? more : null];
 		}
 
-		const statsView = () => [winsCard(), artistsCard(), participationCard()];
+		const statEmpty = (text) => el('div', { class: 'stat-empty', text });
 
-		function winsCard() {
-			const card = el('div', { class: 'card' });
-			const head = el('h2', { class: 'card-heading', text: 'Wins' });
-			card.appendChild(head);
-			makeCollapsible(card, head, 'stats-wins');
-			const { rows } = winsByPerson(shownYears());
-			if (!rows.length) {
-				card.appendChild(el('div', { class: 'task-empty', text: 'No winners yet.' }));
-				return card;
-			}
-			card.appendChild(columnChart('Wins per person', rows.map((r) => ({ name: r.name, count: r.wins }))));
-			return card;
+		// One stat on the board: a gold band that folds it, like a year on the
+		// Nominees tab. The fold is remembered per device under the card's key.
+		function statSection(title, key, content) {
+			const folded = isCardCollapsed(key);
+			const band = el('button', { type: 'button', class: 'year-band', 'aria-expanded': String(!folded) }, [
+				el('span', { class: 'year-chev', 'aria-hidden': 'true', text: '\u25B8' }),
+				el('span', { text: title }),
+			]);
+			const section = el('div', { class: `year-section${folded ? ' folded' : ''}` }, [band, el('div', { class: 'stat-panel' }, content)]);
+			band.addEventListener('click', () => {
+				const next = !section.classList.contains('folded');
+				section.classList.toggle('folded', next);
+				band.setAttribute('aria-expanded', String(!next));
+				setCardCollapsed(key, next);
+			});
+			return section;
+		}
+
+		function statsView() {
+			const wins = winsByPerson(shownYears()).rows.map((r) => ({ name: r.name, count: r.wins }));
+			const noms = nomsByYear(shownYears());
+			return [el('div', { class: 'board' }, [
+				el('h2', { class: 'board-title', text: 'Hoot Owl Bangers' }),
+				statSection('Wins', 'stats-wins', wins.length ? columnChart('Wins per person', wins) : statEmpty('No winners yet.')),
+				statSection('Nominations', 'stats-participation', noms.length ? columnChart('Nominations per year', noms, 'by-year') : statEmpty('No nominees yet.')),
+				statSection('Top Artists', 'stats-artists', artistsStat()),
+			])];
 		}
 
 		// One column per row, in the order given, scaled to the largest.
@@ -914,16 +941,6 @@
 				if (m && y.nominees.length) counts.set(m[1], (counts.get(m[1]) || 0) + y.nominees.length);
 			}
 			return [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => a.name - b.name);
-		}
-
-		function participationCard() {
-			const card = el('div', { class: 'card' });
-			const head = el('h2', { class: 'card-heading', text: 'Participation' });
-			card.appendChild(head);
-			makeCollapsible(card, head, 'stats-participation');
-			const rows = nomsByYear(shownYears());
-			card.appendChild(rows.length ? columnChart('Nominations per year', rows, 'by-year') : el('div', { class: 'task-empty', text: 'No nominees yet.' }));
-			return card;
 		}
 
 		// ---- Winners and Nominees -----------------------------------------------
