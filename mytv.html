@@ -38,9 +38,8 @@
 		has the rules: what counts as Watching, Stalled, Caught up, Finished;
 		why bulk-add days are left out of History; posters from TMDB). The header's refresh
 		button skips that cache. Each Watching row's ✓ marks its next episode
-		watched (`action: 'watched'`); for 4 seconds after, that ✓ is an ✗
-		that undoes it, removing that one play
-		by its Trakt history id; both patch the cached model server-side, and
+		watched (`action: 'watched'`) and the row moves straight on; the status
+		line's Undo removes that one play by its Trakt history id; both patch the cached model server-side, and
 		an unanswered write is never retried (markWatched in tvshows.mjs).
 		The Search card's box filters every card by name as it's typed
 		(logged out too); its Search Trakt button (or Enter, logged in)
@@ -210,15 +209,12 @@
 		.watch-btn.busy, .add-btn.busy { animation: watch-pulse 0.9s ease-in-out infinite; }
 		@keyframes watch-pulse { 50% { opacity: 0.35; } }
 		.watch-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-		/* The ✗ that replaces it for a moment after: undo that play. */
-		.watch-btn.undo { border-color: var(--ir-text); color: var(--ir-text); }
 		/* Watching's stop button (to Did not finish): beside ✓, quieter. The
 		   square is drawn, since iOS turns ⏹ into a blue emoji. */
 		.row-actions { flex: none; display: flex; align-items: center; gap: 0.4rem; }
 		.watch-btn.stop { border-color: var(--border); color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
 		.watch-btn.stop::before { content: ''; width: 0.62rem; height: 0.62rem; border-radius: 2px; background: currentColor; }
 		.watch-btn.stop:hover:not(:disabled) { background: var(--ir-text); border-color: var(--ir-text); color: #fff; }
-		.watch-btn.undo:hover:not(:disabled) { background: var(--ir-text); color: #fff; }
 		.when { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
 		/* Posters are 2:3. A show without one gets a tinted tile with its title. */
 		.poster { display: block; flex: none; border-radius: 4px; background: var(--cover-empty); object-fit: cover; overflow: hidden; }
@@ -2011,20 +2007,11 @@ var MyTV = (function () {
 	// Trakt may have recorded it, and a second click would be a second play.
 	let watchBusy = null;          // the show id being written, or 'undo'
 	let lockedShows = new Set();
-	// Right after a ✓, that row's button is an ✗ for UNDO_MS: clicking it
-	// removes the play (by its Trakt history id). Then the ✓ comes back for
-	// the following episode. One at a time: a newer ✓ takes over the slot.
-	const UNDO_MS = 4000;
-	let undoable = null;           // { id, title, season, number, historyId, row, from: 'watching' | 'upcoming' }
-	let undoTimer = null;
-	function clearUndo() {
-		clearTimeout(undoTimer);
-		undoTimer = null;
-		if (!undoable) return;
-		undoable = null;
-		if (/^Marked /.test(statusEl.textContent)) setStatus('');
-		renderShows();
-	}
+	// A ✓ moves its row straight on to the next episode (no waiting ✗; the
+	// 4-second one was removed at the manager's request). Undo is a link in
+	// the status line, as on Discover's −: it removes that play by its Trakt
+	// history id, and lasts until the next status replaces it, so a newer
+	// write takes over.
 
 	async function loadShows(refresh) {
 		const token = ++showsToken;
@@ -2195,27 +2182,13 @@ var MyTV = (function () {
 
 	function watchingRow(row, now) {
 		let next = null;
-		const undo = undoable && undoable.from === 'watching' && undoable.id === row.id;
-		if (undo) {
-			// While the ✗ shows, the line names the episode it would undo.
-			next = el('span', { class: 'show-next' }, [el('b', { text: `Watched ${MyTV.epCode(undoable.season, undoable.number)}` })]);
-			if (row.next) next.appendChild(document.createTextNode(` · next ${MyTV.epCode(row.next.season, row.next.number)}`));
-		} else if (row.next) {
+		if (row.next) {
 			next = el('span', { class: 'show-next' }, [el('b', { text: `Next: ${MyTV.epCode(row.next.season, row.next.number)}` })]);
 			if (row.next.title) next.appendChild(document.createTextNode(` · ${row.next.title}`));
 		}
 		const last = row.lastWatched ? `last watched ${MyTV.timeAgo(row.lastWatched, now)}` : row.startedAt ? `started ${MyTV.timeAgo(row.startedAt, now)}` : '';
-		const actions = !isLoggedIn() ? null : undo ? undoButton() : el('div', { class: 'row-actions' }, [row.next ? watchButton(row) : null, stopButton(row)]);
+		const actions = !isLoggedIn() ? null : el('div', { class: 'row-actions' }, [row.next ? watchButton(row) : null, stopButton(row)]);
 		return showRow(row, [next, bar(row), meta([progressText(row), last].filter(Boolean).join(' · ')), starsLine(row, 'watching', true), ...holdLines(row, 'watching', row.next && row.next.season)], actions);
-	}
-	// The show just marked when it has left Watching (its last episode moved it
-	// to Finished or Caught up): kept at the top for the undo window, so the ✗
-	// is still there to click.
-	function departedRow(u) {
-		const where = shows.finished.some((r) => r.id === u.id) ? 'Finished' : 'Caught up';
-		const line = el('span', { class: 'show-next' }, [el('b', { text: `Watched ${MyTV.epCode(u.season, u.number)}` })]);
-		line.appendChild(document.createTextNode(` · moved to ${where}`));
-		return showRow(u.row, [line], undoButton());
 	}
 	function watchButton(row, from = 'watching') {
 		const code = MyTV.epCode(row.next.season, row.next.number);
@@ -2238,7 +2211,7 @@ var MyTV = (function () {
 
 	// Starting a show takes it off the watchlist: any ✓ on a show that's on it
 	// (search's ✓ S01E01, or one listed and already watched) sends `unlist`,
-	// and its ✗ puts it back (`relist`).
+	// and its Undo puts it back (`relist`).
 	async function markWatched(row, from = 'watching') {
 		if (watchBusy !== null || !row.next) return;
 		const unlist = !!(shows && shows.watchlist && shows.watchlist.some((r) => r.id === row.id));
@@ -2252,9 +2225,6 @@ var MyTV = (function () {
 			if (!isLoggedIn()) return;
 			shows = r.model;
 			watchBusy = null;
-			clearTimeout(undoTimer);
-			undoable = r.historyId ? { id: row.id, title: row.title, ...ep, historyId: r.historyId, row, relist: !!r.unlisted, from } : null;
-			if (undoable) undoTimer = setTimeout(clearUndo, UNDO_MS);
 			if (from === 'watching') showsPage.watching = 0; // the show just marked sorts first
 			renderShows();
 			const note = r.behind ? ' Trakt hasn\'t caught up yet: refresh in a minute for the next episode.' : '';
@@ -2262,6 +2232,12 @@ var MyTV = (function () {
 			const noUndo = r.historyId ? '' : ' (Trakt gave no id to undo it by: remove it on trakt.tv if needed.)';
 			const off = !unlist ? '' : r.unlisted ? ' Removed from Want to watch.' : ' Couldn\'t take it off Want to watch: remove it from your Trakt watchlist on trakt.tv.';
 			setStatus(`Marked ${name} watched.${off}${note}${noUndo}`, 'ok');
+			if (r.historyId) {
+				const entry = { id: row.id, title: row.title, ...ep, historyId: r.historyId, relist: !!r.unlisted };
+				const undo = el('button', { type: 'button', class: 'undo-link', text: 'Undo', 'aria-label': `Undo: mark ${name} unwatched` });
+				undo.addEventListener('click', () => unmarkWatched(entry));
+				statusEl.appendChild(undo);
+			}
 		} catch (err) {
 			watchBusy = null;
 			// No answer (504) or an unclear one: it may be on Trakt. Lock until a refresh.
@@ -2270,16 +2246,8 @@ var MyTV = (function () {
 			setStatus(`Couldn't mark ${name} watched: ${err.message}`, 'error');
 		}
 	}
-	function undoButton() {
-		const u = undoable;
-		const code = MyTV.epCode(u.season, u.number);
-		const btn = el('button', { type: 'button', class: `watch-btn undo${watchBusy === 'undo' ? ' busy' : ''}`, text: '✕', title: `Undo: mark ${code} unwatched`, 'aria-label': `Undo ${u.title} ${code}` });
-		btn.disabled = watchBusy !== null;
-		btn.addEventListener('click', () => unmarkWatched(u));
-		return btn;
-	}
 	async function unmarkWatched(entry) {
-		if (watchBusy !== null) return;
+		if (watchBusy !== null || !isLoggedIn()) return;
 		const name = `${entry.title} ${MyTV.epCode(entry.season, entry.number)}`;
 		watchBusy = 'undo';
 		setStatus(`Undoing ${name}…`);
@@ -2290,8 +2258,6 @@ var MyTV = (function () {
 			shows = r.model;
 			watchBusy = null;
 			lockedShows.delete(entry.id);
-			clearTimeout(undoTimer);
-			undoable = null;
 			renderShows();
 			const back = entry.relist ? (r.relisted ? ' It\'s back on Want to watch.' : ' Couldn\'t put it back on Want to watch: add it again from search.') : '';
 			setStatus(`Undone: ${name} is unwatched again.${back}${r.behind ? ' Trakt hasn\'t caught up yet: refresh in a minute.' : ''}`, 'ok');
@@ -2647,7 +2613,7 @@ var MyTV = (function () {
 	// Results are Trakt's (`action: 'search'`, with posters). Each says where
 	// the show already is (MyTV.libraryState); one not in the library offers
 	// + Watchlist (`action: 'watchlist'`) and ✓ S01E01, which is the watched
-	// button on its first episode (markWatched, so the ✗ undo applies and the
+	// button on its first episode (markWatched, so its Undo applies and the
 	// server rebuilds the model to place the new show). Same one-write rule.
 	let search = { query: '', results: null, loading: false, error: '' };
 	let searchToken = 0;
@@ -2848,17 +2814,12 @@ var MyTV = (function () {
 		const watchingAll = [...shows.watching, ...shows.stalled];
 		const watchingRows = byPageQuery(watchingAll);
 		fillPaged('watching', watchingRows, (r) => watchingRow(r, now));
-		if (undoable && undoable.from === 'watching' && !watchingAll.some((r) => r.id === undoable.id) && !shows.dropped.some((r) => r.id === undoable.id)) {
-			document.getElementById('watching').prepend(departedRow(undoable));
-		}
 		emptyNote(document.getElementById('watching'), emptyText(watchingAll, watchingRows, 'Nothing in progress.'));
 		document.getElementById('watching-note').textContent = countNote(watchingRows.length, watchingAll.length);
 		fillToggle('caughtup-btn', 'caughtup', 'caughtUp', byPageQuery(shows.caughtUp), 'caught up, waiting for more', (r) => plainRow(r, now, r.status ? r.status.replace(/^\w/, (c) => c.toUpperCase()) : '', null, [starsLine(r, 'watching', true), ...holdLines(r, 'caughtup')]));
 
 		// Airing soon, three local days a page (MyTV.airingPage), by day.
-		// An episode just watched early stays in place for the undo window, with its ✗.
-		const early = undoable && undoable.from === 'upcoming' && undoable.row && !shows.upcoming.some((u) => u.id === undoable.id && u.season === undoable.season && u.number === undoable.number);
-		const upAll = early ? [...shows.upcoming, undoable.row].sort((a, b) => (a.firstAired || '').localeCompare(b.firstAired || '')) : shows.upcoming;
+		const upAll = shows.upcoming;
 		const upList = byPageQuery(upAll);
 		const win = MyTV.airingPage(upList, now, showsPage.upcoming);
 		showsPage.upcoming = win.page;
@@ -2875,9 +2836,7 @@ var MyTV = (function () {
 				if (it.episodeTitle) ep.appendChild(document.createTextNode(` · ${it.episodeTitle}`));
 				const first = !offered.has(it.id);
 				offered.add(it.id);
-				const justWatched = undoable && undoable.from === 'upcoming' && undoable.id === it.id && undoable.season === it.season && undoable.number === it.number;
-				if (justWatched) { ep.textContent = ''; ep.appendChild(el('b', { text: `Watched ${MyTV.epCode(it.season, it.number)} early` })); }
-				const action = !isLoggedIn() ? null : justWatched ? undoButton() : earlyWatchable(it) ? watchButton({ ...it, next: { season: it.season, number: it.number, title: it.episodeTitle || null } }, 'upcoming') : null;
+				const action = !isLoggedIn() ? null : earlyWatchable(it) ? watchButton({ ...it, next: { season: it.season, number: it.number, title: it.episodeTitle || null } }, 'upcoming') : null;
 				group.appendChild(showRow(it, [ep, meta(time), ...(first ? holdLines(it, 'upcoming', it.season) : [])], action));
 			});
 			up.appendChild(group);
@@ -3025,8 +2984,8 @@ var MyTV = (function () {
 		if (tab === 'admin') adminView().forEach((c) => admin.appendChild(c));
 		// Shows: public, loaded the first time it is seen. Logging out keeps
 		// the model but drops what only a login could do (a write in flight,
-		// the ✗ undo, the search).
-		if (!isLoggedIn()) { watchBusy = null; lockedShows = new Set(); clearTimeout(undoTimer); undoable = null; searchToken++; search = { query: '', results: null, loading: false, error: '' }; holdEdit = null; rating = null; }
+		// the search).
+		if (!isLoggedIn()) { watchBusy = null; lockedShows = new Set(); searchToken++; search = { query: '', results: null, loading: false, error: '' }; holdEdit = null; rating = null; }
 		if (tab === 'shows' && showsState === 'idle' && !shows) { loadShows(false); return; }
 		renderShows();
 	}
