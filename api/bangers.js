@@ -6,10 +6,12 @@
 // public or private about it), and this endpoint is only how an edit gets in.
 //
 //   data/bangers.json
-//   { years: [ { id, label, nominees: [ { id, title, artist, by, link?, winner } ] } ] }
+//   { years: [ { id, label, nominees: [ { id, title, artist, by, link?, genre?, winner } ] } ] }
 //
 // `link` is optional (usually an Apple Music URL for the song): http(s) only,
 // because the page renders it as an href, and left out of the file when blank.
+// `genre` is optional free text for the Stats tab's Genres chart, which only
+// reads it on winners; a winner without one shows there as "Not set".
 //
 // Array order is display order, newest first. `label` is free text ("2023",
 // "2020 (Spring)", "Grandfathered"), not a number, because the list has years
@@ -125,6 +127,7 @@ const MAX_TITLE_LENGTH = 120;
 const MAX_ARTIST_LENGTH = 120;
 const MAX_BY_LENGTH = 60;
 const MAX_LINK_LENGTH = 500;
+const MAX_GENRE_LENGTH = 40;
 
 // An absolute http(s) URL. Anything else (javascript:, data:, a bare word) is
 // refused, since the page puts it in an href.
@@ -169,7 +172,7 @@ function validateBangers(body) {
       const title = text(n.title);
       if (!title) errors.push(`${nw}: a song title is required.`);
       else if (title.length > MAX_TITLE_LENGTH) errors.push(`${nw}: title is longer than ${MAX_TITLE_LENGTH} characters.`);
-      for (const [field, max] of [['artist', MAX_ARTIST_LENGTH], ['by', MAX_BY_LENGTH]]) {
+      for (const [field, max] of [['artist', MAX_ARTIST_LENGTH], ['by', MAX_BY_LENGTH], ['genre', MAX_GENRE_LENGTH]]) {
         if (n[field] != null && (typeof n[field] !== 'string' || n[field].trim().length > max)) errors.push(`${nw}: ${field} must be text up to ${max} characters.`);
       }
       if (n.link != null) {
@@ -195,6 +198,7 @@ function normalizeBangers(years) {
       artist: text(n.artist),
       by: text(n.by),
       ...(text(n.link) ? { link: text(n.link) } : {}),
+      ...(text(n.genre) ? { genre: text(n.genre) } : {}),
       winner: n.winner === true,
     })),
   }));

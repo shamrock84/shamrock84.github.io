@@ -506,6 +506,25 @@ check('nominations per year run oldest first, and only real years count', () => 
   assert.deepEqual(nomsByYear([year('Banger of the Decade', 10), year('2027', 0), year('2021', 8), year('2020 (Fall)', 2), year('2020 (Spring & Summer)', 4), year('Grandfathered', 4)]),
     [{ name: '2020', count: 6 }, { name: '2021', count: 8 }]);
 });
+check('genre is optional text, trimmed, and left out when blank', () => {
+  assert.ok(!ok([year({ nominees: [nominee({ genre: 5 })] })]));
+  assert.ok(!ok([year({ nominees: [nominee({ genre: 'a'.repeat(41) })] })]));
+  const list = [year({ nominees: [nominee({ id: 'a', genre: ' Country ' }), nominee({ id: 'b', genre: ' ' }), nominee({ id: 'c' })] })];
+  assert.ok(ok(list));
+  const out = normalizeBangers(list)[0].nominees;
+  assert.equal(out[0].genre, 'Country');
+  assert.ok(!('genre' in out[1]) && !('genre' in out[2]));
+});
+const genreSource = page.slice(page.indexOf('const REPEAT_BALLOTS'), page.indexOf('function artistCounts')) + page.slice(page.indexOf('const GENRE_UNSET'), page.indexOf('function genresStat'));
+const winnersByGenre = new Function(`${genreSource}\nreturn winnersByGenre;`)();
+check('genres count winners only, skip the Decade, and put unset last', () => {
+  const g = (genre, winner = true) => nominee({ genre, winner });
+  const rows = winnersByGenre([
+    { id: 'ymwh7kzs8yi5pnu', label: 'x', nominees: [g('Pop')] },
+    { id: 'y1', label: '1', nominees: [g(''), g(''), g(''), g('Country'), g('country'), g('Rock', false), g('Dance')] },
+  ]);
+  assert.deepEqual(rows.map((r) => [r.name, r.count]), [['Country', 2], ['Dance', 1], ['Not set', 3]]);
+});
 check('artists are counted across years and sorted by either count', () => {
   const rows = artistCounts([
     { label: '2', nominees: [nominee({ artist: 'Nelly & Hardy', winner: false }), nominee({ artist: 'NELLY', winner: false }), nominee({ artist: 'Kenny Chesney' })] },
