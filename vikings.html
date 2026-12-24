@@ -2500,9 +2500,11 @@
 		// refreshTasksCard calls it after every load, change and save; renderTabs
 		// after rebuilding the button. Hidden until the list has loaded, and at zero.
 		function updateAdminTabBadge() {
+			const open = isLoggedIn() && tasksState === 'ready' ? Object.values(tasks).filter((t) => t && !t.done).length : 0;
+			// The header switcher's logos carry the same count (site-switcher.js).
+			if (window.SiteSwitcher) window.SiteSwitcher.report({ loggedIn: isLoggedIn(), tasks: tasksState === 'ready' ? open : null });
 			const btn = document.getElementById('admin-tab');
 			if (!btn) return;
-			const open = isLoggedIn() && tasksState === 'ready' ? Object.values(tasks).filter((t) => t && !t.done).length : 0;
 			let badge = btn.querySelector('.tab-badge');
 			if (!open) {
 				if (badge) badge.remove();

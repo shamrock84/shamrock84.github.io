@@ -15,12 +15,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { BADGE_TASK_KEYS } from '../api/fam.js';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const source = fs.readFileSync(path.join(root, 'site-switcher.js'), 'utf8');
 const context = vm.createContext({ console });
 vm.runInContext(source, context);
-const { SITES, neighbours } = context.SiteSwitcher;
+const { SITES, neighbours, badgeFor } = context.SiteSwitcher;
 
 // The cycle.
 const keys = [...SITES].map((s) => s.key);
@@ -63,6 +64,21 @@ for (const site of SITES) {
 	// (images/ isn't checked out in CI's sparse checkout, so file existence can't be asserted for logos.)
 	// The home page's href is '/', which is index.html.
 	assert.ok(fs.existsSync(path.join(root, site.href === '/' ? 'index.html' : site.href.slice(1))), `${site.href} exists`);
+}
+
+// The logo badges: nothing at zero or unknown, myFFL's problems added in.
+assert.equal(badgeFor(undefined), null);
+assert.equal(badgeFor({ tasks: 0, problems: 0 }), null);
+assert.deepEqual({ ...badgeFor({ tasks: 1 }) }, { text: '1', label: '1 open task' });
+assert.deepEqual({ ...badgeFor({ tasks: 2, problems: 1 }) }, { text: '3', label: '2 open tasks, 1 problem' });
+assert.equal(badgeFor({ tasks: 0, problems: 4 }).text, '4');
+assert.equal(badgeFor({ tasks: 120 }).text, '99+');
+// The server counts every site in the cycle, each from its own key, and every
+// page reports its own count.
+assert.deepEqual(Object.keys(BADGE_TASK_KEYS).sort(), [...keys].sort());
+assert.equal(new Set(Object.values(BADGE_TASK_KEYS)).size, keys.length);
+for (const [key, file] of Object.entries(pages)) {
+	assert.ok(fs.readFileSync(path.join(root, file), 'utf8').includes('window.SiteSwitcher.report({'), `${key} reports its count`);
 }
 
 console.log('site switcher ok');
