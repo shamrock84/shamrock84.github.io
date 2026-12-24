@@ -1773,6 +1773,8 @@
 				if (catchUi) catchUi.update();
 				syncCatches();
 			});
+			// Otherwise the passcode box vanishing on a name looks like it was skipped.
+			if (isLoggedIn()) body.append(el('div', { class: 'catch-warn', text: 'You’re logged in, so no passcode is needed. Everyone else is asked for theirs.' }));
 			body.append(form, msg, el('div', { class: 'fish-note', text: 'Asked once on this phone. Do it before you lose signal, and use this same page or icon on the ice.' }));
 			return () => {
 				if (catchError && !msg.textContent && readQueue().length) msg.textContent = catchError;
