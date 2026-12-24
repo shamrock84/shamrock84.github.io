@@ -33,5 +33,5 @@ paths:
 - **Every checkout uses `filter: blob:none` plus the shared sparse-checkout block** (except `deploy-pages.yml`; `syntax-check.yml` adds `.claude` and `shells`). Copy it from `sync-fantasy-rosters.yml` into any new workflow.
 - **`syntax-check.yml` runs every `scripts/test-*.mjs`; nothing to register** (except `test-set-lineup.mjs`, a real MFL write).
 - **Probe and manual test workflows are `workflow_dispatch`-only — never add a `schedule`.** A new provider field starts with a probe.
-- **Snapshot checks flag contradictions, not league state** (`lib/snapshot-checks.mjs`). Legality is the digest's job. Never a `test-*.mjs` over the real snapshot, which would fail unrelated PRs.
+- **Snapshot checks flag contradictions, not league state** (`lib/snapshot-checks.mjs`). Legality is the digest's job. Never a `test-*.mjs` over the real snapshot, which would fail unrelated PRs. **In weeks 15-17 a red `check-snapshot` job is expected** when its only errors are `scoring.teams-match-standings`, `scoring.me` and `standings.points-balance`: playoff teams without a game (the file header says why).
 - **The provider audit** (`audit-providers.mjs`, weekly, read-only): a settled week read back unscored is "couldn't tell", never a comparison.

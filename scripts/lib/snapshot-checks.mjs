@@ -27,6 +27,23 @@
 //   warn  — likely benign (stale data, a stat correction between two reads)
 //           but worth a look if it persists across syncs.
 //
+// EXPECTED TO FAIL IN THE FANTASY PLAYOFFS, weeks 15-17. Three checks assume
+// every team plays every week, which stops being true for the MFL leagues when
+// the playoffs start, so the sync's `check-snapshot` job goes red with nothing
+// wrong (the data is still committed). In 2026 every run failed from the
+// rollover to week 15 (December 17), and none had in the week before:
+//   scoring.teams-match-standings  teams with no game aren't in the scoring
+//                                  block. The count missing equals teams minus
+//                                  2 x matchups.
+//   scoring.me                     "0 scoring teams are marked isMe": my team
+//                                  is one of those.
+//   standings.points-balance       from the first standings update after week
+//                                  15, points for exceed points against by about
+//                                  one week of league-wide scoring: MFL seems to
+//                                  add playoff points to PF but not to PA.
+// Any other error in those weeks, or one of these three before week 15, is
+// worth a look.
+//
 // Every check is a pure function of the snapshot (plus config and `now` for
 // the two that need them), pinned by scripts/test-snapshot-checks.mjs.
 // scripts/check-snapshot.mjs runs them against the committed file, and the
