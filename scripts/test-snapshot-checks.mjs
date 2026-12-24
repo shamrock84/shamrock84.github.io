@@ -136,6 +136,29 @@ expectOnly((l) => { l.scoring.teams[2].winProb = 0; l.scoring.teams[3].winProb =
   ['scoring.finished-win-prob'], 'finished game with the loser at 100%');
 expectOnly((l) => { l.scoring.teams[0].isMe = false; }, ['scoring.me'], 'no isMe in scoring');
 
+// --- the fantasy playoffs -------------------------------------------------------
+// My team has no game: gone from scoring, and PF has a week that PA lacks.
+{
+  const idle = clone(CLEAN);
+  idle.weekResult = null;
+  idle.scoring.teams = idle.scoring.teams.filter((t) => !['0001', '0004'].includes(t.franchiseId));
+  idle.scoring.matchups = [{ teamIds: ['0002', '0003'] }];
+  for (const r of idle.standings) r.pointsFor = String(Number(r.pointsFor) + 100);
+  const run = (week, mutate = () => {}) => {
+    const l = clone(idle);
+    l.scoring.week = week;
+    mutate(l);
+    return Object.fromEntries(checkLeague(l).map((f) => [f.check, f.severity]));
+  };
+  const all = (severity) => ({ 'standings.points-balance': severity, 'scoring.teams-match-standings': severity, 'scoring.me': severity });
+  assert.deepEqual(run('14'), all('error'), 'before week 15 an idle team is an error');
+  for (const week of ['15', '16', '17']) assert.deepEqual(run(week), all('warn'), `week ${week}: idle teams only warn`);
+  // Anything but that shape is still an error in the playoffs.
+  assert.equal(run('16', (l) => { l.standings[0].pointsAgainst = '9000.00'; })['standings.points-balance'], 'error', 'PA above PF');
+  assert.equal(run('16', (l) => { l.scoring.teams[0].franchiseId = '2'; l.scoring.matchups[0].teamIds[0] = '2'; })['scoring.teams-match-standings'], 'error', 'unpadded id');
+  assert.equal(run('16', (l) => { l.franchiseId = '0002'; })['scoring.me'], 'error', 'my team plays but is unmarked');
+}
+
 // --- weekResult ----------------------------------------------------------------
 
 expectOnly((l) => { l.weekResult.result = 'L'; }, ['weekResult.result'], 'W/L disagrees with the score');

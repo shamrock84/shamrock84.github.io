@@ -27,6 +27,22 @@
 //   warn  — likely benign (stale data, a stat correction between two reads)
 //           but worth a look if it persists across syncs.
 //
+// THE FANTASY PLAYOFFS, week 15 on. Three checks assume every team plays every
+// week, which stops being true for the MFL leagues when the playoffs start. In
+// 2026 they failed every sync from the rollover to week 15 (December 17) with
+// nothing wrong, so from PLAYOFFS_START_WEEK their playoff shape is a warn:
+//   scoring.teams-match-standings  teams with no game aren't in the scoring
+//                                  block. The count missing equals teams minus
+//                                  2 x matchups.
+//   scoring.me                     "0 scoring teams are marked isMe": my team
+//                                  is one of those.
+//   standings.points-balance       from the first standings update after week
+//                                  15, points for exceed points against by about
+//                                  one week of league-wide scoring: MFL seems to
+//                                  add playoff points to PF but not to PA.
+// Only that shape is excused. A scoring team missing from standings, my team
+// present but unmarked, or PA above PF is still an error in any week.
+//
 // Every check is a pure function of the snapshot (plus config and `now` for
 // the two that need them), pinned by scripts/test-snapshot-checks.mjs.
 // scripts/check-snapshot.mjs runs them against the committed file, and the
@@ -35,6 +51,11 @@
 // Points are shipped rounded to two decimals, so a sum over N teams can drift
 // by up to N half-cents from its mirror.
 const CENT = 0.01;
+
+// The first week a league's playoffs can leave teams without a game (see the
+// header). No upper bound: the points imbalance stays once the season is over.
+export const PLAYOFFS_START_WEEK = 15;
+const inPlayoffs = (league) => num(league.scoring?.week) >= PLAYOFFS_START_WEEK;
 
 const num = (v) => {
   if (v === null || v === undefined || v === '') return NaN;
@@ -100,7 +121,7 @@ export function checkStandings(league) {
   const pf = sum('pointsFor');
   const pa = sum('pointsAgainst');
   if (pa > 0 && Math.abs(pf - pa) > CENT * rows.length) {
-    push('standings.points-balance', 'error', `League-wide points for (${fmt(pf)}) ≠ points against (${fmt(pa)})`);
+    push('standings.points-balance', inPlayoffs(league) && pf > pa ? 'warn' : 'error', `League-wide points for (${fmt(pf)}) ≠ points against (${fmt(pa)})`);
   }
   return out;
 }
@@ -124,13 +145,14 @@ export function checkScoring(league) {
     const onlyScoring = [...teamIds].filter((id) => !standingIds.has(id));
     const onlyStandings = [...standingIds].filter((id) => !teamIds.has(id));
     if (onlyScoring.length || onlyStandings.length) {
-      push('scoring.teams-match-standings', 'error',
+      push('scoring.teams-match-standings', inPlayoffs(league) && !onlyScoring.length ? 'warn' : 'error',
         `Franchise ids differ between scoring and standings (only in scoring: ${onlyScoring.join(', ') || '—'}; only in standings: ${onlyStandings.join(', ') || '—'})`);
     }
   }
 
   const me = sc.teams.filter((t) => t.isMe);
-  if (me.length !== 1) push('scoring.me', 'error', `${me.length} scoring teams are marked isMe (expected 1)`);
+  const idle = me.length === 0 && league.franchiseId != null && !teamIds.has(String(league.franchiseId));
+  if (me.length !== 1) push('scoring.me', inPlayoffs(league) && idle ? 'warn' : 'error', `${me.length} scoring teams are marked isMe (expected 1)`);
   else if (league.franchiseId != null && !sameId(me[0].franchiseId, league.franchiseId)) {
     push('scoring.me', 'error', `isMe scoring team is ${me[0].franchiseId}, but the league's franchiseId is ${league.franchiseId}`);
   }
