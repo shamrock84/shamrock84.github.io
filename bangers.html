@@ -788,11 +788,14 @@
 				.filter(Boolean);
 		}
 
-		// Nominations and wins per artist, over the same years the Nominees tab
-		// shows. A song put up in two years is two nominations, as it is there.
+		// Nominations and wins per artist, over the years the Nominees tab shows
+		// except Banger of the Decade: its nominees are past winners, so counting it
+		// would credit the same songs twice. Matched by id, so a rename is safe; a
+		// future ballot of past winners needs its id added here.
+		const REPEAT_BALLOTS = ['ymwh7kzs8yi5pnu'];
 		function artistCounts(list) {
 			const artists = new Map();
-			for (const y of list) for (const n of y.nominees) {
+			for (const y of list) for (const n of REPEAT_BALLOTS.includes(y.id) ? [] : y.nominees) {
 				const names = new Map(splitArtists(n.artist).map((name) => [name.toLowerCase(), name]));
 				for (const [key, name] of names) {
 					if (!artists.has(key)) artists.set(key, { name, noms: 0, wins: 0, songs: [] });

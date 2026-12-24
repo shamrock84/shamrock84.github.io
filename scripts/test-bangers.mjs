@@ -493,6 +493,12 @@ check('a credit is split into its artists, but an act with an & stays whole', ()
     ['', []],
   ]) assert.deepEqual(splitArtists(credit), want);
 });
+check('Banger of the Decade is left out of the artist counts', () => {
+  const decade = JSON.parse(readFileSync(new URL('../data/bangers.json', import.meta.url), 'utf8')).years.find((y) => y.id === 'ymwh7kzs8yi5pnu');
+  // The label can be edited and the year removed in Admin, so neither is asserted.
+  if (decade) assert.deepEqual(artistCounts([decade]), []);
+  assert.deepEqual(artistCounts([{ id: 'ymwh7kzs8yi5pnu', label: 'x', nominees: [nominee()] }]), []);
+});
 check('artists are counted across years and sorted by either count', () => {
   const rows = artistCounts([
     { label: '2', nominees: [nominee({ artist: 'Nelly & Hardy', winner: false }), nominee({ artist: 'NELLY', winner: false }), nominee({ artist: 'Kenny Chesney' })] },
