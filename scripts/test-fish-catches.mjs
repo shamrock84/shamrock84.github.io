@@ -3,8 +3,8 @@
 // can go wrong silently:
 //  - a fish counted twice (re-sent after a lost answer) or an undone one coming back;
 //  - the Trips card's Save wiping fish logged meanwhile;
-//  - the group passcode opening something other than the catches, or an unset one
-//    leaving them open to everyone;
+//  - a passcode reaching another fisherman's fish or anything else, a name with
+//    none being open to everyone, or the passcodes being readable logged out;
 //  - a blank count shadowing the live one, or a live one overriding a typed one.
 //
 // Run: node scripts/test-fish-catches.mjs
@@ -45,7 +45,7 @@ await check('fish are accepted only around a dated trip', () => {
 });
 await check('one bad fish is refused alone; names are stored as the trip spells them', () => {
   const now = Date.parse('2026-12-27T18:00:00Z');
-  const p = planCatches(trip(), [fish(1, { name: ' gary ' }), fish(2, { name: 'Bob' }), fish(3, { day: 2 }), fish(4, { kept: 'yes' })], now);
+  const p = planCatches(trip(), [fish(1, { name: ' gary ' }), fish(2, { name: 'Bob' }), fish(3, { day: 2 }), fish(4, { kept: 'yes' })], { now });
   assert.equal(Object.keys(p.adds).length, 1);
   assert.equal(p.adds.c000000001.name, 'Gary');
   assert.deepEqual(p.rejected.map((r) => r.id), ['c000000002', 'c000000003', 'c000000004']);
@@ -103,7 +103,8 @@ function run([op, key, ...a]) {
   const h = db.get(key) || {};
   if (op === 'HGETALL') return Object.entries(h).flat();
   if (op === 'HSETNX') { if (a[0] in h) return 0; h[a[0]] = a[1]; db.set(key, h); return 1; }
-  if (op === 'HSET') { h[a[0]] = a[1]; db.set(key, h); return 1; }
+  if (op === 'HSET') { for (let i = 0; i < a.length; i += 2) h[a[i]] = a[i + 1]; db.set(key, h); return 1; }
+  if (op === 'HDEL') { const had = a[0] in h; delete h[a[0]]; return had ? 1 : 0; }
   throw new Error(`unexpected ${op}`);
 }
 globalThis.fetch = async (url, init = {}) => {
@@ -119,22 +120,32 @@ async function call(method, body, token) {
   await handler({ method, query: method === 'GET' ? body : {}, body: method === 'POST' ? body : {}, headers }, res);
   return res;
 }
-const send = (events, code = 'Walleye') => call('POST', { resource: 'fishcatches', trip: 't1', code, events });
+const send = (events, code = 'Walleye', name = 'Gary') => call('POST', { resource: 'fishcatches', trip: 't1', name, code, events });
 const live = trip({ date: isoDay(0), year: Number(isoDay(0).slice(0, 4)) });
 const login = createToken('test-secret');
 
-await check('no FISH_PASSCODE refuses, never opens; the login still works', async () => {
-  delete process.env.FISH_PASSCODE;
-  assert.equal((await send([], '')).code, 503);
+await check('a name with no passcode is refused, never open; the login still works', async () => {
+  assert.equal((await send([], '')).code, 401);
+  assert.equal((await send([], 'x', 'constructor')).code, 401);
   assert.equal((await call('POST', { resource: 'fishcatches', trip: 't1', events: [] }, login)).code, 200);
 });
-process.env.FISH_PASSCODE = 'walleye';
-await check('the passcode ignores capitals and end spaces, a wrong one is 401, and it opens nothing else', async () => {
+await check('passcodes are read and set only with the login; blank removes one, the rest stay', async () => {
+  const set = (codes, token) => call('POST', { resource: 'fishcodes', codes }, token);
+  assert.equal((await call('GET', { resource: 'fishcodes' })).code, 401);
+  assert.equal((await set({ Gary: 'hacked' })).code, 401);
+  assert.equal((await set({ Gary: '123' }, login)).code, 400);
+  assert.equal((await set({ Gary: ' Walleye ', Jeff: 'sauger', Bob: 'perch1' }, login)).code, 200);
+  assert.deepEqual((await set({ Bob: '' }, login)).body.codes, { gary: 'walleye', jeff: 'sauger' });
+  assert.deepEqual((await call('GET', { resource: 'fishcodes' }, login)).body.codes, { gary: 'walleye', jeff: 'sauger' });
+  assert.ok(!JSON.stringify((await call('GET', { resource: 'fishcatches' })).body).includes('walleye'));
+});
+await check('the passcode ignores capitals and end spaces, a wrong one or another man\'s is 401, and it opens nothing else', async () => {
   assert.equal((await send([], ' WALLEYE ')).code, 200);
   assert.equal((await send([], 'perch')).code, 401);
+  assert.equal((await send([], 'sauger')).code, 401);
   assert.equal((await send([], undefined)).code, 200);
   assert.equal((await call('POST', { resource: 'fishcatches', trip: 't1', events: [] })).code, 401);
-  assert.equal((await call('POST', { resource: 'fishtrips', trips: [], code: 'walleye' })).code, 401);
+  assert.equal((await call('POST', { resource: 'fishtrips', trips: [], name: 'Gary', code: 'walleye' })).code, 401);
 });
 await check('a re-sent fish is stored once, an undone one stays undone, and a Trips save keeps them', async () => {
   db.set('fish:trips', JSON.stringify([live]));
@@ -151,6 +162,17 @@ await check('a re-sent fish is stored once, an undone one stays undone, and a Tr
   assert.equal(r.body.catches.t1.length, 2);
   assert.equal(r.body.trips.length, 1);
 });
+await check('a passcode logs and undoes only its owner\'s fish; the login anyone\'s', async () => {
+  const count = (r) => r.body.catches.t1.length;
+  let r = await send([fish(5)], 'sauger', 'Jeff'); // fish(5) is Gary's
+  assert.equal(r.body.rejected.length, 1);
+  r = await send([{ id: fish(1).id, void: true, name: 'Jeff' }], 'sauger', 'Jeff');
+  assert.equal(r.body.rejected.length, 1);
+  assert.equal(count(r), 2);
+  r = await call('POST', { resource: 'fishcatches', trip: 't1', events: [fish(6, { name: 'Jeff' }), { id: fish(1).id, void: true }] }, login);
+  assert.equal(r.body.rejected.length, 0);
+  assert.ok(r.body.catches.t1.some((e) => e.name === 'Jeff') && !r.body.catches.t1.some((e) => e.id === fish(1).id));
+});
 await check('a fish added and undone in one batch ends up undone', async () => {
   const r = await send([{ id: fish(8).id, void: true }, fish(8)]);
   assert.ok(!r.body.catches.t1.some((e) => e.id === fish(8).id));
@@ -158,7 +180,7 @@ await check('a fish added and undone in one batch ends up undone', async () => {
 await check('a malformed request is refused whole, an unknown trip per fish', async () => {
   assert.equal((await send([{ id: 'x' }])).code, 400);
   assert.equal((await send('no')).code, 400);
-  const r = await call('POST', { resource: 'fishcatches', trip: 'gone', code: 'walleye', events: [fish(1)] });
+  const r = await call('POST', { resource: 'fishcatches', trip: 'gone', name: 'Gary', code: 'walleye', events: [fish(1)] });
   assert.equal(r.body.rejected.length, 1);
   assert.ok(!db.has('fish:catches:gone'));
 });

@@ -503,8 +503,8 @@
 		// Everything is stored in the Upstash store behind api/fam.js, not in the
 		// repo: `?resource=fishtrips` (public GET, login-gated POST, answers with the
 		// seed trips from api/_lib/fishtrips.mjs until the first Save),
-		// `fishcatches` (public GET; POST takes the group's passcode or the login: the fish
-		// each fisherman logs on My Catch), `fishlures` (same rules as the trips), `fishquicklinks` (public GET) and `fishtasks` (login-gated both ways).
+		// `fishcatches` (public GET; POST takes a fisherman's own passcode or the login:
+		// the fish they log on My Catch), `fishcodes` (those passcodes, login-gated both ways), `fishlures` (same rules as the trips), `fishquicklinks` (public GET) and `fishtasks` (login-gated both ways).
 		// fam.js hosts them because the Hobby cap of 12 functions is spent. The
 		// Quick Links and Tasks code below is copied from index.html, so a fix to
 		// one belongs in both.
@@ -1559,7 +1559,7 @@
 		// answer takes a fish out of it. The page itself survives a reload offline
 		// through fish-sw.js, and the trips and fish last seen come from CACHE_KEY.
 		const CATCH_ME_KEY = 'fishCatchMe';
-		const CATCH_CODE_KEY = 'fishCatchCode';
+		const CATCH_CODES_KEY = 'fishCatchCodes'; // { name: passcode } for everyone set up on this phone
 		const CATCH_QUEUE_KEY = 'fishCatchQueue';
 		const CATCH_CACHE_KEY = 'fishCatchCache';
 		const CATCH_POLL_MS = 30000;
@@ -1594,7 +1594,16 @@
 
 		const liveEvents = (tripId) => FishLogic.joined(catches[tripId], readQueue(), tripId);
 		const shownTrips = () => (trips || []).map((t) => FishLogic.mergeLive(t, liveEvents(t.id)));
-		const canLog = () => isLoggedIn() || !!readKept(CATCH_CODE_KEY);
+		function readCodes() {
+			try { return JSON.parse(readKept(CATCH_CODES_KEY)) || {}; } catch (e) { return {}; }
+		}
+		function keepCode(name, code) {
+			const codes = readCodes();
+			if (code) codes[FishLogic.key(name)] = code; else delete codes[FishLogic.key(name)];
+			writeKept(CATCH_CODES_KEY, Object.keys(codes).length ? JSON.stringify(codes) : null);
+		}
+		// The login may log for anyone; otherwise it takes that fisherman's passcode.
+		const canLogAs = (name) => isLoggedIn() || !!readCodes()[FishLogic.key(name)];
 		const clockText = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 		// Sends the queue and takes in everyone else's fish; with nothing to send it
@@ -1611,25 +1620,27 @@
 			// Refused entries go again only when nothing else is waiting, so they can't
 			// hold up the rest.
 			const isRefused = (e) => catchRejected.some((r) => r.id === e.id && !!r.void === !!e.void);
-			const waiting = canLog() ? readQueue() : [];
+			const waiting = readQueue().filter((e) => canLogAs(e.name));
 			const fresh = waiting.filter((e) => !isRefused(e));
 			const queue = fresh.length ? fresh : waiting;
 			const tripId = queue.length ? queue[0].trip : null;
-			const sent = queue.filter((e) => e.trip === tripId).slice(0, CATCH_BATCH);
+			// One fisherman at a time: a passcode covers only its owner's fish.
+			const name = queue.length ? queue[0].name : null;
+			const sent = queue.filter((e) => e.trip === tripId && sameName(e.name, name)).slice(0, CATCH_BATCH);
 			let ok = false;
 			try {
 				const headers = {};
 				if (sent.length) headers['Content-Type'] = 'application/json';
 				if (sent.length && authToken) headers.Authorization = `Bearer ${authToken}`;
 				const init = { cache: 'no-store', headers, signal: AbortSignal.timeout(20000) };
-				if (sent.length) Object.assign(init, { method: 'POST', body: JSON.stringify({ resource: 'fishcatches', trip: tripId, code: readKept(CATCH_CODE_KEY) || '', events: sent.map(({ trip, ...e }) => e) }) });
+				if (sent.length) Object.assign(init, { method: 'POST', body: JSON.stringify({ resource: 'fishcatches', trip: tripId, name, code: readCodes()[FishLogic.key(name)] || '', events: sent.map(({ trip, ...e }) => e) }) });
 				const res = await fetch(sent.length ? API_URL : `${API_URL}?resource=fishcatches`, init);
 				const body = await res.json().catch(() => ({}));
 				if (res.status === 401) {
 					// Ask again; the queue stays and goes out with the right passcode.
-					writeKept(CATCH_CODE_KEY, null);
+					if (name) keepCode(name, null);
 					if (authToken) expireSession();
-					catchError = 'The passcode wasn’t accepted. Enter it again; your fish are still saved on this phone.';
+					catchError = `${name}’s passcode wasn’t accepted. Enter it again; the fish are still saved on this phone.`;
 				} else if (!res.ok) {
 					catchError = body.error || `HTTP ${res.status}`;
 				} else {
@@ -1645,7 +1656,7 @@
 				catchError = 'No signal right now.';
 			}
 			catchBusy = false;
-			const more = ok && canLog() && readQueue().some((e) => !isRefused(e));
+			const more = ok && readQueue().some((e) => canLogAs(e.name) && !isRefused(e));
 			refreshFishing();
 			if (catchAgain || more) { catchAgain = false; if (ok) syncCatches(); }
 			return ok;
@@ -1706,7 +1717,7 @@
 			function update() {
 				const t = current();
 				if (!t) return;
-				const mode = canLog() && me() ? 'log' : 'setup';
+				const mode = me() && canLogAs(me()) ? 'log' : 'setup';
 				const shape = `${mode}:${t.id}:${t.days.length}:${t.anglers.map((a) => a.name).join('|')}`;
 				if (!shown || shown.shape !== shape) {
 					body.textContent = '';
@@ -1719,28 +1730,34 @@
 			return card;
 		}
 
-		// Who are you, and the passcode: once per phone. Saved even when it can't be
+		// Who are you, and your passcode: once per phone, or once per person on a shared
+		// one (a name already set up here isn't asked again). Saved even when it can't be
 		// checked for lack of signal; a wrong one is asked for again at the first sync.
 		function buildSetup(body, current, me) {
 			const t = current();
 			const who = el('select', { class: 'task-input', 'aria-label': 'Your name' }, [el('option', { value: '', text: 'Choose…' }), ...t.anglers.map((a) => el('option', { value: a.name, text: a.name }))]);
 			who.value = me() || '';
-			const code = el('input', { type: 'text', class: 'task-input', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', 'aria-label': 'Group passcode' });
+			const code = el('input', { type: 'text', class: 'task-input', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', 'aria-label': 'Your passcode' });
 			const go = el('button', { type: 'submit', class: 'task-add-btn', text: 'Start' });
 			const msg = el('div', { class: 'catch-error', role: 'alert' });
-			const needCode = !canLog();
-			const form = el('form', { class: 'catch-form' }, [labelled('Who are you?', who), needCode ? labelled('Group passcode', code) : null, go]);
+			const needCode = () => !who.value || !canLogAs(who.value);
+			const codeField = labelled('Your passcode', code);
+			const form = el('form', { class: 'catch-form' }, [labelled('Who are you?', who), codeField, go]);
+			const showCode = () => codeField.classList.toggle('hidden', !needCode());
+			who.addEventListener('change', () => { code.value = ''; msg.textContent = ''; showCode(); });
+			showCode();
 			form.addEventListener('submit', async (e) => {
 				e.preventDefault();
 				if (!who.value) { msg.textContent = 'Choose your name first.'; return; }
-				if (needCode && !code.value.trim()) { msg.textContent = 'Enter the group passcode.'; return; }
-				if (needCode) {
+				if (needCode() && !code.value.trim()) { msg.textContent = 'Enter your passcode.'; return; }
+				const name = who.value;
+				if (needCode()) {
 					go.disabled = true;
 					msg.textContent = '';
 					try {
 						const res = await fetch(API_URL, {
 							method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15000),
-							body: JSON.stringify({ resource: 'fishcatches', trip: current().id, code: code.value, events: [] }),
+							body: JSON.stringify({ resource: 'fishcatches', trip: current().id, name, code: code.value, events: [] }),
 						});
 						if (!res.ok) {
 							const b = await res.json().catch(() => ({}));
@@ -1749,9 +1766,9 @@
 							return;
 						}
 					} catch (err) { /* no signal: take it, the first sync checks it */ }
-					writeKept(CATCH_CODE_KEY, code.value.trim());
+					keepCode(name, code.value.trim());
 				}
-				writeKept(CATCH_ME_KEY, who.value);
+				writeKept(CATCH_ME_KEY, name);
 				catchError = '';
 				if (catchUi) catchUi.update();
 				syncCatches();
@@ -1802,7 +1819,7 @@
 				syncCatches();
 			}
 			function log(kept) { push({ id: newCatchId(), name: me(), day: day(), kept, at: Date.now() }); }
-			undo.addEventListener('click', () => { const e = lastMine(); if (e) push({ id: e.id, void: true }); });
+			undo.addEventListener('click', () => { const e = lastMine(); if (e) push({ id: e.id, name: me(), void: true }); });
 			drop.addEventListener('click', () => {
 				if (!confirm('Discard the entries that couldn’t be saved? They are not counted anywhere else.')) return;
 				writeQueue(FishLogic.settle(readQueue(), catchRejected, []));
@@ -2134,6 +2151,60 @@
 			card.appendChild(el('div', { class: 'ql-actions' }, [add, save, discard]));
 			if (tripsErrors.length) card.appendChild(el('ul', { class: 'ql-errors' }, tripsErrors.map((t) => el('li', { text: t }))));
 			card.appendChild(el('div', { class: 'ql-note', text: 'Newest first, as shown on the Ice Fishing tab. Leave a count blank if it was not recorded (a blank is not a zero). Species counts are fish kept. A trip with a date is Upcoming until that day and played from then on, even with no stats. Without a date, a past year counts as played, a future year as upcoming, and this year as upcoming until something is filled in. A played trip shows whatever was captured for it.' }));
+			return card;
+		}
+
+		// ---- Passcodes card on the Admin tab (login only) --------------------------------
+		// One per fisherman, for My Catch. Shown in the clear so a forgotten one can be
+		// looked up. Save sends only the boxes that changed; a blank one removes it.
+		function buildCodesCard() {
+			const head = el('h2', { class: 'card-heading', text: 'My Catch passcodes' });
+			const body = el('div');
+			const card = el('div', { class: 'card' }, [head, body]);
+			makeCollapsible(card, head, 'catchCodes');
+			const request = async (init = {}) => {
+				const res = await fetch(init.method ? API_URL : `${API_URL}?resource=fishcodes`, { cache: 'no-store', ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` } });
+				const b = await res.json().catch(() => ({}));
+				if (res.status === 401) { expireSession(); return null; }
+				if (!res.ok) throw new Error(b.error || `HTTP ${res.status}`);
+				return b.codes || {};
+			};
+			function draw(codes) {
+				// Everyone on the trip being fished, else on the latest one, plus anyone
+				// who already has a passcode.
+				const t = FishLogic.catchTrip(trips, localToday()) || (trips || [])[0];
+				const names = t ? t.anglers.map((a) => a.name) : [];
+				for (const k of Object.keys(codes)) if (!names.some((n) => FishLogic.key(n) === k)) names.push(k);
+				const inputs = names.map((name) => [name, el('input', { type: 'text', class: 'task-input', value: codes[FishLogic.key(name)] || '', placeholder: 'Not set', maxlength: '30', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', 'aria-label': `${name}’s passcode` })]);
+				const save = el('button', { type: 'submit', class: 'task-add-btn', text: 'Save' });
+				const msg = el('div', { class: 'catch-error', role: 'alert' });
+				const form = el('form', { class: 'catch-form' }, [...inputs.map(([name, input]) => labelled(name, input)), save]);
+				form.addEventListener('submit', async (e) => {
+					e.preventDefault();
+					const changed = {};
+					for (const [name, input] of inputs) if (input.value.trim().toLowerCase() !== (codes[FishLogic.key(name)] || '')) changed[name] = input.value;
+					if (!Object.keys(changed).length) { setStatus('No passcodes changed.'); return; }
+					save.disabled = true;
+					msg.textContent = '';
+					try {
+						const next = await request({ method: 'POST', body: JSON.stringify({ resource: 'fishcodes', codes: changed }) });
+						if (next) { draw(next); setStatus('Passcodes saved', 'ok'); }
+					} catch (err) { msg.textContent = `Not saved: ${err.message}`; save.disabled = false; }
+				});
+				body.replaceChildren(form, msg, el('div', { class: 'ql-note', text: 'Each one lets that fisherman log and undo only their own fish. At least 4 characters; capitals don’t matter. Changing one asks for the new one on their phone.' }));
+			}
+			async function read() {
+				body.replaceChildren(el('div', { class: 'message', text: 'Loading…' }));
+				try {
+					const codes = await request();
+					if (codes) draw(codes);
+				} catch (err) {
+					const retry = el('button', { type: 'button', class: 'task-add-btn', text: 'Try again' });
+					retry.addEventListener('click', read);
+					body.replaceChildren(el('div', { class: 'message error', text: `Couldn’t load the passcodes (${err.message}).` }), retry);
+				}
+			}
+			read();
 			return card;
 		}
 
@@ -2741,7 +2812,7 @@
 			tripsCardEl = null;
 			luresCardEl = null;
 			catchUi = null;
-			const cards = tab === 'admin' ? [...adminView(), tripsAdminCard(), luresAdminCard()]
+			const cards = tab === 'admin' ? [...adminView(), tripsAdminCard(), buildCodesCard(), luresAdminCard()]
 				: tab === 'photos' ? [buildPhotosCard()]
 				: tab === 'equipment' ? equipmentView()
 				: fishingView();

@@ -106,7 +106,7 @@ check('normalizeTrips trims text and drops an empty species list', () => {
 check('fish.html carries the shared pieces (switcher tag, own endpoints, no other page\'s)', () => {
   const html = fs.readFileSync(new URL('../fish.html', import.meta.url), 'utf8');
   assert.ok(html.includes('<script src="/site-switcher.js" data-site="fish"></script>'));
-  for (const r of ['fishtrips', 'fishtasks', 'fishquicklinks', 'fishlures', 'fishlurephoto', 'fishphotos', 'fishcatches']) assert.ok(html.includes(`resource=${r}`) || html.includes(`resource: '${r}'`), r);
+  for (const r of ['fishtrips', 'fishtasks', 'fishquicklinks', 'fishlures', 'fishlurephoto', 'fishphotos', 'fishcatches', 'fishcodes']) assert.ok(html.includes(`resource=${r}`) || html.includes(`resource: '${r}'`), r);
   assert.ok(!/resource=(tasks|quicklinks)\b/.test(html) && !/resource: '(tasks|quicklinks)'/.test(html), 'must not touch myFAM\'s resources');
 });
 

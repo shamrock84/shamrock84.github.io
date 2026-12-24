@@ -148,7 +148,7 @@ import { fetchCalendar, monthWindow } from './_lib/calendarfeed.mjs';
 import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLinks, TASKS_KEY as VIKINGS_TASKS_KEY } from './vikings.js';
 import { TASKS_KEY as BANGERS_TASKS_KEY } from './bangers.js';
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
-import { catchesKey, validateCatchRequest, planCatches, tripsWithCatches, catchList, cleanPasscode } from './_lib/fishcatches.mjs';
+import { catchesKey, validateCatchRequest, planCatches, tripsWithCatches, catchList, cleanName, cleanPasscode, validateCodes, CODES_KEY } from './_lib/fishcatches.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
 import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
 import { loadShows, publicShows, SHOWS_LAST_KEY, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, restoreWatchedDropped, ignoreAnticipated, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
@@ -176,8 +176,9 @@ const FISH_TASKS_KEY = 'fish:tasks';
 const FISH_QUICKLINKS_KEY = 'fish:quicklinks';
 const FISH_TRIPS_KEY = 'fish:trips';
 // Fish the fishermen log themselves (`fishcatches`, api/_lib/fishcatches.mjs):
-// GET is public, POST takes the group's FISH_PASSCODE (a Vercel variable; refused
-// when unset, never open) or the login. The passcode opens nothing else.
+// GET is public, POST takes a fisherman's name and passcode, for that fisherman's
+// fish only, or the login. The passcodes themselves are `fishcodes`, login only
+// BOTH ways: its GET must never become public like the other fish reads.
 const FISH_CODE_MAX_FAILURES = 20; // per IP: the whole group may share one
 const FISH_CODE_WINDOW_SECONDS = 15 * 60;
 // The Equipment tab's favourite lures (api/_lib/fishlures.mjs): public GET, login-gated
@@ -324,38 +325,66 @@ function passcodeMatches(given, expected) {
   return !!cleanPasscode(given) && timingSafeEqual(digest(given), digest(expected));
 }
 
+// The passcodes card on myFish's Admin tab.
+async function handleFishCodes(req, res) {
+  if (!process.env.SESSION_SECRET || !bearerOk(req)) {
+    res.status(401).json({ error: 'Log in again — your session has expired or is invalid.' });
+    return;
+  }
+  const store = resolveStore(process.env);
+  if (!store) {
+    res.status(500).json({ error: 'No store is configured on this deployment (see resolveStore in api/plans.js).' });
+    return;
+  }
+  try {
+    if (req.method === 'POST') {
+      const { set, clear, error } = validateCodes(req.body);
+      if (error) { res.status(400).json({ error: `Nothing was saved — ${error}` }); return; }
+      await storeHashSetMany(store, CODES_KEY, set);
+      for (const name of clear) await storeHashDelete(store, CODES_KEY, name);
+    }
+    const [codes] = await storeHashGetAll(store, [CODES_KEY]);
+    res.status(200).json({ codes });
+  } catch (err) {
+    res.status(502).json({ error: `Couldn't ${req.method === 'POST' ? 'save' : 'read'} the passcodes: ${err.message}` });
+  }
+}
+
 // myFish's My Catch card. The POST answers per event (`rejected`), so one bad
 // fish never blocks a phone's queue; everything not listed there is stored.
 // An empty `events` just checks the passcode.
 async function handleFishCatches(req, res) {
   const body = req.body || {};
   const store = resolveStore(process.env);
-  if (req.method === 'POST' && !(process.env.SESSION_SECRET && bearerOk(req))) {
-    const expected = process.env.FISH_PASSCODE;
-    if (!cleanPasscode(expected)) { res.status(503).json({ error: 'FISH_PASSCODE is not set on this deployment.' }); return; }
-    const ipKey = `fish:codefail:${clientIp(req)}`;
-    if (store) {
-      const [fails] = await storeCounts(store, [ipKey]).catch(() => [0]);
-      if (fails >= FISH_CODE_MAX_FAILURES) { res.status(429).json({ error: 'Too many wrong passcodes. Try again in 15 minutes.' }); return; }
-    }
-    if (!passcodeMatches(body.code, expected)) {
-      if (store) await storeBump(store, [{ key: ipKey, ttlSeconds: FISH_CODE_WINDOW_SECONDS }]).catch(() => {});
-      res.status(401).json({ error: 'Wrong passcode.' });
-      return;
-    }
-  }
   if (!store) {
     res.status(500).json({ error: 'No store is configured on this deployment (see resolveStore in api/plans.js).' });
     return;
   }
   try {
+    let owner = null; // the login: anyone's fish
+    if (req.method === 'POST' && !(process.env.SESSION_SECRET && bearerOk(req))) {
+      owner = cleanName(body.name);
+      const ipKey = `fish:codefail:${clientIp(req)}`;
+      const [fails] = await storeCounts(store, [ipKey]);
+      if (fails >= FISH_CODE_MAX_FAILURES) { res.status(429).json({ error: 'Too many wrong passcodes. Try again in 15 minutes.' }); return; }
+      const [codes] = await storeHashGetAll(store, [CODES_KEY]);
+      const expected = owner && Object.hasOwn(codes, owner) ? codes[owner] : '';
+      if (!cleanPasscode(expected)) { res.status(401).json({ error: 'No passcode has been set for that name yet.' }); return; }
+      if (!passcodeMatches(body.code, expected)) {
+        await storeBump(store, [{ key: ipKey, ttlSeconds: FISH_CODE_WINDOW_SECONDS }]);
+        res.status(401).json({ error: 'Wrong passcode.' });
+        return;
+      }
+    }
     const problem = req.method === 'POST' ? validateCatchRequest(body) : null;
     if (problem) { res.status(400).json({ error: `Nothing was saved — ${problem}` }); return; }
-    const stored = await storeGet(store, FISH_TRIPS_KEY);
-    const trips = Array.isArray(stored) ? stored : SEED_TRIPS;
+    const log = await storeGet(store, FISH_TRIPS_KEY);
+    const trips = Array.isArray(log) ? log : SEED_TRIPS;
     let rejected = [];
     if (req.method === 'POST' && body.events.length) {
-      const plan = planCatches(trips.find((t) => t.id === body.trip), body.events);
+      const undoing = owner !== null && body.events.some((e) => e.void === true);
+      const [stored] = undoing ? await storeHashGetAll(store, [catchesKey(body.trip)]) : [{}];
+      const plan = planCatches(trips.find((t) => t.id === body.trip), body.events, { owner, stored });
       rejected = plan.rejected;
       await storeHashAddAll(store, catchesKey(body.trip), plan.adds, plan.voids);
     }
@@ -1239,6 +1268,10 @@ export default async function handler(req, res, fetchFn = fetch) {
   }
   if (Object.hasOwn(HARDCOVER_RESOURCES, resource)) {
     await handleBookUpdate(req, res, fetchFn, resource);
+    return;
+  }
+  if (resource === 'fishcodes') {
+    await handleFishCodes(req, res);
     return;
   }
   if (resource === 'fishcatches') {
