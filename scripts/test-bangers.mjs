@@ -499,6 +499,13 @@ check('Banger of the Decade is left out of the artist counts', () => {
   if (decade) assert.deepEqual(artistCounts([decade]), []);
   assert.deepEqual(artistCounts([{ id: 'ymwh7kzs8yi5pnu', label: 'x', nominees: [nominee()] }]), []);
 });
+const yearSource = page.slice(page.indexOf('function nomsByYear'), page.indexOf('function participationCard'));
+const nomsByYear = new Function(`${yearSource}\nreturn nomsByYear;`)();
+check('nominations per year run oldest first, and only real years count', () => {
+  const year = (label, n) => ({ label, nominees: Array(n).fill(nominee()) });
+  assert.deepEqual(nomsByYear([year('Banger of the Decade', 10), year('2027', 0), year('2021', 8), year('2020 (Fall)', 2), year('2020 (Spring & Summer)', 4), year('Grandfathered', 4)]),
+    [{ name: '2020', count: 6 }, { name: '2021', count: 8 }]);
+});
 check('artists are counted across years and sorted by either count', () => {
   const rows = artistCounts([
     { label: '2', nominees: [nominee({ artist: 'Nelly & Hardy', winner: false }), nominee({ artist: 'NELLY', winner: false }), nominee({ artist: 'Kenny Chesney' })] },

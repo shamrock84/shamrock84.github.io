@@ -376,6 +376,9 @@
 		.artist-key span::before { content: ''; display: inline-block; width: 0.7rem; height: 0.7rem; margin-right: 0.35rem; border-radius: 2px; background: var(--accent); vertical-align: -1px; }
 		.artist-key span.won::before { background: var(--gold); }
 		.artist-more { font: inherit; font-size: 0.82rem; color: var(--accent); background: none; border: 0; padding: 0.6rem 0 0.2rem; cursor: pointer; }
+		/* Participation: the same columns, narrow enough for ten years on a phone. */
+		.wins-chart.by-year { gap: 0.35rem; }
+		.wins-chart.by-year .wins-col { flex-basis: 1.8rem; }
 		.nom-link { flex: 2 1 12rem; }
 		.nom-field .task-input { width: 100%; }
 		.nom-win {
@@ -869,7 +872,7 @@
 			return card;
 		}
 
-		const statsView = () => [winsCard(), artistsCard()];
+		const statsView = () => [winsCard(), artistsCard(), participationCard()];
 
 		function winsCard() {
 			const card = el('div', { class: 'card' });
@@ -881,18 +884,45 @@
 				card.appendChild(el('div', { class: 'task-empty', text: 'No winners yet.' }));
 				return card;
 			}
-			const top = rows[0].wins;
-			const chart = el('div', { class: 'wins-chart', role: 'img', 'aria-label': `Wins per person: ${rows.map((r) => `${r.name} ${r.wins}`).join(', ')}` });
+			card.appendChild(columnChart('Wins per person', rows.map((r) => ({ name: r.name, count: r.wins }))));
+			return card;
+		}
+
+		// One column per row, in the order given, scaled to the largest.
+		function columnChart(label, rows, cls = '') {
+			const top = Math.max(...rows.map((r) => r.count));
+			const chart = el('div', { class: `wins-chart${cls ? ' ' + cls : ''}`, role: 'img', 'aria-label': `${label}: ${rows.map((r) => `${r.name} ${r.count}`).join(', ')}` });
 			for (const r of rows) {
 				const bar = el('div', { class: 'wins-bar' });
-				bar.style.height = `${(r.wins / top) * 100}%`;
+				bar.style.height = `${(r.count / top) * 100}%`;
 				chart.appendChild(el('div', { class: 'wins-col' }, [
-					el('div', { class: 'wins-count', text: String(r.wins) }),
+					el('div', { class: 'wins-count', text: String(r.count) }),
 					el('div', { class: 'wins-track' }, [bar]),
 					el('div', { class: 'wins-name', text: r.name }),
 				]));
 			}
-			card.appendChild(chart);
+			return chart;
+		}
+
+		// Nominations per calendar year, oldest first. Only a label that starts with
+		// a year counts ("2020 (Spring & Summer)" is 2020), which leaves out
+		// Grandfathered and Banger of the Decade; two ballots in one year add up.
+		function nomsByYear(list) {
+			const counts = new Map();
+			for (const y of list) {
+				const m = /^\s*(\d{4})\b/.exec(y.label);
+				if (m && y.nominees.length) counts.set(m[1], (counts.get(m[1]) || 0) + y.nominees.length);
+			}
+			return [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => a.name - b.name);
+		}
+
+		function participationCard() {
+			const card = el('div', { class: 'card' });
+			const head = el('h2', { class: 'card-heading', text: 'Participation' });
+			card.appendChild(head);
+			makeCollapsible(card, head, 'stats-participation');
+			const rows = nomsByYear(shownYears());
+			card.appendChild(rows.length ? columnChart('Nominations per year', rows, 'by-year') : el('div', { class: 'task-empty', text: 'No nominees yet.' }));
 			return card;
 		}
 
