@@ -291,6 +291,30 @@
 		.fish-chip { display: inline-block; margin-left: 0.4rem; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--gold-chip-bg); color: var(--gold-chip-text); font-size: 0.7rem; font-weight: 700; vertical-align: middle; }
 		.fish-where { color: var(--muted); font-weight: 400; }
 		.fish-note { color: var(--muted); font-size: 0.8rem; margin: 0.6rem 0 0; }
+		/* My Catch: the buttons are big because they are pressed with cold thumbs, and
+		   touch-action stops a quick second tap from zooming the page instead of counting. */
+		.catch-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; }
+		.catch-form .ql-field { flex: 1 1 9rem; }
+		.catch-form .task-input { width: 100%; }
+		.catch-who { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; margin-bottom: 0.6rem; font-size: 0.9rem; }
+		.catch-days { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.6rem; }
+		.catch-day { touch-action: manipulation; border: 1px solid var(--border); background: var(--bg); color: var(--muted); padding: 0.45rem 0.9rem; border-radius: 999px; font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; }
+		.catch-day[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--chip-bg); }
+		.catch-day:disabled { opacity: 0.5; cursor: default; }
+		.catch-tally { text-align: center; font-size: 1rem; margin: 0.4rem 0 0.7rem; }
+		.catch-tally b { display: block; font-size: 3rem; line-height: 1.1; color: var(--accent); font-variant-numeric: tabular-nums; }
+		.catch-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+		.catch-btn { touch-action: manipulation; user-select: none; -webkit-user-select: none; min-height: 6rem; border-radius: 12px; border: 2px solid var(--accent); background: var(--card-bg); color: var(--accent); font: inherit; font-size: 1.25rem; font-weight: 700; cursor: pointer; }
+		.catch-btn small { display: block; margin-top: 0.15rem; font-size: 0.75rem; font-weight: 400; }
+		.catch-btn.catch-keep { background: var(--accent); color: var(--on-accent); }
+		.catch-btn:active { transform: scale(0.97); }
+		.catch-btn:disabled { opacity: 0.4; cursor: default; transform: none; }
+		.catch-btn:focus-visible, .catch-day:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		.catch-undo { margin: 0.6rem 0; min-height: 2.6rem; width: 100%; touch-action: manipulation; }
+		.catch-warn { margin: 0 0 0.6rem; padding: 0.4rem 0.6rem; border-radius: 6px; background: var(--gold-chip-bg); color: var(--gold-chip-text); font-size: 0.85rem; }
+		.catch-error { margin: 0.6rem 0 0; color: var(--ir-text); font-size: 0.85rem; }
+		.species-check { margin-top: 0.4rem; font-size: 0.8rem; color: var(--muted); }
+		.species-check.off { color: var(--ir-text); }
 		/* Trips editor */
 		.trip-edit { border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 8px; background: var(--bg); padding: 0.4rem 0.7rem; margin-bottom: 0.6rem; }
 		.trip-edit > summary { cursor: pointer; font-weight: 700; padding: 0.2rem 0; }
@@ -393,6 +417,79 @@
 		<div class="status-bar"><div class="status" id="status" role="status" aria-live="polite"></div></div>
 	</main>
 
+	<script id="fish-logic">
+		// The counting behind My Catch, with no DOM or storage in it, so
+		// test-fish-catches.mjs can run it. A fish is one event with an id made on
+		// the phone (why: api/_lib/fishcatches.mjs); the server's list and this
+		// phone's unsent queue are joined BY ID, so a fish that is in both (sent, but
+		// the answer never came back) counts once.
+		const FishLogic = (() => {
+			const DAY_MS = 86400000;
+			const SHOW_BEFORE_DAYS = 7; // time to set phones up while there is a signal
+			const SHOW_AFTER_DAYS = 7;
+			const utc = (ymd) => Date.parse(`${ymd}T00:00:00Z`);
+			const key = (name) => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+			// 0 on the trip's first day, negative before it. Both are plain calendar
+			// days, so the clock's timezone can't shift it.
+			const dayIndex = (t, today) => Math.round((utc(today) - utc(t.date)) / DAY_MS);
+			// The trip My Catch is for: the dated one nearest its fishing days.
+			function catchTrip(trips, today) {
+				const open = (trips || []).filter((t) => {
+					if (!t.date) return false;
+					const i = dayIndex(t, today);
+					return i >= -SHOW_BEFORE_DAYS && i < t.days.length + SHOW_AFTER_DAYS;
+				});
+				const away = (t) => { const i = dayIndex(t, today); return i < 0 ? -i : Math.max(0, i - t.days.length + 1); };
+				return open.sort((a, b) => away(a) - away(b))[0] || null;
+			}
+			// A trip's fish with this phone's queue applied, oldest first.
+			function joined(serverList, pending, tripId) {
+				const byId = new Map((serverList || []).map((e) => [e.id, e]));
+				const mine = pending.filter((e) => e.trip === tripId);
+				for (const e of mine) if (!e.void && !byId.has(e.id)) byId.set(e.id, e);
+				for (const e of mine) if (e.void) byId.delete(e.id);
+				return [...byId.values()].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
+			}
+			// Someone's live count for a day; null (not 0) when they logged nothing.
+			function liveCell(events, name, day) {
+				const own = events.filter((e) => e.day === day && key(e.name) === key(name));
+				return own.length ? { caught: own.length, kept: own.filter((e) => e.kept).length } : { caught: null, kept: null };
+			}
+			// What a cell shows: a count typed in the Trips card wins, a blank takes the
+			// live one. With only one of the two typed, the live other is held to
+			// kept <= caught.
+			function mergeCell(d, live) {
+				const typedC = d.caught != null, typedK = d.kept != null;
+				let caught = typedC ? d.caught : live.caught;
+				let kept = typedK ? d.kept : live.kept;
+				if (caught != null && kept != null && kept > caught) { if (typedC) kept = caught; else caught = kept; }
+				return { caught, kept };
+			}
+			const isFinal = (d) => d.caught != null || d.kept != null;
+			function mergeLive(t, events) {
+				if (!events.length) return t;
+				return { ...t, anglers: t.anglers.map((a) => ({ ...a, days: a.days.map((d, j) => mergeCell(d, liveCell(events, a.name, j))) })) };
+			}
+			// "Species add up to 12 of 18 kept" for one day, or null with nothing to compare.
+			function speciesCheck(t, j) {
+				const counts = (t.days[j].species || []).map((s) => s.count).filter((c) => c != null);
+				const kept = t.anglers.map((a) => a.days[j].kept).filter((c) => c != null);
+				if (!counts.length || !kept.length) return null;
+				const add = (l) => l.reduce((a, v) => a + v, 0);
+				return { species: add(counts), kept: add(kept), ok: add(counts) === add(kept) };
+			}
+			// The queue once the server has answered: what was sent leaves it, unless
+			// refused. Anything tapped meanwhile was not in `sent` and stays.
+			const opKey = (e) => `${e.void ? 'x' : '+'}${e.id}`;
+			function settle(pending, sent, rejected) {
+				const refused = new Set(rejected.map(opKey));
+				const done = new Set(sent.map(opKey).filter((k) => !refused.has(k)));
+				return pending.filter((e) => !done.has(opKey(e)));
+			}
+			return { key, dayIndex, catchTrip, joined, liveCell, mergeCell, mergeLive, isFinal, speciesCheck, settle };
+		})();
+	</script>
 	<script>
 		// melbostads.com/fish — myFish, the Melbostad ice-fishing page. Tabs:
 		// Ice Fishing (everyone: all-time stats and one card per trip), Photos (its own
@@ -406,7 +503,8 @@
 		// Everything is stored in the Upstash store behind api/fam.js, not in the
 		// repo: `?resource=fishtrips` (public GET, login-gated POST, answers with the
 		// seed trips from api/_lib/fishtrips.mjs until the first Save),
-		// `fishlures` (same rules), `fishquicklinks` (public GET) and `fishtasks` (login-gated both ways).
+		// `fishcatches` (public GET; POST takes a fisherman's own passcode or the login:
+		// the fish they log on My Catch), `fishcodes` (those passcodes, login-gated both ways), `fishlures` (same rules as the trips), `fishquicklinks` (public GET) and `fishtasks` (login-gated both ways).
 		// fam.js hosts them because the Hobby cap of 12 functions is spent. The
 		// Quick Links and Tasks code below is copied from index.html, so a fix to
 		// one belongs in both.
@@ -1135,6 +1233,7 @@
 		let tripsState = 'loading'; // loading | ready | error
 		let tripsError = '';
 		let tripsSeeded = false;
+		let tripsStale = false; // read from this phone's copy, for lack of signal: never edited from
 
 		const sumOf = (list) => (list.every((v) => v == null) ? null : list.reduce((a, v) => a + (v ?? 0), 0));
 		const fmt = (v) => (v == null ? '–' : String(v));
@@ -1239,8 +1338,9 @@
 		function renderFishCount() {
 			const node = document.getElementById('fish-count');
 			if (!node) return;
-			const s = trips && tripsState === 'ready' ? allTimeStats(trips) : null;
-			const years = s ? trips.filter((t) => !isUpcoming(t)).map((t) => t.year).filter(Boolean) : [];
+			const list = trips && tripsState === 'ready' ? shownTrips() : null;
+			const s = list ? allTimeStats(list) : null;
+			const years = s ? list.filter((t) => !isUpcoming(t)).map((t) => t.year).filter(Boolean) : [];
 			const ok = !!(s && s.trips && s.caught && years.length);
 			node.classList.toggle('hidden', !ok);
 			if (!ok) return;
@@ -1410,7 +1510,7 @@
 			const card = el('div', { class: 'card' }, [head]);
 			makeCollapsible(card, head, `trip:${t.id}`);
 			if (upcoming) {
-				card.appendChild(el('div', { class: 'task-empty', text: t.anglers.length ? `Fishing: ${t.anglers.map((a) => a.name).join(', ')}. Counts will show up here after the trip.` : 'Counts will show up here after the trip.' }));
+				card.appendChild(el('div', { class: 'task-empty', text: t.anglers.length ? `Fishing: ${t.anglers.map((a) => a.name).join(', ')}. Counts will show up here once the fishing starts.` : 'Counts will show up here once the fishing starts.' }));
 				return card;
 			}
 			if (hasCounts(t)) appendCountsTable(card, t);
@@ -1442,24 +1542,379 @@
 				return [el('div', { class: 'card' }, [el('div', { class: 'message error', text: `Couldn’t load the trips (${tripsError}).` }), retry])];
 			}
 			if (!trips.length) return [el('div', { class: 'card' }, [el('div', { class: 'message', text: 'No trips yet.' })])];
-			return [buildStatsCard(trips), ...trips.map(buildTripCard)];
+			return [buildCatchCard(), ...tripCards()].filter(Boolean);
 		}
+		function tripCards() {
+			const list = shownTrips();
+			return [buildStatsCard(list), ...list.map(buildTripCard)];
+		}
+
+		// ---- My Catch ----------------------------------------------------------
+		// Each fisherman logs their own fish, one tap a fish, from a week before the
+		// trip's first day (setting up) to a week after its last (late entries). First
+		// fish, biggest fish and species stay in the Trips card, behind the login.
+		//
+		// Built for no signal: a tap goes into a queue in localStorage and shows at
+		// once; syncCatches sends the queue whenever it can, and only the server's
+		// answer takes a fish out of it. The page itself survives a reload offline
+		// through fish-sw.js, and the trips and fish last seen come from CACHE_KEY.
+		const CATCH_ME_KEY = 'fishCatchMe';
+		const CATCH_CODES_KEY = 'fishCatchCodes'; // { name: passcode } for everyone set up on this phone
+		const CATCH_QUEUE_KEY = 'fishCatchQueue';
+		const CATCH_CACHE_KEY = 'fishCatchCache';
+		const CATCH_POLL_MS = 30000;
+		const CATCH_BATCH = 100; // MAX_EVENTS in api/_lib/fishcatches.mjs
+		let catches = {}; // tripId -> the server's fish, as last read
+		let catchSyncedAt = 0;
+		let catchError = '';
+		let catchRejected = [];
+		let catchBusy = false;
+		let catchAgain = false;
+		let catchDayPick = null; // { day, on }: a day chosen by hand, good until the date changes
+		let catchUi = null;
+
+		// localStorage with a copy in memory, for a browser that blocks it.
+		const catchMemory = {};
+		function readKept(key) {
+			try { const v = localStorage.getItem(key); if (v !== null) return v; } catch (e) { /* memory */ }
+			return catchMemory[key] ?? null;
+		}
+		function writeKept(key, value) {
+			delete catchMemory[key];
+			try {
+				if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, value);
+			} catch (e) { catchMemory[key] = value; }
+		}
+		// Read afresh every time: another tab may have added to it or sent it.
+		function readQueue() {
+			try { const q = JSON.parse(readKept(CATCH_QUEUE_KEY)); return Array.isArray(q) ? q : []; } catch (e) { return []; }
+		}
+		const writeQueue = (q) => writeKept(CATCH_QUEUE_KEY, q.length ? JSON.stringify(q) : null);
+		const newCatchId = () => `c${Date.now().toString(36)}${Array.from({ length: 8 }, () => Math.floor(Math.random() * 36).toString(36)).join('')}`;
+
+		const liveEvents = (tripId) => FishLogic.joined(catches[tripId], readQueue(), tripId);
+		const shownTrips = () => (trips || []).map((t) => FishLogic.mergeLive(t, liveEvents(t.id)));
+		function readCodes() {
+			try { return JSON.parse(readKept(CATCH_CODES_KEY)) || {}; } catch (e) { return {}; }
+		}
+		function keepCode(name, code) {
+			const codes = readCodes();
+			if (code) codes[FishLogic.key(name)] = code; else delete codes[FishLogic.key(name)];
+			writeKept(CATCH_CODES_KEY, Object.keys(codes).length ? JSON.stringify(codes) : null);
+		}
+		// The login may log for anyone; otherwise it takes that fisherman's passcode.
+		const canLogAs = (name) => isLoggedIn() || !!readCodes()[FishLogic.key(name)];
+		const clockText = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+		// Sends the queue and takes in everyone else's fish; with nothing to send it
+		// is just the read. One at a time: a tap during a sync runs it once more.
+		// Resolves when the run in progress is over, to whether it got through.
+		let catchRun = null;
+		function syncCatches() {
+			if (catchBusy) { catchAgain = true; return catchRun; }
+			catchBusy = true;
+			catchRun = runCatchSync();
+			return catchRun;
+		}
+		async function runCatchSync() {
+			// Refused entries go again only when nothing else is waiting, so they can't
+			// hold up the rest.
+			const isRefused = (e) => catchRejected.some((r) => r.id === e.id && !!r.void === !!e.void);
+			const waiting = readQueue().filter((e) => canLogAs(e.name));
+			const fresh = waiting.filter((e) => !isRefused(e));
+			const queue = fresh.length ? fresh : waiting;
+			const tripId = queue.length ? queue[0].trip : null;
+			// One fisherman at a time: a passcode covers only its owner's fish.
+			const name = queue.length ? queue[0].name : null;
+			const sent = queue.filter((e) => e.trip === tripId && sameName(e.name, name)).slice(0, CATCH_BATCH);
+			let ok = false;
+			try {
+				const headers = {};
+				if (sent.length) headers['Content-Type'] = 'application/json';
+				if (sent.length && authToken) headers.Authorization = `Bearer ${authToken}`;
+				const init = { cache: 'no-store', headers, signal: AbortSignal.timeout(20000) };
+				if (sent.length) Object.assign(init, { method: 'POST', body: JSON.stringify({ resource: 'fishcatches', trip: tripId, name, code: readCodes()[FishLogic.key(name)] || '', events: sent.map(({ trip, ...e }) => e) }) });
+				const res = await fetch(sent.length ? API_URL : `${API_URL}?resource=fishcatches`, init);
+				const body = await res.json().catch(() => ({}));
+				if (res.status === 401) {
+					// Ask again; the queue stays and goes out with the right passcode.
+					if (name) keepCode(name, null);
+					if (authToken) expireSession();
+					catchError = `${name}’s passcode wasn’t accepted. Enter it again; the fish are still saved on this phone.`;
+				} else if (!res.ok) {
+					catchError = body.error || `HTTP ${res.status}`;
+				} else {
+					if (sent.length) {
+						writeQueue(FishLogic.settle(readQueue(), sent, body.rejected || []));
+						catchRejected = [...(fresh.length ? catchRejected : []), ...(body.rejected || [])];
+					}
+					takeCatches(body);
+					catchError = '';
+					ok = true;
+				}
+			} catch (err) {
+				catchError = 'No signal right now.';
+			}
+			catchBusy = false;
+			const more = ok && readQueue().some((e) => canLogAs(e.name) && !isRefused(e));
+			refreshFishing();
+			if (catchAgain || more) { catchAgain = false; if (ok) syncCatches(); }
+			return ok;
+		}
+		function takeCatches(body) {
+			if (!body.catches || !Array.isArray(body.trips)) return;
+			catches = body.catches;
+			catchSyncedAt = Date.now();
+			// Not on the Admin tab: the Trips editor compares its draft with `trips`.
+			if (tab !== 'admin' && tripsState === 'ready') { trips = body.trips; tripsStale = false; }
+			writeKept(CATCH_CACHE_KEY, JSON.stringify({ trips: body.trips, catches, at: catchSyncedAt }));
+		}
+		function readCatchCache() {
+			try { const c = JSON.parse(readKept(CATCH_CACHE_KEY)); return c && Array.isArray(c.trips) && c.catches ? c : null; } catch (e) { return null; }
+		}
+
+		// Redraws what a new fish changes. The My Catch card updates in place, never
+		// rebuilt: replacing a button between a thumb landing and lifting loses the
+		// tap. The other cards are rebuilt only when a number moved, so a poll doesn't
+		// reset a sorted table.
+		let fishDrawn = '';
+		function refreshFishing() {
+			renderFishCount();
+			if (tripsState !== 'ready') return;
+			if (tab === 'admin') {
+				// Live counts are hints in the editor; an edit in progress is left alone.
+				if (tripsCardEl && tripsCardEl.isConnected && tripsDraft && !tripsDirtyDraft()) refreshTripsCard();
+				return;
+			}
+			if (tab !== 'fishing') return;
+			if (!!catchUi !== !!FishLogic.catchTrip(trips, localToday())) { renderAll(); return; }
+			if (catchUi) catchUi.update();
+			const now = JSON.stringify(shownTrips());
+			if (now === fishDrawn) return;
+			fishDrawn = now;
+			const view = document.getElementById('view');
+			const keep = catchUi && catchUi.card;
+			for (const node of [...view.children]) if (node !== keep) node.remove();
+			tripCards().forEach((c) => view.appendChild(c));
+		}
+
+		function buildCatchCard() {
+			catchUi = null;
+			fishDrawn = JSON.stringify(shownTrips());
+			if (!FishLogic.catchTrip(trips, localToday())) return null;
+			const head = el('h2', { class: 'card-heading', text: 'My Catch' });
+			const body = el('div');
+			const card = el('div', { class: 'card' }, [head, body]);
+			makeCollapsible(card, head, 'myCatch');
+			let shown = null; // { mode, tripId, update }
+			const current = () => FishLogic.catchTrip(trips, localToday());
+			const me = () => {
+				const t = current();
+				const name = readKept(CATCH_ME_KEY);
+				const a = t && name && t.anglers.find((x) => sameName(x.name, name));
+				return a ? a.name : null;
+			};
+			function update() {
+				const t = current();
+				if (!t) return;
+				const mode = me() && canLogAs(me()) ? 'log' : 'setup';
+				const shape = `${mode}:${t.id}:${t.days.length}:${t.anglers.map((a) => a.name).join('|')}`;
+				if (!shown || shown.shape !== shape) {
+					body.textContent = '';
+					shown = { shape, update: (mode === 'log' ? buildLogging : buildSetup)(body, current, me) };
+				}
+				shown.update();
+			}
+			catchUi = { card, update };
+			update();
+			return card;
+		}
+
+		// Who are you, and your passcode: once per phone, or once per person on a shared
+		// one (a name already set up here isn't asked again). Saved even when it can't be
+		// checked for lack of signal; a wrong one is asked for again at the first sync.
+		function buildSetup(body, current, me) {
+			const t = current();
+			const who = el('select', { class: 'task-input', 'aria-label': 'Your name' }, [el('option', { value: '', text: 'Choose…' }), ...t.anglers.map((a) => el('option', { value: a.name, text: a.name }))]);
+			who.value = me() || '';
+			const code = el('input', { type: 'text', class: 'task-input', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', 'aria-label': 'Your passcode' });
+			const go = el('button', { type: 'submit', class: 'task-add-btn', text: 'Start' });
+			const msg = el('div', { class: 'catch-error', role: 'alert' });
+			const needCode = () => !who.value || !canLogAs(who.value);
+			const codeField = labelled('Your passcode', code);
+			const form = el('form', { class: 'catch-form' }, [labelled('Who are you?', who), codeField, go]);
+			const showCode = () => codeField.classList.toggle('hidden', !needCode());
+			who.addEventListener('change', () => { code.value = ''; msg.textContent = ''; showCode(); });
+			showCode();
+			form.addEventListener('submit', async (e) => {
+				e.preventDefault();
+				if (!who.value) { msg.textContent = 'Choose your name first.'; return; }
+				if (needCode() && !code.value.trim()) { msg.textContent = 'Enter your passcode.'; return; }
+				const name = who.value;
+				if (needCode()) {
+					go.disabled = true;
+					msg.textContent = '';
+					try {
+						const res = await fetch(API_URL, {
+							method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15000),
+							body: JSON.stringify({ resource: 'fishcatches', trip: current().id, name, code: code.value, events: [] }),
+						});
+						if (!res.ok) {
+							const b = await res.json().catch(() => ({}));
+							msg.textContent = b.error || `HTTP ${res.status}`;
+							go.disabled = false;
+							return;
+						}
+					} catch (err) { /* no signal: take it, the first sync checks it */ }
+					keepCode(name, code.value.trim());
+				}
+				writeKept(CATCH_ME_KEY, name);
+				catchError = '';
+				if (catchUi) catchUi.update();
+				syncCatches();
+			});
+			body.append(form, msg, el('div', { class: 'fish-note', text: 'Asked once on this phone. Do it before you lose signal, and use this same page or icon on the ice.' }));
+			return () => {
+				if (catchError && !msg.textContent && readQueue().length) msg.textContent = catchError;
+			};
+		}
+
+		function buildLogging(body, current, me) {
+			const nameEl = el('b');
+			const change = el('button', { type: 'button', class: 'login-toggle', text: 'Not you?' });
+			change.addEventListener('click', () => { writeKept(CATCH_ME_KEY, null); catchUi.update(); });
+			const days = el('div', { class: 'catch-days', role: 'group', 'aria-label': 'Day' });
+			const warn = el('div', { class: 'catch-warn' });
+			const big = el('b');
+			const tallyText = document.createTextNode('');
+			const tally = el('div', { class: 'catch-tally', 'aria-live': 'polite' }, [big, tallyText]);
+			const button = (label, sub, cls, kept) => {
+				const b = el('button', { type: 'button', class: `catch-btn ${cls}` }, [document.createTextNode(label), el('small', { text: sub })]);
+				b.addEventListener('click', () => log(kept));
+				return b;
+			};
+			const back = button('Threw it back', '+1 caught', '', false);
+			const keep = button('Kept it', '+1 caught, +1 kept', 'catch-keep', true);
+			const undo = el('button', { type: 'button', class: 'task-add-btn catch-undo' });
+			const board = el('table', { class: 'fish-table' });
+			const sync = el('div', { class: 'fish-note', role: 'status' });
+			const errorEl = el('div', { class: 'catch-error' });
+			const drop = el('button', { type: 'button', class: 'task-add-btn', text: 'Discard them' });
+
+			const t0 = current();
+			const dayBtns = t0.days.map((_, j) => {
+				const b = el('button', { type: 'button', class: 'catch-day' });
+				b.addEventListener('click', () => { catchDayPick = { day: j, on: localToday() }; update(); });
+				return b;
+			});
+			days.append(...dayBtns);
+			body.append(el('div', { class: 'catch-who' }, [el('span', {}, [document.createTextNode('Fishing as '), nameEl]), change]), days, warn, tally, el('div', { class: 'catch-btns' }, [back, keep]), undo, el('div', { class: 'fish-scroll' }, [board]), sync, errorEl, drop);
+
+			const todayIndex = () => FishLogic.dayIndex(current(), localToday());
+			const day = () => (catchDayPick && catchDayPick.on === localToday() ? catchDayPick.day : Math.min(Math.max(todayIndex(), 0), current().days.length - 1));
+			const lastMine = () => liveEvents(current().id).filter((e) => e.day === day() && sameName(e.name, me())).pop();
+			function push(e) {
+				writeQueue([...readQueue(), { ...e, trip: current().id }]);
+				refreshFishing();
+				syncCatches();
+			}
+			function log(kept) { push({ id: newCatchId(), name: me(), day: day(), kept, at: Date.now() }); }
+			undo.addEventListener('click', () => { const e = lastMine(); if (e) push({ id: e.id, name: me(), void: true }); });
+			drop.addEventListener('click', () => {
+				if (!confirm('Discard the entries that couldn’t be saved? They are not counted anywhere else.')) return;
+				writeQueue(FishLogic.settle(readQueue(), catchRejected, []));
+				catchRejected = [];
+				refreshFishing();
+			});
+
+			function update() {
+				const t = current();
+				const j = day();
+				const today = todayIndex();
+				const name = me();
+				nameEl.textContent = name;
+				const label = (k) => new Date(Date.parse(`${t.date}T00:00:00Z`) + k * 86400000).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+				dayBtns.forEach((b, k) => {
+					b.textContent = `Day ${k + 1} · ${label(k)}`;
+					b.setAttribute('aria-pressed', String(k === j));
+					b.disabled = k > today;
+				});
+				const typed = t.anglers.find((a) => sameName(a.name, name)).days[j];
+				const final = FishLogic.isFinal(typed);
+				const notYet = j > today;
+				const wrongDay = !notYet && today < t.days.length && j !== today;
+				warn.textContent = final ? `Day ${j + 1}’s count for ${name} is final. Ask whoever runs the site to change it.`
+					: notYet ? `You’re all set. The buttons start working on ${label(j)}.`
+					: wrongDay ? `You’re adding to Day ${j + 1}, not today.` : '';
+				warn.classList.toggle('hidden', !warn.textContent);
+				back.disabled = keep.disabled = final || notYet;
+
+				const events = liveEvents(t.id);
+				const shown = FishLogic.mergeLive(t, events);
+				const mine = shown.anglers.find((a) => sameName(a.name, name)).days[j];
+				big.textContent = String(mine.caught ?? 0);
+				tallyText.data = `caught on day ${j + 1} · ${mine.kept ?? 0} kept`;
+				const last = lastMine();
+				undo.disabled = !last || final;
+				undo.textContent = last ? `Undo last: ${last.kept ? 'kept' : 'threw back'}, ${clockText(last.at)}` : 'Nothing to undo';
+
+				const rows = tripTotals(shown).anglers.map((a) => ({ ...a, day: a.days[j] })).sort((a, b) => (b.day.caught ?? 0) - (a.day.caught ?? 0) || (b.caught ?? 0) - (a.caught ?? 0));
+				board.replaceChildren(
+					el('thead', {}, [el('tr', {}, ['Leaderboard', `Day ${j + 1}`, 'Kept', 'Trip', 'Kept'].map((text) => el('th', { text })))]),
+					el('tbody', {}, rows.map((a) => el('tr', {}, [el('td', { text: a.name }), el('td', { class: 'fish-total', text: fmt(a.day.caught) }), el('td', { text: fmt(a.day.kept) }), el('td', { class: 'fish-total', text: fmt(a.caught) }), el('td', { text: fmt(a.kept) })]))),
+				);
+
+				const waiting = readQueue().length;
+				sync.textContent = [
+					waiting ? `${waiting} ${waiting === 1 ? 'entry' : 'entries'} saved on this phone, waiting to send.` : '',
+					catchSyncedAt ? `Everyone’s counts as of ${clockText(catchSyncedAt)}.` : '',
+				].filter(Boolean).join(' ');
+				errorEl.textContent = catchRejected.length ? `${catchRejected.length} not accepted: ${catchRejected[0].error}` : catchError;
+				drop.classList.toggle('hidden', !catchRejected.length);
+			}
+			return update;
+		}
+
+		// While the Ice Fishing tab is on screen around a trip, or fish are waiting to
+		// go out from any tab.
+		setInterval(() => {
+			if (document.visibilityState !== 'visible' || tripsState !== 'ready') return;
+			if (readQueue().length || (tab === 'fishing' && FishLogic.catchTrip(trips, localToday()))) syncCatches();
+		}, CATCH_POLL_MS);
+		const syncIfVisible = () => { if (document.visibilityState === 'visible' && tripsState === 'ready') syncCatches(); };
+		window.addEventListener('online', syncIfVisible);
+		document.addEventListener('visibilitychange', syncIfVisible);
+		// Keeps the page itself on the phone, so it reopens with no signal.
+		if ('serviceWorker' in navigator) navigator.serviceWorker.register('/fish-sw.js', { scope: '/fish' }).catch(() => { /* needs a signal to reopen, as before */ });
 
 		async function loadTrips() {
 			tripsState = 'loading';
 			try {
-				const res = await fetch(`${API_URL}?resource=fishtrips`, { cache: 'no-store' });
+				const res = await fetch(`${API_URL}?resource=fishtrips`, { cache: 'no-store', signal: AbortSignal.timeout(12000) });
 				const body = await res.json().catch(() => ({}));
 				if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
 				if (!Array.isArray(body.trips)) throw new Error('unexpected response');
 				trips = body.trips;
 				tripsSeeded = !!body.seeded;
+				tripsStale = false;
 				tripsState = 'ready';
 			} catch (err) {
-				tripsState = 'error';
-				tripsError = err.message;
+				// No signal: carry on from what this phone last saw, so fish can be
+				// logged. Not on the Admin tab, whose Save would write the old copy back.
+				const kept = tab === 'admin' ? null : readCatchCache();
+				if (kept) {
+					trips = kept.trips;
+					tripsStale = true;
+					tripsState = 'ready';
+					catches = kept.catches;
+					catchSyncedAt = kept.at;
+				} else {
+					tripsState = 'error';
+					tripsError = err.message;
+				}
 			}
 			renderFishCount();
+			if (tripsState === 'ready') syncCatches();
 			if (tab === 'fishing') renderAll();
 			else if (tab === 'admin' && tripsCardEl && tripsCardEl.isConnected && !tripsDraft) {
 				// The Admin tab opened before the read finished: swap the placeholder
@@ -1482,6 +1937,10 @@
 		const tripOpen = {};
 		const copyTrips = (list) => JSON.parse(JSON.stringify(list));
 		const tripsDirty = () => JSON.stringify(tripsDraft) !== JSON.stringify(trips);
+		// Whether anything was really edited: opening the editor gives a day without
+		// species an empty list, which alone makes tripsDirty true.
+		const editorShape = (list) => JSON.stringify(list, (k, v) => (k === 'species' && Array.isArray(v) && !v.length ? undefined : v));
+		const tripsDirtyDraft = () => editorShape(tripsDraft) !== editorShape(trips);
 		const newTripId = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 
 		function refreshTripsCard() {
@@ -1555,6 +2014,7 @@
 			});
 			details.appendChild(el('div', { class: 'trip-fields' }, [labelled('Year', yearInput), labelled('Date (first day)', dateInput), labelled('Location', textField(t, 'location', 'e.g. River Bend', 'Location'))]));
 
+			const liveFish = liveEvents(t.id);
 			details.appendChild(el('div', { class: 'trip-sub', text: 'Fish caught and kept' }));
 			const grid = el('table', { class: 'trip-grid' });
 			const headRow = el('tr', {}, [el('th', { text: 'Fisherman' })]);
@@ -1565,14 +2025,37 @@
 			t.anglers.forEach((a, k) => {
 				const row = el('tr', {}, [el('td', {}, [(() => { const n = textField(a, 'name', 'Name', 'Fisherman', '30'); n.classList.add('trip-name'); return n; })()])]);
 				a.days.forEach((d, j) => {
-					row.appendChild(el('td', {}, [countInput(d, 'caught', { label: `${a.name || 'Fisherman'} day ${j + 1} caught` })]));
-					row.appendChild(el('td', {}, [countInput(d, 'kept', { label: `${a.name || 'Fisherman'} day ${j + 1} kept` })]));
+					// What was logged on My Catch shows greyed in a blank box; typed over, it
+					// moves to the box's tooltip and the note under the grid.
+					const live = FishLogic.liveCell(liveFish, a.name, j);
+					for (const k of ['caught', 'kept']) {
+						const input = countInput(d, k, { label: `${a.name || 'Fisherman'} day ${j + 1} ${k}` });
+						if (live[k] != null) { input.placeholder = String(live[k]); input.title = `Logged on My Catch: ${live[k]}`; }
+						row.appendChild(el('td', {}, [input]));
+					}
 				});
 				row.appendChild(el('td', {}, [smallBtn('✕', 'Remove this fisherman', () => { t.anglers.splice(k, 1); refreshTripsCard(); }, 'task-icon-btn')]));
 				gbody.appendChild(row);
 			});
 			grid.appendChild(gbody);
 			details.appendChild(el('div', { class: 'fish-scroll' }, [grid]));
+			if (liveFish.length) {
+				const differs = [];
+				t.anglers.forEach((a) => a.days.forEach((d, j) => {
+					const live = FishLogic.liveCell(liveFish, a.name, j);
+					if (FishLogic.isFinal(d) && live.caught != null && (d.caught !== live.caught || d.kept !== live.kept)) differs.push(`${a.name} day ${j + 1} logged ${live.caught} caught, ${live.kept} kept`);
+				}));
+				details.appendChild(el('div', { class: 'ql-note', text: 'Grey numbers are what each fisherman logged on My Catch, and they show on the site as they are. Leave a box blank to keep it live; type a number to replace it and lock that day for them.' }));
+				if (differs.length) details.appendChild(el('div', { class: 'ql-note', text: `Different from your numbers: ${differs.join('; ')}.` }));
+				details.appendChild(el('div', { class: 'trip-actions' }, [smallBtn('Finalize: fill in the logged counts', 'Copy the logged counts into the blank boxes', async () => {
+					// Never from old numbers: these become the final ones.
+					setStatus('Checking for new fish…');
+					if (!(await syncCatches())) { setStatus('Couldn’t get the latest counts, so nothing was filled in. Try again with a signal.', 'error'); return; }
+					for (const a of t.anglers) a.days = a.days.map((d, j) => FishLogic.mergeCell(d, FishLogic.liveCell(liveEvents(t.id), a.name, j)));
+					refreshTripsCard();
+					setStatus('Filled in. Save to lock them.');
+				}, 'task-add-btn')]));
+			}
 			details.appendChild(el('div', { class: 'trip-actions' }, [
 				smallBtn('+ Fisherman', 'Add a fisherman', () => { t.anglers.push({ name: '', days: t.days.map(() => ({ caught: null, kept: null })) }); refreshTripsCard(); }, 'task-add-btn'),
 				smallBtn('+ Day', 'Add a day', () => {
@@ -1589,6 +2072,7 @@
 				}, 'task-add-btn'),
 			]));
 
+			const speciesChecks = [];
 			t.days.forEach((d, j) => {
 				const box = el('div', { class: 'trip-day' }, [el('div', { class: 'trip-day-title', text: `Day ${j + 1}` })]);
 				box.appendChild(el('div', { class: 'trip-fields' }, [
@@ -1607,8 +2091,18 @@
 				});
 				sp.appendChild(smallBtn('+ Species', 'Add a species', () => { d.species.push({ name: '', count: null }); refreshTripsCard(); }, 'task-add-btn'));
 				box.appendChild(sp);
+				const checkEl = el('div', { class: 'species-check' });
+				box.appendChild(checkEl);
+				speciesChecks.push(() => {
+					const c = FishLogic.speciesCheck(FishLogic.mergeLive(t, liveFish), j);
+					checkEl.textContent = !c ? '' : c.ok ? `✓ Species add up to the ${c.kept} kept.` : `Species add up to ${c.species}, but ${c.kept} were kept.`;
+					checkEl.classList.toggle('off', !!c && !c.ok);
+				});
 				details.appendChild(box);
 			});
+			const runChecks = () => speciesChecks.forEach((f) => f());
+			details.addEventListener('input', runChecks);
+			runChecks();
 
 			const move = (to) => { tripsDraft.splice(to, 0, tripsDraft.splice(i, 1)[0]); refreshTripsCard(); };
 			const up = smallBtn('↑', 'Move up', () => move(i - 1));
@@ -1660,9 +2154,65 @@
 			return card;
 		}
 
+		// ---- Passcodes card on the Admin tab (login only) --------------------------------
+		// One per fisherman, for My Catch. Shown in the clear so a forgotten one can be
+		// looked up. Save sends only the boxes that changed; a blank one removes it.
+		function buildCodesCard() {
+			const head = el('h2', { class: 'card-heading', text: 'My Catch passcodes' });
+			const body = el('div');
+			const card = el('div', { class: 'card' }, [head, body]);
+			makeCollapsible(card, head, 'catchCodes');
+			const request = async (init = {}) => {
+				const res = await fetch(init.method ? API_URL : `${API_URL}?resource=fishcodes`, { cache: 'no-store', ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` } });
+				const b = await res.json().catch(() => ({}));
+				if (res.status === 401) { expireSession(); return null; }
+				if (!res.ok) throw new Error(b.error || `HTTP ${res.status}`);
+				return b.codes || {};
+			};
+			function draw(codes) {
+				// Everyone on the trip being fished, else on the latest one, plus anyone
+				// who already has a passcode.
+				const t = FishLogic.catchTrip(trips, localToday()) || (trips || [])[0];
+				const names = t ? t.anglers.map((a) => a.name) : [];
+				for (const k of Object.keys(codes)) if (!names.some((n) => FishLogic.key(n) === k)) names.push(k);
+				const inputs = names.map((name) => [name, el('input', { type: 'text', class: 'task-input', value: codes[FishLogic.key(name)] || '', placeholder: 'Not set', maxlength: '30', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', 'aria-label': `${name}’s passcode` })]);
+				const save = el('button', { type: 'submit', class: 'task-add-btn', text: 'Save' });
+				const msg = el('div', { class: 'catch-error', role: 'alert' });
+				const form = el('form', { class: 'catch-form' }, [...inputs.map(([name, input]) => labelled(name, input)), save]);
+				form.addEventListener('submit', async (e) => {
+					e.preventDefault();
+					const changed = {};
+					for (const [name, input] of inputs) if (input.value.trim().toLowerCase() !== (codes[FishLogic.key(name)] || '')) changed[name] = input.value;
+					if (!Object.keys(changed).length) { setStatus('No passcodes changed.'); return; }
+					save.disabled = true;
+					msg.textContent = '';
+					try {
+						const next = await request({ method: 'POST', body: JSON.stringify({ resource: 'fishcodes', codes: changed }) });
+						if (next) { draw(next); setStatus('Passcodes saved', 'ok'); }
+					} catch (err) { msg.textContent = `Not saved: ${err.message}`; save.disabled = false; }
+				});
+				body.replaceChildren(form, msg, el('div', { class: 'ql-note', text: 'Each one lets that fisherman log and undo only their own fish. At least 4 characters; capitals don’t matter. Changing one asks for the new one on their phone.' }));
+			}
+			async function read() {
+				body.replaceChildren(el('div', { class: 'message', text: 'Loading…' }));
+				try {
+					const codes = await request();
+					if (codes) draw(codes);
+				} catch (err) {
+					const retry = el('button', { type: 'button', class: 'task-add-btn', text: 'Try again' });
+					retry.addEventListener('click', read);
+					body.replaceChildren(el('div', { class: 'message error', text: `Couldn’t load the passcodes (${err.message}).` }), retry);
+				}
+			}
+			read();
+			return card;
+		}
+
 		// The Trips card, or a placeholder until the trip read comes back. It is
 		// rebuilt from the saved list each time the Admin tab opens.
 		function tripsAdminCard() {
+			if (tripsStale && tripsState === 'ready') loadTrips();
+			else if (tripsState === 'ready') syncCatches(); // the editor's live hints
 			if (tripsState !== 'ready') {
 				const head = el('h2', { class: 'card-heading', text: 'Trips' });
 				const card = el('div', { class: 'card' }, [head]);
@@ -2231,6 +2781,7 @@
 			setStatus('');
 			editingTaskId = null;
 			renderAll();
+			if (tab === 'fishing' && tripsState === 'ready') syncCatches(); // no polling while it was away
 		}
 
 		function renderTabs() {
@@ -2260,7 +2811,8 @@
 			qlCardEl = null;
 			tripsCardEl = null;
 			luresCardEl = null;
-			const cards = tab === 'admin' ? [...adminView(), tripsAdminCard(), luresAdminCard()]
+			catchUi = null;
+			const cards = tab === 'admin' ? [...adminView(), tripsAdminCard(), buildCodesCard(), luresAdminCard()]
 				: tab === 'photos' ? [buildPhotosCard()]
 				: tab === 'equipment' ? equipmentView()
 				: fishingView();

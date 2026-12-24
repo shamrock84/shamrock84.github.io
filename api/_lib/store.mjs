@@ -114,6 +114,17 @@ export async function storeHashSetMany(store, key, fields) {
   await storePipeline(store, [['HSET', key, ...flat]]);
 }
 
+// Sets each field only if it doesn't exist yet (one HSETNX apiece, one round
+// trip), then overwrites the `replace` fields. myFish's catches: re-sending a
+// fish is harmless, and an undo sent with it always lands after it.
+export async function storeHashAddAll(store, key, fields, replace = {}) {
+  const commands = [
+    ...Object.entries(fields).map(([f, v]) => ['HSETNX', key, f, JSON.stringify(v)]),
+    ...Object.entries(replace).map(([f, v]) => ['HSET', key, f, JSON.stringify(v)]),
+  ];
+  if (commands.length) await storePipeline(store, commands);
+}
+
 // Removes one hash field; true if it existed.
 export async function storeHashDelete(store, key, field) {
   const [removed] = await storePipeline(store, [['HDEL', key, field]]);

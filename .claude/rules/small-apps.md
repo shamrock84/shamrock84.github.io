@@ -21,6 +21,8 @@ paths:
   - "fish.html"
   - "api/_lib/fishtrips.mjs"
   - "api/_lib/fishlures.mjs"
+  - "api/_lib/fishcatches.mjs"
+  - "fish-sw.js"
   - "api/_lib/bookupdate.mjs"
   - "scripts/sync-goodreads.mjs"
   - "scripts/lib/goodreads.mjs"
@@ -65,6 +67,7 @@ paths:
 
 - **myFAM Photos/Calendar read public iCloud feeds via `api/fam.js`** (links only in Vercel env). **Photos' cache follows Apple's signed-link expiry (`photoCacheMs`), never a fixed timer**, or served links are dead.
 - **myFish's trip log is Upstash, replaced whole on Save** (`validateTrips`, `test-fish.mjs`). **A blank count is `null`, never 0**; counts-based stats use only `hasCounts` trips. Its Photos card copies myFAM's (keep in step). **A lure's photo is never in the list**: own key `fish:lurephoto:<id>` (≤80KB). Rename a fisherman with `rename-fish-name.yml`.
+- **My Catch: each fisherman logs their own fish** (`fishcatches`, `_lib/fishcatches.mjs`, `test-fish-catches.mjs`; POST takes the login or a fisherman's own passcode, good only for that person's fish; `fishcodes`, set on the Admin tab, is login-gated **both ways**). **One hash field per fish (`HSETNX`, id made on the phone; undo is a tombstone), never a running total**, or a re-send after a lost answer counts twice. **Never write live counts into `fish:trips`**: the Trips Save replaces it whole. The page merges them (`FishLogic.mergeLive`): a typed count wins and locks that day, a blank shows the live one, so blank trips need a date to take fish. A tap leaves the phone's queue only on the server's answer. `fish-sw.js` (scope `/fish`, network first) lets the page reopen offline; a file it needs goes in its `FILES`.
 
 ## myBooks (`test-hardcover-books.mjs`, `test-mybooks.mjs`)
 
