@@ -921,13 +921,10 @@ var MyTV = (function () {
 	}
 	// A show from outside the US (Trakt's dates are its home broadcast), or null.
 	function abroad(row) { return row && row.country && row.country !== 'us' ? row.country : null; }
-	// A US hold's date, "Jan 15" (with the year when it isn't this CT year).
-	function holdDate(ymd, now) {
-		var t = Date.parse(ymd + 'T12:00:00Z');
-		if (isNaN(t)) return ymd;
-		var opts = { timeZone: 'UTC', month: 'short', day: 'numeric' };
-		if (ymd.slice(0, 4) !== ctDay(now).slice(0, 4)) opts.year = 'numeric';
-		return new Date(t).toLocaleDateString('en-US', opts);
+	// A US hold's date, "01/15/27": a calendar day, so no time-zone shift.
+	function holdDate(ymd) {
+		var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(ymd);
+		return m ? m[2] + '/' + m[3] + '/' + m[1].slice(2) : ymd;
 	}
 	// An air time, "8:00 PM CT".
 	function ctTime(iso) { return new Date(iso).toLocaleTimeString('en-US', { timeZone: TIME_ZONE, hour: 'numeric', minute: '2-digit' }) + ' CT'; }
@@ -2146,9 +2143,9 @@ var MyTV = (function () {
 	}
 	// "US: Jan 15 · from S02", or a weekly run's next US episode.
 	function holdText(h, now) {
-		if (!h.weekly) return `US: ${MyTV.holdDate(h.until, now)} · from ${MyTV.epCode(h.season, 1).slice(0, 3)}`;
-		const from = `weekly from ${MyTV.holdDate(h.until, now)}${h.premiere > 1 ? ` (${h.premiere} at premiere)` : ''}`;
-		return h.next ? `US: ${MyTV.epCode(h.season, h.next.number)} ${MyTV.holdDate(h.next.day, now)} · ${from}` : `US: ${from}`;
+		if (!h.weekly) return `US: ${MyTV.holdDate(h.until)} · from ${MyTV.epCode(h.season, 1).slice(0, 3)}`;
+		const from = `weekly from ${MyTV.holdDate(h.until)}${h.premiere > 1 ? ` (${h.premiere} at premiere)` : ''}`;
+		return h.next ? `US: ${MyTV.epCode(h.season, h.next.number)} ${MyTV.holdDate(h.next.day)} · ${from}` : `US: ${from}`;
 	}
 	async function saveHold(row, season, until, weekly, premiere) {
 		if (watchBusy !== null) return;
@@ -2161,7 +2158,7 @@ var MyTV = (function () {
 			return;
 		}
 		watchBusy = `hold:${row.id}`;
-		setStatus(!until ? `Clearing the US date for ${row.title}…` : weekly ? `Setting ${row.title} season ${season} weekly from ${MyTV.holdDate(until, Date.now())}…` : `Holding ${row.title} season ${season} until ${MyTV.holdDate(until, Date.now())}…`);
+		setStatus(!until ? `Clearing the US date for ${row.title}…` : weekly ? `Setting ${row.title} season ${season} weekly from ${MyTV.holdDate(until)}…` : `Holding ${row.title} season ${season} until ${MyTV.holdDate(until)}…`);
 		renderShows();
 		try {
 			const r = await postTrakt(until ? { action: 'hold', show: row.id, season, until, weekly: !!weekly, ...(weekly ? { premiere } : {}) } : { action: 'hold', show: row.id, until: null });
@@ -2170,7 +2167,7 @@ var MyTV = (function () {
 			watchBusy = null;
 			holdEdit = null;
 			renderShows();
-			setStatus(!until ? `${row.title}: US date cleared.` : weekly ? `${row.title}: season ${season} follows the US, one a week from ${MyTV.holdDate(until, Date.now())}.` : `${row.title}: season ${season} waits for the US, ${MyTV.holdDate(until, Date.now())}.`, 'ok');
+			setStatus(!until ? `${row.title}: US date cleared.` : weekly ? `${row.title}: season ${season} follows the US, one a week from ${MyTV.holdDate(until)}.` : `${row.title}: season ${season} waits for the US, ${MyTV.holdDate(until)}.`, 'ok');
 		} catch (err) {
 			watchBusy = null;
 			renderShows();

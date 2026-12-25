@@ -1834,15 +1834,12 @@
 		const h = min / 60;
 		return `${h < 10 ? h.toFixed(1).replace(/\.0$/, '') : Math.round(h)}h`;
 	}
-	// "Feb 2", or "Feb 2, 2025" outside this year; Central Time.
 	function ctYear(d) {
 		return d.toLocaleString('en-US', { timeZone: 'America/Chicago', year: 'numeric' });
 	}
+	// "02/02/26", a moment's Central date (every date on the three sites).
 	function shortDay(ms) {
-		const d = new Date(ms);
-		const opts = { timeZone: 'America/Chicago', month: 'short', day: 'numeric' };
-		if (ctYear(d) !== ctYear(new Date())) opts.year = 'numeric';
-		return d.toLocaleString('en-US', opts);
+		return new Date(ms).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: '2-digit', day: '2-digit', year: '2-digit' });
 	}
 	// "55h on Steam · 12h on PlayStation · played Feb 2": each platform's play
 	// time (from the server's import libraries), then the latest play on any.
