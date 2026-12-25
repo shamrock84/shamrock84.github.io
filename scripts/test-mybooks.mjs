@@ -124,6 +124,15 @@ const M = ctx.MyBooks;
   assert.equal(M.readSince([]), null);
 }
 
+{
+  const books = [{ title: 'old', finished: '2020-01-01', rating: 5 }, { title: 'new', finished: '2025-01-01', rating: 2 }, { title: 'none' }];
+  const titles = (sort, rev) => [...M.sortFinished(books, sort, rev)].map(b => b.title);
+  assert.deepEqual(titles('recent', false), ['new', 'old', 'none']);
+  assert.deepEqual(titles('recent', true), ['old', 'new', 'none'], 'undated stays last');
+  assert.deepEqual(titles('rating', false), ['old', 'new', 'none']);
+  assert.deepEqual(titles('rating', true), ['new', 'old', 'none'], 'unrated stays last');
+}
+
 // ---- the header: no Hardcover pill, a login-gated books sync button ---------
 {
   assert.ok(!html.includes('Open in Hardcover'), 'the "Open in Hardcover" pill is gone');

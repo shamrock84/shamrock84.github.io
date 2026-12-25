@@ -122,8 +122,24 @@
 		@media (prefers-color-scheme: dark) { .site-logo { filter: invert(1); } }
 		.subtitle { margin: 0; font-size: 0.8rem; color: var(--muted); }
 
+		/* "From … · updated X ago" and, logged in, the refresh button:
+		   myBooks' #sync-btn look (mybooks.html), same size, icon and spin. */
+		.updated-row { display: flex; align-items: center; justify-content: center; gap: 0.3rem; font-size: 0.78rem; }
+		#refresh-btn {
+			display: inline-flex; align-items: center; justify-content: center;
+			width: 1.4rem; height: 1.4rem; padding: 0; border: none; border-radius: 50%;
+			background: none; color: var(--muted); cursor: pointer;
+		}
+		#refresh-btn:hover:not(:disabled) { background: var(--chip-bg); color: var(--accent); }
+		#refresh-btn:disabled { cursor: default; opacity: 0.6; }
+		#refresh-btn.spinning svg { animation: refresh-spin 0.9s linear infinite; }
+		@keyframes refresh-spin { to { transform: rotate(360deg); } }
+
 		.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.6rem; }
 		.stat { background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 0.8rem; }
+		/* Each total is a button that scrolls to its card (mytv.html). */
+		button.stat { font: inherit; color: inherit; text-align: left; cursor: pointer; }
+		button.stat:hover, button.stat:focus-visible { border-color: var(--accent); }
 		.stat-n { display: block; font-size: 1.8rem; font-weight: 700; color: var(--accent); }
 		.stat-label { font-size: 0.8rem; color: var(--muted); }
 		@media (max-width: 40rem) {
@@ -530,7 +546,17 @@
 			<span class="site-logo-prefix">my</span>
 			<img src="images/mygameslogo.svg" alt="Games" class="site-logo">
 		</h1>
-		<div class="subtitle" id="subtitle">Games from IGDB</div>
+		<div class="subtitle hidden" id="games-count"></div>
+		<div class="subtitle updated-row">
+			<span id="subtitle">Games from IGDB</span>
+			<button type="button" id="refresh-btn" class="hidden" aria-label="Import from Steam and PlayStation" title="Import from Steam and PlayStation">
+				<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+					<polyline points="23 4 23 10 17 10"></polyline>
+					<polyline points="1 20 1 14 7 14"></polyline>
+					<path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+				</svg>
+			</button>
+		</div>
 		<div class="login" id="login"></div>
 	</header>
 	<nav class="tabs hidden" id="tabs" role="tablist" aria-label="Sections"></nav>
@@ -540,10 +566,10 @@
 	     until then. -->
 	<div id="games-view" style="display: flex; flex-direction: column; gap: 1rem;">
 		<section class="stats" id="stats" aria-label="Totals">
-			<div class="stat"><span class="stat-n" id="stat-playing">—</span><span class="stat-label">Playing</span></div>
-			<div class="stat"><span class="stat-n" id="stat-beaten-year">—</span><span class="stat-label">Finished this year</span></div>
-			<div class="stat"><span class="stat-n" id="stat-beaten">—</span><span class="stat-label">Finished</span></div>
-			<div class="stat"><span class="stat-n" id="stat-want">—</span><span class="stat-label">Wishlist</span></div>
+			<button type="button" class="stat" data-go="h-playing"><span class="stat-n" id="stat-playing">—</span><span class="stat-label">Playing</span></button>
+			<button type="button" class="stat" data-go="h-beaten"><span class="stat-n" id="stat-beaten-year">—</span><span class="stat-label">Finished this year</span></button>
+			<button type="button" class="stat" data-go="h-beaten"><span class="stat-n" id="stat-beaten">—</span><span class="stat-label">Finished</span></button>
+			<button type="button" class="stat" data-go="h-wishlist"><span class="stat-n" id="stat-want">—</span><span class="stat-label">Wishlist</span></button>
 		</section>
 
 		<!-- Add a game: an IGDB search (api/fam.js resource=gamesearch), logged
@@ -1564,11 +1590,14 @@
 		steamState = 'idle';
 		refreshSteamCard();
 	}
-	async function runSteamImport() {
+	// `fromHeader`: the header's button, so the outcome goes to the status line.
+	async function runSteamImport(fromHeader) {
 		if (!isLoggedIn() || steamState === 'running') return;
 		steamState = 'running';
 		steamError = '';
 		refreshSteamCard();
+		renderHeader();
+		if (fromHeader) setStatus('');
 		try {
 			const out = await steamPost({});
 			if (!out) return;
@@ -1578,10 +1607,14 @@
 			setStatus('Import done.', 'ok');
 		} catch (err) {
 			steamError = err.message || String(err);
+			if (fromHeader) setStatus(`Couldn't import: ${steamError}`, 'error');
+			// The card reads the status again once this run is marked over.
+			steamState = 'idle';
 			loadSteamStatus();
 		}
 		steamState = 'idle';
 		refreshSteamCard();
+		renderHeader();
 	}
 	async function epicSignIn(code) {
 		if (!isLoggedIn() || epicBusy) return;
@@ -1667,7 +1700,7 @@
 		btn.disabled = steamState === 'running' || off;
 		if (off) card.appendChild(line('Every import is switched off on the Platforms card.'));
 		card.appendChild(epicBox());
-		btn.addEventListener('click', runSteamImport);
+		btn.addEventListener('click', () => runSteamImport());
 		card.appendChild(el('div', { class: 'ql-actions' }, [btn]));
 		card.appendChild(el('div', { class: 'ql-note', text: 'Playing gets the games you played on Steam or PlayStation in the last 30 days, and at least 3 (topped up with the last ones you played); Wishlist gets your Steam wishlist; Epic games go in the Library only (Epic keeps no play time for games you play through another launcher). The import only moves or removes games it added; a game you take off with × stays off. When PlayStation says the sign-in expired, put a fresh npsso in Vercel\'s PSN_NPSSO.' }));
 		return card;
@@ -2056,7 +2089,37 @@
 		window.addEventListener('resize', () => updateStrip(id));
 	}
 
+	// "N games finished since YEAR and counting" (mybooks.html's count line).
+	function renderCount() {
+		const done = (games || []).filter((g) => g.status === 'beaten');
+		const years = done.map((g) => Date.parse(g.since)).filter(Number.isFinite).map((t) => ctYear(new Date(t)));
+		const line = document.getElementById('games-count');
+		line.textContent = done.length ? `${done.length.toLocaleString('en-US')} game${done.length === 1 ? '' : 's'} finished${years.length ? ` since ${Math.min(...years)}` : ''} and counting` : '';
+		line.classList.toggle('hidden', !done.length);
+	}
+	// When the imports last ran, and (logged in) the button that runs one now.
+	function renderHeader() {
+		document.getElementById('subtitle').textContent = steamState === 'running' ? 'Importing…'
+			: libraryUpdatedAt ? `From Steam and PSN · updated ${timeAgo(libraryUpdatedAt, Date.now())}` : 'Games from IGDB';
+		const btn = document.getElementById('refresh-btn');
+		btn.classList.toggle('hidden', !isLoggedIn());
+		btn.disabled = steamState === 'running';
+		btn.classList.toggle('spinning', steamState === 'running');
+	}
+	document.getElementById('refresh-btn').addEventListener('click', () => runSteamImport(true));
+	// A total jumps to its card, below the sticky quick links (mybooks.html jumpTo).
+	document.querySelectorAll('.stat[data-go]').forEach((stat) => {
+		stat.addEventListener('click', () => {
+			const card = document.getElementById(stat.dataset.go).closest('section');
+			const bar = document.getElementById('quicklinks');
+			const top = card.getBoundingClientRect().top + window.scrollY - (bar ? bar.getBoundingClientRect().height : 0) - 12;
+			const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+			window.scrollTo({ top: Math.max(0, top), behavior: reduce ? 'auto' : 'smooth' });
+		});
+	});
+
 	function renderLists() {
+		renderCount();
 		const shelves = [
 			['playing', 'stat-playing', 'Games in progress will appear here.'],
 			['paused', null, 'Games you’re taking a break from will appear here.'],
@@ -2266,6 +2329,7 @@
 	// move at once.
 	let library = null;
 	let libraryMissing = 0;
+	let libraryUpdatedAt = 0; // the newest import's time (the header)
 	let libraryError = '';
 	const LIBRARY_PLAYED_KEY = 'mygames.libraryPlayed';
 	const libraryPlayedEl = document.getElementById('library-played');
@@ -2283,10 +2347,12 @@
 			if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
 			library = Array.isArray(body.games) ? body.games : [];
 			libraryMissing = Number(body.missing) || 0;
+			libraryUpdatedAt = Date.parse(body.updatedAt) || 0;
 			libraryError = '';
 		} catch (err) {
 			libraryError = err.message || String(err);
 		}
+		renderHeader();
 		renderLibrary();
 	}
 
@@ -2615,6 +2681,7 @@
 
 	function renderAll() {
 		if (!isLoggedIn() && tab === 'admin') tab = 'games';
+		renderHeader();
 		syncHash('games');
 		renderLogin();
 		renderTabs();
