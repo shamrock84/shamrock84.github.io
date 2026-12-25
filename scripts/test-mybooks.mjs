@@ -113,7 +113,7 @@ const M = ctx.MyBooks;
   const old = [{ title: 'b', dateAdded: '2024-01-01' }, { title: 'a', dateAdded: '2026-01-01' }];
   assert.deepEqual(M.sortPopular(old).map(b => b.title), ['a', 'b'], 'a file without popularity keeps newest-added order');
   for (const id of ['reading', 'paused', 'dnf']) assert.ok(html.includes(`pagedFill('${id}', M.sortPopular(`), `${id} sorts by popularity`);
-  assert.ok(html.includes("$('want-note').textContent = plural(want.length, 'book');"), 'the Want to read note is just the count');
+  assert.ok(html.includes("$('want-note').textContent = countNote(want.length, all.length);"), 'the Want to read note is just the count (or shown of all)');
 }
 
 // ---- readSince: earliest finished or added year among Read books -----------
@@ -324,18 +324,22 @@ const M = ctx.MyBooks;
   assert.equal(M.searchMeta({ readers: 1 }), '1 reader');
   assert.equal(M.searchMeta({ readers: 0 }), '0 readers', 'zero readers is shown: it is what marks a summary');
   assert.equal(M.searchMeta({}), '');
-  for (const shelf of ['want', 'reading', 'paused', 'dnf', 'read']) assert.ok(html.includes(`id="${shelf}-add-btn"`) && html.includes(`id="${shelf}-add"`), `${shelf}: the Add a book button and panel`);
   assert.ok(html.includes("var ADD_SHELVES = ['want', 'reading', 'paused', 'dnf', 'read'];"), 'Finished (read) adds too (probe RUN 10)');
-  assert.ok(/if \(shelf === 'read'\) toggleFinishForm\(hit, action, row\);/.test(html), 'a Finished add asks for the date and rating first');
+  assert.ok(/if \(shelf === 'read'\) openFinishForm\(hit, row\);/.test(html), 'a Finished add asks for the date and rating first');
+  // The Search box's page filter: every word in the title or an author.
+  const shelfful = [{ title: 'East of Eden', authors: ['John Steinbeck'] }, { title: 'Les Misérables', authors: ['Victor Hugo'] }, { title: 'Untitled' }];
+  const titles = (q) => M.matchBooks(shelfful, q).map((x) => x.title).join();
+  assert.equal(titles('eden steinbeck'), 'East of Eden');
+  assert.equal(titles('MISERABLES'), 'Les Misérables', 'case and accents ignored');
+  assert.equal(titles('hugo eden'), '');
+  assert.equal(M.matchBooks(shelfful, '  ').length, 3, 'nothing typed keeps every book');
   // The viewer's own day, not UTC's (a US evening is already tomorrow in UTC).
   assert.equal(M.localDate(new Date(2026, 11, 8, 23, 30)), '2026-12-08');
   assert.equal(M.localDate(new Date(2026, 0, 5)), '2026-01-05');
   assert.ok(html.includes("resource: 'booksearch'") && html.includes("resource: 'bookadd', bookId: hit.bookId, shelf: shelf"), "search and add post to api/fam.js, the add with a bookId and the card's shelf");
-  assert.ok(/if \(hit\.shelf\) action = el\('span'/.test(html), 'a result already on a shelf gets no Add button');
-  assert.ok(html.includes("$(shelf + '-add-btn').classList.toggle('hidden', !canAdd)"), 'the buttons are for logged-in viewers only');
-  assert.ok(html.includes("$('paused-card').classList.toggle('hidden', !g.paused.length && !(auth() && auth().loggedIn()))"), 'an empty Paused card still shows logged in, for its button');
-  assert.ok(html.includes("class: 'search-clear hidden'") && html.includes("input.addEventListener('input', showClear)"), 'the search box has its own × while it holds text');
-  assert.ok(html.includes("btn.textContent = 'Close';") && html.includes("$(shelf + '-add-btn').textContent = 'Add a book';"), 'the header button says Close while the panel is open');
+  assert.ok(html.includes("if (hit.shelf) { actions.appendChild(chip('On your ' + hit.shelf + ' shelf')); return row; }"), 'a result already on a shelf gets no add controls');
+  assert.ok(html.includes("$('search-btn').classList.toggle('hidden', !loggedIn)"), 'searching Hardcover is for logged-in viewers; filtering is for everyone');
+  assert.ok(!/(reading|paused|read|want|dnf)-add-btn/.test(html), 'the Search card replaced the per-card Add a book buttons');
   assert.ok(html.includes('retryQuietSync(') && html.includes('quietPending = true'), 'a quiet sync refused by the cooldown, or arriving mid-sync, is retried');
   assert.ok(html.includes("fetch(TRIGGER_SYNC_URL + (quiet ? '&after=save' : '')"), "a save's sync asks for the 10-second floor, the button for the 2-minute cooldown");
 }

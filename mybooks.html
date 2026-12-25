@@ -232,28 +232,45 @@
 		/* The Finished add's date and rating, under the result's title. */
 		.read-add-form { display: flex; flex-direction: column; gap: 0.4rem; padding: 0 0 0.75rem; border-bottom: 1px solid var(--border); }
 		/* One line: .book-edit stacks a label's text over its box. */
-		.book-edit .read-add-form label { flex-direction: row; align-items: center; gap: 0.5rem; font-size: 0.85rem; }
+		.read-add-form .finish-line label, .read-add-form label { flex-direction: row; align-items: center; gap: 0.5rem; font-size: 0.85rem; }
 		.read-add-form input[type="date"] { min-height: 36px; padding: 0 0.5rem; border: 1px solid var(--border); border-radius: 6px; background: var(--card-bg); color: var(--text); font: inherit; }
-		/* Want to read's Add a book search (logged in only). */
 		.head-right { display: flex; align-items: center; gap: 0.6rem; }
-		.want-add { margin: 0.5rem 0; }
-		.want-add .search-line { display: flex; gap: 0.5rem; }
-		.want-add .search-box { position: relative; flex: 1; min-width: 0; display: flex; }
-		.want-add .search-box input { flex: 1; min-width: 0; width: auto; padding-right: 2.4rem; }
-		/* Our own × replaces the browser's, which only some browsers draw. */
-		.want-add .search-box input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
-		.want-add .search-clear {
-			position: absolute; right: 2px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px;
-			display: flex; align-items: center; justify-content: center; border: none; border-radius: 6px;
-			background: none; color: var(--muted); font: inherit; font-size: 1.3rem; line-height: 1; cursor: pointer;
+		/* The Search card (mytv.html's, keep in step): a box that filters the
+		   page and, logged in, searches Hardcover. The box's own × clears the
+		   text; the card's × closes the results. */
+		.search-form { display: flex; gap: 0.5rem; }
+		.search-form input {
+			flex: 1; min-width: 0; padding: 0.5rem 0.7rem; border-radius: 8px;
+			border: 1px solid var(--border); background: var(--card-bg); color: var(--text);
+			font: inherit; font-size: 16px; /* under 16px, iOS Safari zooms in on focus */
 		}
-		.want-add .search-clear:hover { color: var(--text); }
-		.want-add .search-clear:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-		.want-add .search-line > button { min-height: 36px; padding: 0 0.9rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; font: inherit; font-size: 0.85rem; cursor: pointer; }
-		.want-add .search-line > button:disabled { opacity: 0.6; cursor: default; }
-		.want-add .result-msg { font-size: 0.75rem; color: var(--ir-text); }
-		.want-add .list-row .edit-btn { align-self: center; flex-shrink: 0; }
-		.want-add .list-row .when { flex-shrink: 0; }
+		.search-form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+		.search-field { position: relative; flex: 1; min-width: 0; display: flex; }
+		.search-field input { padding-right: 2.2rem; }
+		.search-field input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
+		.search-form .search-clear, .search-close {
+			display: inline-flex; align-items: center; justify-content: center; padding: 0 0 0.1rem; border: none; border-radius: 999px;
+			background: none; color: var(--muted); font: inherit; font-size: 1.15rem; font-weight: 400; line-height: 1; cursor: pointer;
+		}
+		.search-form .search-clear { position: absolute; right: 0.35rem; top: 50%; transform: translateY(-50%); width: 1.6rem; height: 1.6rem; }
+		.search-close { width: 1.7rem; height: 1.7rem; margin: -0.3rem -0.3rem -0.3rem 0; font-size: 1.3rem; }
+		.search-form .search-clear:hover, .search-close:hover { background: var(--chip-bg); color: var(--accent); }
+		.search-form .search-clear:focus-visible, .search-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+		.search-form .search-clear.hidden, .search-close.hidden, .search-form button.hidden { display: none; }
+		.search-head-end { display: inline-flex; align-items: center; gap: 0.5rem; margin-left: auto; }
+		.search-form button, .add-btn, .add-more {
+			border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 8px;
+			padding: 0.45rem 0.9rem; font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; white-space: nowrap;
+		}
+		.add-btn, .add-more { padding: 0.3rem 0.6rem; font-size: 0.78rem; }
+		/* The other four lists: a native menu, so a phone gets its own picker. */
+		.add-more { background: var(--card-bg); color: var(--accent); max-width: 8rem; }
+		.search-form button:disabled, .add-btn:disabled, .add-more:disabled { opacity: 0.5; cursor: default; }
+		.add-btn:focus-visible, .add-more:focus-visible, .search-form button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		#search-results:empty { display: none; }
+		#search-results .result-msg { font-size: 0.75rem; color: var(--ir-text); }
+		.result-actions { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem; }
+		.lib-chip { font-size: 0.72rem; font-weight: 600; padding: 0.15rem 0.5rem; border-radius: 999px; background: var(--chip-bg); color: var(--accent); white-space: nowrap; }
 
 		.list-row { display: flex; gap: 0.75rem; align-items: center; padding: 0.5rem 0; border-top: 1px solid var(--row-line); }
 		.list-row .when { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
@@ -577,12 +594,23 @@
 	<div id="content" class="hidden" style="display: flex; flex-direction: column; gap: 1rem;">
 		<section class="stats" id="stats" aria-label="Totals"></section>
 
+		<section class="card" aria-labelledby="h-search">
+			<div class="card-head"><h2 class="card-heading" id="h-search">Search</h2><span class="search-head-end"><span class="card-note" id="search-note"></span><button type="button" class="search-close hidden" id="search-close" aria-label="Close the search results" title="Close">×</button></span></div>
+			<form class="search-form" id="search-form" role="search">
+				<span class="search-field">
+					<input type="search" id="search-input" placeholder="Filter this page by name, or search Hardcover" maxlength="120" autocomplete="off" enterkeyhint="search" aria-label="Filter the cards by title or author, or search Hardcover for a book">
+					<button type="button" class="search-clear hidden" id="search-clear" aria-label="Clear the search box" title="Clear">×</button>
+				</span>
+				<button type="submit" class="hidden" id="search-btn">Search Hardcover</button>
+			</form>
+			<div id="search-results"></div>
+		</section>
+
 		<!-- Side by side at half width each, one column on a phone. With nothing
 		     paused that card hides and Reading takes the row. -->
 		<div class="row row-even">
 				<section class="card half" aria-labelledby="h-reading">
-					<div class="card-head"><h2 class="card-heading" id="h-reading">Reading</h2><span class="head-right"><span class="card-note" id="reading-note"></span><button type="button" class="edit-btn hidden" id="reading-add-btn" aria-expanded="false" aria-controls="reading-add">Add a book</button></span></div>
-					<div id="reading-add" class="hidden"></div>
+					<div class="card-head"><h2 class="card-heading" id="h-reading">Reading</h2><span class="head-right"><span class="card-note" id="reading-note"></span></span></div>
 					<div id="reading" style="display: flex; flex-direction: column; gap: 1rem;"></div>
 					<div class="pager hidden" id="reading-pager"></div>
 				</section>
@@ -592,9 +620,8 @@
 							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/></svg>
 							Paused
 						</h2>
-						<span class="head-right"><span class="card-note" id="paused-note"></span><button type="button" class="edit-btn hidden" id="paused-add-btn" aria-expanded="false" aria-controls="paused-add">Add a book</button></span>
+						<span class="head-right"><span class="card-note" id="paused-note"></span></span>
 					</div>
-					<div id="paused-add" class="hidden"></div>
 					<div id="paused" style="display: flex; flex-direction: column; gap: 1rem;"></div>
 					<div class="pager hidden" id="paused-pager"></div>
 				</section>
@@ -608,10 +635,8 @@
 						<button type="button" class="pill" data-sort="newest" aria-pressed="true">Newest</button>
 						<button type="button" class="pill" data-sort="top" aria-pressed="false">Top rated</button>
 					</span>
-					<button type="button" class="edit-btn hidden" id="read-add-btn" aria-expanded="false" aria-controls="read-add">Add a book</button>
 				</span>
 			</div>
-			<div id="read-add" class="hidden"></div>
 			<div class="strip-wrap">
 				<button type="button" class="strip-btn" data-strip="finished" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
 				<div class="strip strip-tiles" id="finished"></div>
@@ -630,14 +655,12 @@
 
 		<div class="row row-even">
 			<section class="card half" aria-labelledby="h-want">
-				<div class="card-head"><h2 class="card-heading" id="h-want">Want to read</h2><span class="head-right"><span class="card-note" id="want-note"></span><button type="button" class="edit-btn hidden" id="want-add-btn" aria-expanded="false" aria-controls="want-add">Add a book</button></span></div>
-				<div id="want-add" class="hidden"></div>
+				<div class="card-head"><h2 class="card-heading" id="h-want">Want to read</h2><span class="head-right"><span class="card-note" id="want-note"></span></span></div>
 				<div id="want"></div>
 				<div class="pager hidden" id="want-pager"></div>
 			</section>
 			<section class="card half dnf" aria-labelledby="h-dnf">
-				<div class="card-head"><h2 class="card-heading" id="h-dnf">Did not finish</h2><span class="head-right"><span class="card-note" id="dnf-note"></span><button type="button" class="edit-btn hidden" id="dnf-add-btn" aria-expanded="false" aria-controls="dnf-add">Add a book</button></span></div>
-				<div id="dnf-add" class="hidden"></div>
+				<div class="card-head"><h2 class="card-heading" id="h-dnf">Did not finish</h2><span class="head-right"><span class="card-note" id="dnf-note"></span></span></div>
 				<div id="dnf"></div>
 				<div class="pager hidden" id="dnf-pager"></div>
 			</section>
@@ -920,7 +943,7 @@ var MyBooks = (function () {
 		return out;
 	}
 
-	// A book added from an Add a book panel (bookadd's answer, the record the
+	// A book added from the Search card (bookadd's answer, the record the
 	// sync would write) put into the page's copy of data/books.json, replacing any
 	// copy with the same id; counts follow. Returns a new object.
 	function insertBook(data, record) {
@@ -938,6 +961,17 @@ var MyBooks = (function () {
 	// One search result's second line. The reader count is there to tell the
 	// real book from same-titled summaries, which Hardcover's search can rank
 	// first (probe-hardcover-writes.mjs RUN 6: Piranesi).
+	// The Search box's page filter: every word typed appears in the title or
+	// an author, ignoring case and accents. Nothing typed keeps every book.
+	function foldText(t) { return String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+	function matchBooks(books, query) {
+		var words = foldText(query || '').split(/\s+/).filter(Boolean);
+		if (!words.length) return books;
+		return books.filter(function (b) {
+			var text = foldText([b.title].concat(b.authors || []).join(' '));
+			return words.every(function (w) { return text.indexOf(w) !== -1; });
+		});
+	}
 	function searchMeta(hit) {
 		var parts = [];
 		if (hit.authors && hit.authors.length) parts.push(hit.authors.join(', '));
@@ -948,7 +982,7 @@ var MyBooks = (function () {
 	}
 
 	return {
-		editPayload: editPayload, mergeBook: mergeBook, insertBook: insertBook, searchMeta: searchMeta,
+		editPayload: editPayload, mergeBook: mergeBook, insertBook: insertBook, searchMeta: searchMeta, matchBooks: matchBooks,
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated,
 		perYear: perYear, booksInYear: booksInYear, booksWithRating: booksWithRating, sortPopular: sortPopular, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
 		finishPayload: finishPayload, nextRating: nextRating, localDate: localDate,
@@ -1248,6 +1282,12 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	}
 
 	function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+	function pageQuery() { return $('search-input').value.trim(); }
+	function pageFiltered(books) { return M.matchBooks(books, pageQuery()); }
+	// "3 of 20 books" while filtered; a card with no match says what was typed.
+	function countNote(shown, all) { return shown === all ? plural(all, 'book') : shown + ' of ' + plural(all, 'book'); }
+	function noMatch() { return 'No book here matches “' + pageQuery() + '”.'; }
+	function emptyText(all, text) { return all.length && pageQuery() ? noMatch() : text; }
 
 	var currentData = null;
 	function render(data) {
@@ -1273,30 +1313,32 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			return box;
 		}), '');
 
-		$('reading-note').textContent = plural(g.reading.length, 'book');
-		pagedFill('reading', M.sortPopular(g.reading), function (b) { return progressRow(b, false); }, 'Nothing on the go right now.');
+		// The cards show what matches the Search box; the totals, History and
+		// ratings count everything.
+		var shown = M.byStatus(pageFiltered(books));
+		$('reading-note').textContent = countNote(shown.reading.length, g.reading.length);
+		pagedFill('reading', M.sortPopular(shown.reading), function (b) { return progressRow(b, false); }, emptyText(g.reading, 'Nothing on the go right now.'));
 
-		$('paused-note').textContent = plural(g.paused.length, 'book');
-		// Hidden while empty, except logged in, where its Add a book lives.
-		$('paused-card').classList.toggle('hidden', !g.paused.length && !(auth() && auth().loggedIn()));
-		pagedFill('paused', M.sortPopular(g.paused), function (b) { return progressRow(b, true); }, 'Nothing paused.');
+		$('paused-note').textContent = countNote(shown.paused.length, g.paused.length);
+		$('paused-card').classList.toggle('hidden', !g.paused.length);
+		pagedFill('paused', M.sortPopular(shown.paused), function (b) { return progressRow(b, true); }, emptyText(g.paused, 'Nothing paused.'));
 
 		renderYears(g.read);
 		renderRatings(books);
-		renderFinished(g.read, 'newest');
-		renderReviews(books);
-		renderWant(g.want);
-		renderAddButtons();
+		renderFinished(shown.read, finishedState.mode);
+		renderReviews(pageFiltered(books));
+		renderWant(shown.want, g.want);
+		renderSearchControls();
 
-		$('dnf-note').textContent = plural(g.dnf.length, 'book');
-		pagedFill('dnf', M.sortPopular(g.dnf), function (b) {
+		$('dnf-note').textContent = countNote(shown.dnf.length, g.dnf.length);
+		pagedFill('dnf', M.sortPopular(shown.dnf), function (b) {
 			return el('div', { class: 'list-row' }, [
 				cover(b, 'cover-xs'),
 				el('div', { class: 'book-main' }, [titleNode(b), el('span', { class: 'book-meta', text: authors(b) })]),
 				el('span', { class: 'when', text: b.progressPct != null ? 'stopped at ' + b.progressPct + '%' : (b.rating != null ? M.stars(b.rating) : '') }),
 				auth() && auth().loggedIn() ? resumeButton(b) : null,
 			]);
-		}, 'None.', LIST_PAGE);
+		}, emptyText(g.dnf, 'None.'), LIST_PAGE);
 
 		$('message').classList.add('hidden');
 		$('content').classList.remove('hidden');
@@ -1423,7 +1465,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				]),
 				when ? el('span', { class: 'book-meta', text: when }) : null,
 			]);
-		}), 'No finished books yet.');
+		}), pageQuery() ? noMatch() : 'No finished books yet.');
 		resetStrip('finished');
 		document.querySelectorAll('[data-sort]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-sort') === mode)); });
 	}
@@ -1448,7 +1490,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 					]),
 				]),
 			]);
-		}), 'No reviews yet. Reviews you write in Hardcover show up here.');
+		}), pageQuery() ? noMatch() : 'No reviews yet. Reviews you write in Hardcover show up here.');
 		resetStrip('reviews');
 	}
 
@@ -1483,9 +1525,9 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	window.addEventListener('resize', function () { updateStrip('finished'); updateStrip('reviews'); });
 	function cmp(a, b) { a = a || ''; b = b || ''; return a < b ? -1 : a > b ? 1 : 0; }
 
-	function renderWant(want) {
+	function renderWant(want, all) {
 		var sorted = M.sortPopular(want);
-		$('want-note').textContent = plural(want.length, 'book');
+		$('want-note').textContent = countNote(want.length, all.length);
 		pagedFill('want', sorted, function (b) {
 			return el('div', { class: 'list-row' }, [
 				cover(b, 'cover-xs'),
@@ -1493,21 +1535,16 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				// No added date (room for Reading); the list sorts by popularity.
 				auth() && auth().loggedIn() ? readButton(b) : null,
 			]);
-		}, 'Nothing on the list.', LIST_PAGE);
+		}, emptyText(all, 'Nothing on the list.'), LIST_PAGE);
 	}
 
-	// ---- Add a book (Want to read, Reading, Paused, Did not finish; logged in)
-	// Each of those cards has an Add a book button and its own panel
-	// (#<shelf>-add-btn, #<shelf>-add). It searches Hardcover through
-	// api/fam.js (resource=booksearch) and adds the picked book to that
-	// card's shelf (resource=bookadd, shelf). On Finished (shelf read), Add
-	// first opens a finish date (today by default) and an optional rating,
-	// sent with the add (probe RUN 10). The server refuses
+	// ---- Adding a book (the Search card, logged in) ----------------------
+	// The card searches Hardcover through api/fam.js (resource=booksearch)
+	// and adds the picked book to one of these shelves (resource=bookadd).
+	// Finished (read) first asks for a finish date (today by default) and an
+	// optional rating, sent with the add (probe RUN 10). The server refuses
 	// a book already in the library, because Hardcover's add would MOVE it
-	// (RUN 6); results already on a shelf say which, with no Add button.
-	// A panel sits outside its list, so a re-render after an add keeps it
-	// open. The header button reads "Close" while its panel is open, since a
-	// second click shuts it.
+	// (RUN 6); results already on a shelf say which, with no add controls.
 	var ADD_SHELVES = ['want', 'reading', 'paused', 'dnf', 'read'];
 	var SHELF_LABEL = { want: 'Want to read', reading: 'Reading', paused: 'Paused', dnf: 'Did not finish', read: 'Finished' };
 	// Five gold stars; a second tap on the same star takes off half
@@ -1536,18 +1573,6 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		draw();
 		return picker;
 	}
-	function closeAdd(shelf) {
-		$(shelf + '-add').classList.add('hidden');
-		$(shelf + '-add-btn').setAttribute('aria-expanded', 'false');
-		$(shelf + '-add-btn').textContent = 'Add a book';
-	}
-	function renderAddButtons() {
-		var canAdd = !!(auth() && auth().loggedIn());
-		ADD_SHELVES.forEach(function (shelf) {
-			$(shelf + '-add-btn').classList.toggle('hidden', !canAdd);
-			if (!canAdd) closeAdd(shelf);
-		});
-	}
 	function postHardcover(payload) {
 		var a = auth();
 		// A fetch that rejects never reached the server (Safari says "Load
@@ -1562,33 +1587,44 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				return r.body;
 			});
 	}
-	function resultRow(hit, shelf) {
-		var action;
-		if (hit.shelf) action = el('span', { class: 'when', text: 'On your ' + hit.shelf + ' shelf' });
-		else {
-			action = el('button', { type: 'button', class: 'edit-btn', text: 'Add', 'aria-label': 'Add ' + hit.title + ' to ' + SHELF_LABEL[shelf] });
-			action.addEventListener('click', function () {
-				if (shelf === 'read') toggleFinishForm(hit, action, row);
-				else addBook(hit, action, row, shelf);
-			});
-		}
+	// ---- Search Hardcover, then add (logged in) --------------------------
+	// A result not in the library offers Want to read, with the other lists
+	// (ADD_SHELVES) in its More menu; one already there says which shelf.
+	function chip(text) { return el('span', { class: 'lib-chip', text: text }); }
+	function resultRow(hit) {
+		var actions = el('div', { class: 'result-actions' });
 		var row = el('div', { class: 'list-row' }, [
 			cover(hit, 'cover-xs'),
 			el('div', { class: 'book-main' }, [titleNode(hit), el('span', { class: 'book-meta', text: M.searchMeta(hit) })]),
-			action,
+			actions,
 		]);
+		if (hit.shelf) { actions.appendChild(chip('On your ' + hit.shelf + ' shelf')); return row; }
+		var want = el('button', { type: 'button', class: 'add-btn', text: '+ Want to read', 'aria-label': 'Add ' + hit.title + ' to Want to read' });
+		want.addEventListener('click', function () { closeFinishForm(row); addBook(hit, row, 'want'); });
+		var more = el('select', { class: 'add-more', 'aria-label': 'Add ' + hit.title + ' to another list' }, [el('option', { value: '', text: 'More…' })].concat(
+			ADD_SHELVES.filter(function (shelf) { return shelf !== 'want'; }).map(function (shelf) { return el('option', { value: shelf, text: SHELF_LABEL[shelf] }); })));
+		more.addEventListener('change', function () {
+			var shelf = more.value;
+			more.value = '';
+			closeFinishForm(row);
+			if (shelf === 'read') openFinishForm(hit, row);
+			else if (shelf) addBook(hit, row, shelf);
+		});
+		actions.append(want, more);
 		return row;
 	}
 	// The Finished add's own step: when it was finished (today by default,
-	// never later) and an optional rating. Add toggles it; its button sends.
+	// never later) and an optional rating. Finished in the More menu opens it; its button sends.
 	// The form sits right after its result row, at the panel's full width.
 	function finishFormOf(row) {
 		var next = row.nextElementSibling;
 		return next && next.classList.contains('read-add-form') ? next : null;
 	}
-	function toggleFinishForm(hit, btn, row) {
+	function closeFinishForm(row) {
 		var open = finishFormOf(row);
-		if (open) { open.remove(); btn.textContent = 'Add'; return; }
+		if (open) open.remove();
+	}
+	function openFinishForm(hit, row) {
 		var today = M.localDate(new Date());
 		var date = el('input', { type: 'date', value: today, max: today, min: '1900-01-01', 'aria-label': 'Date finished' });
 		// Enter in the date box would submit the panel's search form.
@@ -1602,21 +1638,27 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				extra.finished = date.value;
 			}
 			if (picker.rating != null) extra.rating = picker.rating;
-			addBook(hit, btn, row, 'read', extra);
+			addBook(hit, row, 'read', extra);
 		});
+		var cancel = el('button', { type: 'button', class: 'edit-btn', text: 'Cancel' });
+		cancel.addEventListener('click', function () { closeFinishForm(row); });
 		row.after(el('div', { class: 'read-add-form' }, [
 			el('label', { class: 'finish-line' }, ['Finished on', date]),
 			el('div', { class: 'finish-line' }, [picker.group, picker.value]),
-			el('div', { class: 'finish-line' }, [go]),
+			el('div', { class: 'finish-line' }, [go, cancel]),
 		]));
-		btn.textContent = 'Cancel';
 		date.focus();
 	}
-	function addBook(hit, btn, row, shelf, extra) {
+	function addBook(hit, row, shelf, extra) {
 		if (!auth() || !auth().loggedIn()) return;
+		var actions = row.querySelector('.result-actions');
 		var go = finishFormOf(row) && finishFormOf(row).querySelector('.finish-btn');
-		btn.disabled = true;
-		if (go) { go.disabled = true; go.textContent = 'Adding…'; } else btn.textContent = 'Adding…';
+		var controls = actions.querySelectorAll('button, select');
+		var busy = function (on) {
+			controls.forEach(function (c) { c.disabled = on; });
+			if (go) { go.disabled = on; go.textContent = on ? 'Adding…' : 'Add as finished'; }
+		};
+		busy(true);
 		var old = row.querySelector('.result-msg');
 		if (old) old.remove();
 		var payload = { resource: 'bookadd', bookId: hit.bookId, shelf: shelf };
@@ -1630,9 +1672,8 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				var record = {};
 				Object.keys(body.book).forEach(function (k) { if (k !== 'warning') record[k] = body.book[k]; });
 				if (!body.book.pending) render(M.insertBook(currentData, record));
-				var form = finishFormOf(row);
-				if (form) form.remove();
-				btn.replaceWith(el('span', { class: 'when', text: 'Added' }));
+				closeFinishForm(row);
+				actions.replaceChildren(chip('Added to ' + SHELF_LABEL[shelf]));
 				// warning: added, but a finish date or rating didn't take.
 				if (warning) row.querySelector('.book-main').appendChild(el('span', { class: 'result-msg', role: 'status', text: warning }));
 				auth().status(warning || 'Added to ' + SHELF_LABEL[shelf] + ' in Hardcover.' + (body.book.pending ? ' It will show here after the sync.' : ''));
@@ -1641,79 +1682,65 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			.catch(function (err) {
 				// 409: already in the library, so trying again can't work.
 				if (err.status === 409) {
-					var f = finishFormOf(row);
-					if (f) f.remove();
-					btn.replaceWith(el('span', { class: 'when', text: 'Not added' }));
-				} else if (go) { btn.disabled = false; go.disabled = false; go.textContent = 'Add as finished'; }
-				else { btn.disabled = false; btn.textContent = 'Add'; }
+					closeFinishForm(row);
+					actions.replaceChildren(chip('Not added'));
+				} else busy(false);
 				row.querySelector('.book-main').appendChild(el('span', { class: 'result-msg', role: 'status', text: err.message }));
 			});
 	}
-	function buildAddPanel(shelf) {
-		var box = $(shelf + '-add');
-		var input = el('input', { type: 'search', autocomplete: 'off', enterkeyhint: 'search', placeholder: 'Title or author', 'aria-label': 'Search Hardcover for a book', maxlength: '120' });
-		var go = el('button', { type: 'submit', text: 'Search' });
-		var msg = el('span', { class: 'edit-msg', role: 'status' });
-		var results = el('div', { class: 'want-results' });
-		// × at the right of the box, shown while it holds text: empties the
-		// box and the results, and drops a search still on its way.
-		var clear = el('button', { type: 'button', class: 'search-clear hidden', 'aria-label': 'Clear the search', text: '×' });
-		var form = el('form', { class: 'book-edit want-add' }, [el('div', { class: 'search-line' }, [el('div', { class: 'search-box' }, [input, clear]), go]), msg, results]);
-		var seq = 0;
-		function showClear() { clear.classList.toggle('hidden', !input.value); }
-		input.addEventListener('input', showClear);
-		clear.addEventListener('click', function () {
-			seq++;
-			input.value = '';
-			results.replaceChildren();
-			msg.className = 'edit-msg';
-			msg.textContent = '';
-			go.disabled = false;
-			showClear();
-			input.focus();
-		});
-		form.addEventListener('submit', function (e) {
-			e.preventDefault();
-			var q = input.value.trim();
-			msg.className = 'edit-msg';
-			if (q.length < 2) { msg.textContent = 'Type at least two characters.'; return; }
-			if (!auth() || !auth().loggedIn()) { msg.className = 'edit-msg error'; msg.textContent = 'Log in again to search.'; return; }
-			var mine = ++seq;
-			go.disabled = true;
-			msg.textContent = 'Searching…';
-			// A search takes well under a second (probe RUN 9); past a few, say
-			// so, since the server is waiting out a slow or limited Hardcover.
-			var slow = setTimeout(function () { if (mine === seq) msg.textContent = 'Still searching… Hardcover is slow to answer.'; }, 4000);
-			postHardcover({ resource: 'booksearch', query: q })
-				.then(function (body) {
-					if (mine !== seq) return;
-					var hits = (body.search && body.search.results) || [];
-					results.replaceChildren.apply(results, hits.map(function (h) { return resultRow(h, shelf); }));
-					msg.textContent = hits.length ? '' : 'Nothing found on Hardcover.';
-				})
-				.catch(function (err) {
-					if (mine !== seq) return;
-					msg.className = 'edit-msg error';
-					msg.textContent = err.message;
-				})
-				.then(function () { clearTimeout(slow); if (mine === seq) go.disabled = false; });
-		});
-		box.appendChild(form);
-		return input;
+
+	// The card's state: seq drops the answer of a search that was closed.
+	var searchSeq = 0;
+	function renderSearchControls() {
+		// Logged out the box still filters the page; only Hardcover's search needs a login.
+		var loggedIn = !!(auth() && auth().loggedIn());
+		$('search-btn').classList.toggle('hidden', !loggedIn);
+		if (!loggedIn) closeResults();
 	}
-	var addInputs = {};
-	ADD_SHELVES.forEach(function (shelf) {
-		var btn = $(shelf + '-add-btn');
-		btn.addEventListener('click', function () {
-			var box = $(shelf + '-add');
-			if (!box.classList.contains('hidden')) { closeAdd(shelf); return; }
-			if (!addInputs[shelf]) addInputs[shelf] = buildAddPanel(shelf);
-			box.classList.remove('hidden');
-			btn.setAttribute('aria-expanded', 'true');
-			btn.textContent = 'Close';
-			addInputs[shelf].focus();
-		});
-	});
+	function closeResults() {
+		searchSeq++;
+		$('search-results').replaceChildren();
+		$('search-note').textContent = '';
+		$('search-btn').disabled = false;
+		$('search-close').classList.add('hidden');
+	}
+	function searchMessage(text) { $('search-results').replaceChildren(el('p', { class: 'card-note', text: text })); }
+	function runSearch(query) {
+		var q = query.replace(/\s+/g, ' ').trim();
+		if (!q || !auth() || !auth().loggedIn()) return;
+		if (q.length < 2) { searchMessage('Type at least two characters.'); return; }
+		var mine = ++searchSeq;
+		var note = $('search-note');
+		$('search-btn').disabled = true;
+		$('search-close').classList.remove('hidden');
+		note.textContent = 'Searching…';
+		// A search takes well under a second (probe RUN 9); past a few, say
+		// so, since the server is waiting out a slow or limited Hardcover.
+		var slow = setTimeout(function () { if (mine === searchSeq) note.textContent = 'Still searching… Hardcover is slow to answer.'; }, 4000);
+		postHardcover({ resource: 'booksearch', query: q })
+			.then(function (body) {
+				if (mine !== searchSeq) return;
+				var hits = (body.search && body.search.results) || [];
+				note.textContent = hits.length ? plural(hits.length, 'result') : '';
+				if (hits.length) $('search-results').replaceChildren.apply($('search-results'), hits.map(resultRow));
+				else searchMessage('Nothing on Hardcover matches “' + q + '”.');
+			})
+			.catch(function (err) {
+				if (mine !== searchSeq) return;
+				note.textContent = '';
+				searchMessage("Couldn't search: " + err.message);
+			})
+			.then(function () { clearTimeout(slow); if (mine === searchSeq) $('search-btn').disabled = false; });
+	}
+	// Typing (or clearing) filters every card; each goes back to its first page.
+	function applyPageFilter() {
+		$('search-clear').classList.toggle('hidden', !$('search-input').value);
+		if (currentData) render(currentData);
+	}
+	$('search-input').addEventListener('input', applyPageFilter);
+	$('search-clear').addEventListener('click', function () { $('search-input').value = ''; applyPageFilter(); $('search-input').focus(); });
+	$('search-close').addEventListener('click', function () { $('search-input').value = ''; closeResults(); applyPageFilter(); });
+	$('search-form').addEventListener('submit', function (e) { e.preventDefault(); runSearch($('search-input').value); });
 
 	document.querySelectorAll('[data-sort]').forEach(function (btn) {
 		btn.addEventListener('click', function () { renderFinished(finishedState.read, btn.getAttribute('data-sort')); });
