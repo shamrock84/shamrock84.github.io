@@ -91,7 +91,24 @@ export function validateListWrite(body) {
     if (!Number.isInteger(b.rating) || b.rating < 0 || b.rating > 10) return { error: 'rating must be a whole number from 0 (clear) to 10.' };
     return { value: { action: 'rate', igdbId: b.igdbId, rating: b.rating } };
   }
-  return { error: 'action must be "set", "remove" or "rate".' };
+  if (b.action === 'undo') {
+    if (!isIgdbId(b.igdbId)) return { error: 'igdbId must be a positive whole number.' };
+    return { value: { action: 'undo', igdbId: b.igdbId } };
+  }
+  return { error: 'action must be "set", "remove", "rate" or "undo".' };
+}
+
+// ---- Undo --------------------------------------------------------------------
+// Every set and remove first notes what the game had (`games:undo`, one field
+// per game: the last change only): its entry (or none), its dismissed mark,
+// and what the write left. `{ action: 'undo', igdbId }` puts both back as they
+// were, `since`, `added` and the imports' marks included, which a second `set`
+// could not. Refused when the game no longer is as that write left it (an
+// import moved it, or another device did).
+export const GAMES_UNDO_KEY = 'games:undo';
+export function sameEntry(current, after) {
+  if (!current || !after) return !current && !after;
+  return current.status === after.status && current.since === after.since;
 }
 
 // ---- Ratings ----------------------------------------------------------------------

@@ -243,6 +243,7 @@
 		.status-bar { position: sticky; bottom: 0; background: var(--bg); padding: 0.2rem 0; }
 		.status { min-height: 1.2em; margin-top: 0.4rem; font-size: 0.8rem; color: var(--muted); text-align: center; }
 		.status.error { color: var(--ir-text); }
+		.status .undo-link { margin-left: 0.4rem; border: none; background: none; padding: 0; font: inherit; color: var(--accent); font-weight: 600; cursor: pointer; text-decoration: underline; }
 		.status.ok { color: var(--gain-text); }
 
 		/* ---- Admin ------------------------------------------------------------ */
@@ -1865,6 +1866,13 @@
 		renderSearch();
 	}
 
+	// A set or remove offers Undo in the status line (myTV's): the server puts
+	// the game back as it was (gamelist.mjs).
+	function offerUndo(id, name) {
+		const undo = el('button', { type: 'button', class: 'undo-link', text: 'Undo', 'aria-label': `Undo the change to ${name}` });
+		undo.addEventListener('click', () => writeList(id, { action: 'undo', igdbId: id }, `Undone: ${name} is back as it was.`));
+		statusEl.appendChild(undo);
+	}
 	async function writeList(id, payload, done) {
 		if (!isLoggedIn() || listBusy.has(id)) return false;
 		let ok = false;
@@ -1895,10 +1903,12 @@
 
 	function setListed(g, status, since) {
 		const { igdbId, name, released, cover, url, platforms } = g;
-		writeList(igdbId, { action: 'set', status, game: { igdbId, name, released, cover, url, platforms }, ...(since ? { since } : {}) }, `${name}: ${LIST_LABEL[status]}.`);
+		writeList(igdbId, { action: 'set', status, game: { igdbId, name, released, cover, url, platforms }, ...(since ? { since } : {}) }, `${name}: ${LIST_LABEL[status]}.`)
+			.then((ok) => { if (ok) offerUndo(igdbId, name); });
 	}
 	function removeListed(g) {
-		writeList(g.igdbId, { action: 'remove', igdbId: g.igdbId }, `${g.name}: taken off ${LIST_LABEL[g.status]}.`);
+		writeList(g.igdbId, { action: 'remove', igdbId: g.igdbId }, `${g.name}: taken off ${LIST_LABEL[g.status]}.`)
+			.then((ok) => { if (ok) offerUndo(g.igdbId, g.name); });
 	}
 
 	const gameBtn = (text, onClick, busy, title) => {

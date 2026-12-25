@@ -155,7 +155,7 @@ import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib
 import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
 import { loadShows, publicShows, SHOWS_LAST_KEY, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, restoreWatchedDropped, ignoreAnticipated, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
 import { validateGameSearch, searchGames, igdbStore, steamMatches, gamesByIds } from './_lib/igdb.mjs';
-import { GAMES_LIST_KEY, GAMES_RATINGS_KEY, validateListWrite, validateGame, listEntry, importEntry, listGames, withRatings } from './_lib/gamelist.mjs';
+import { GAMES_LIST_KEY, GAMES_RATINGS_KEY, GAMES_UNDO_KEY, sameEntry, validateListWrite, validateGame, listEntry, importEntry, listGames, withRatings } from './_lib/gamelist.mjs';
 import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, readSettings, validateSettings, chosenPlatformIds } from './_lib/gamesettings.mjs';
 import { DISCOVER_CACHE_KEY, DISCOVER_IGNORED_KEY, discoverKey, discoverFresh, buildDiscover, ignoredIds, validateDiscoverWrite } from './_lib/gamesdiscover.mjs';
 import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, validSteamId, readSteam, appIdsToMatch, planImport, steamPlays, libraryDoc, withSteamPlay } from './_lib/steamimport.mjs';
@@ -790,10 +790,26 @@ async function handleGamesList(req, res) {
   }
   try {
     if (write && write.action === 'set') {
-      const [hash] = await storeHashGetAll(store, [GAMES_LIST_KEY]);
-      await storeHashSet(store, GAMES_LIST_KEY, String(write.game.igdbId), listEntry(hash[String(write.game.igdbId)], write));
+      const id = String(write.game.igdbId);
+      const [hash, dismissed] = await storeHashGetAll(store, [GAMES_LIST_KEY, GAMES_DISMISSED_KEY]);
+      const entry = listEntry(hash[id], write);
+      await storeHashSet(store, GAMES_UNDO_KEY, id, { entry: hash[id] || null, dismissed: dismissed[id] || null, after: { status: entry.status, since: entry.since } });
+      await storeHashSet(store, GAMES_LIST_KEY, id, entry);
       // Placed by hand: the Steam import may see it again.
-      await storeHashDelete(store, GAMES_DISMISSED_KEY, String(write.game.igdbId));
+      await storeHashDelete(store, GAMES_DISMISSED_KEY, id);
+    } else if (write && write.action === 'undo') {
+      const id = String(write.igdbId);
+      const [hash, undo] = await storeHashGetAll(store, [GAMES_LIST_KEY, GAMES_UNDO_KEY]);
+      const was = undo[id];
+      if (!was || !sameEntry(hash[id], was.after)) {
+        res.status(409).json({ error: `Nothing was saved — ${was ? 'that game has changed since' : 'there is nothing to undo for that game'}.` });
+        return;
+      }
+      if (was.entry) await storeHashSet(store, GAMES_LIST_KEY, id, was.entry);
+      else await storeHashDelete(store, GAMES_LIST_KEY, id);
+      if (was.dismissed) await storeHashSet(store, GAMES_DISMISSED_KEY, id, was.dismissed);
+      else await storeHashDelete(store, GAMES_DISMISSED_KEY, id);
+      await storeHashDelete(store, GAMES_UNDO_KEY, id);
     } else if (write && write.action === 'rate') {
       // A listed game, or one in an import's library (the Library card rates
       // games on no list too); never an id the manager has nowhere.
@@ -809,6 +825,9 @@ async function handleGamesList(req, res) {
       if (write.rating) await storeHashSet(store, GAMES_RATINGS_KEY, String(write.igdbId), { rating: write.rating, at: new Date().toISOString() });
       else await storeHashDelete(store, GAMES_RATINGS_KEY, String(write.igdbId));
     } else if (write) {
+      const id = String(write.igdbId);
+      const [hash, dismissed] = await storeHashGetAll(store, [GAMES_LIST_KEY, GAMES_DISMISSED_KEY]);
+      await storeHashSet(store, GAMES_UNDO_KEY, id, { entry: hash[id] || null, dismissed: dismissed[id] || null, after: null });
       await storeHashDelete(store, GAMES_LIST_KEY, String(write.igdbId));
       // Taken off by hand: the Steam import never puts it back.
       await storeHashSet(store, GAMES_DISMISSED_KEY, String(write.igdbId), { at: new Date().toISOString() });

@@ -479,6 +479,7 @@
 		.status-bar { position: sticky; bottom: 0; background: var(--bg); padding: 0.2rem 0; }
 		.status { min-height: 1.2em; margin-top: 0.4rem; font-size: 0.8rem; color: var(--muted); text-align: center; }
 		.status.error { color: var(--ir-text); }
+		.status .undo-link { margin-left: 0.4rem; border: none; background: none; padding: 0; font: inherit; color: var(--accent); font-weight: 600; cursor: pointer; text-decoration: underline; }
 		.status.ok { color: var(--gain-text); }
 
 		/* ---- Admin ------------------------------------------------------------ */
@@ -1109,6 +1110,43 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	function iconButton(text, label, title, cls) {
 		return el('button', { type: 'button', class: 'tile-btn' + (cls || ''), text: text, title: title, 'aria-label': label });
 	}
+	// Undo (myTV's status-line link): the moves that lead back to the shelf
+	// the book was on. None back to Want to read: ▶ from there starts a read,
+	// and moving back was never measured.
+	var UNDO = {
+		pause: { reading: ['bookresume'] },
+		stop: { reading: ['bookresume'], paused: ['bookresume', 'bookpause'] },
+		resume: { paused: ['bookpause'], dnf: ['bookstop'] },
+	};
+	var SHELF_OF = { reading: 'Reading', paused: 'Paused', dnf: 'Did not finish' };
+	function undoFor(b, kind) {
+		var steps = UNDO[kind] && UNDO[kind][b.status];
+		return steps ? function () { undoMove(b.id, b.title, b.status, steps); } : null;
+	}
+	function undoMove(id, title, was, steps) {
+		var a = auth();
+		if (!a || !a.loggedIn()) return;
+		a.status('Undoing…');
+		var now = null;
+		steps.reduce(function (done, resource) {
+			return done.then(function () {
+				return postHardcover({ resource: resource, userBookId: id }).then(function (body) {
+					if (!body.book) throw new Error('Hardcover sent nothing back.');
+					now = body.book.status;
+					// Each step shows, so a failed second one leaves the page true.
+					render(M.mergeBook(currentData, id, body.book));
+				});
+			});
+		}, Promise.resolve())
+			.then(function () {
+				a.status(now === was ? 'Undone: ' + title + ' is back on ' + SHELF_OF[was] + '.' : 'Sent, but Hardcover did not move it back. Sync to check.', now === was ? 'ok' : 'error');
+				a.sync({ quiet: true });
+			})
+			.catch(function (err) {
+				a.status("Couldn't undo: " + err.message, 'error');
+				a.sync({ quiet: true });
+			});
+	}
 	function moveButton(b, kind) {
 		var m = MOVES[kind];
 		var btn = iconButton(m.text, 'Move ' + b.title + ' to ' + m.name, 'Move to ' + m.name, m.cls);
@@ -1121,7 +1159,8 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				.then(function (body) {
 					if (!body.book) throw new Error('Hardcover sent nothing back.');
 					render(M.mergeBook(currentData, b.id, body.book));
-					a.status(body.book.status === m.to ? 'Moved to ' + m.name + ' in Hardcover.' : 'Sent, but Hardcover did not move it to ' + m.name + '. Sync to check.');
+					var moved = body.book.status === m.to;
+					a.status(moved ? 'Moved to ' + m.name + ' in Hardcover.' : 'Sent, but Hardcover did not move it to ' + m.name + '. Sync to check.', '', moved ? undoFor(b, kind) : null);
 					a.sync({ quiet: true });
 				})
 				.catch(function (err) {
@@ -1241,7 +1280,8 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				.then(function (body) {
 					if (!body.book) throw new Error('Hardcover sent nothing back.');
 					render(M.mergeBook(data, b.id, body.book));
-					a.status(body.book.status === 'paused' ? 'Paused in Hardcover.' : 'Sent, but Hardcover did not pause it. Sync to check.');
+					var paused = body.book.status === 'paused';
+					a.status(paused ? 'Paused in Hardcover.' : 'Sent, but Hardcover did not pause it. Sync to check.', '', paused ? function () { undoMove(b.id, b.title, 'reading', ['bookresume']); } : null);
 					a.sync({ quiet: true });
 				})
 				.catch(function (err) {
@@ -2814,7 +2854,16 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		loggedIn: isLoggedIn,
 		token: () => authToken,
 		expire: expireSession,
-		status: (text) => setStatus(text),
+		status: (text, kind, undo) => {
+			setStatus(text, kind);
+			if (!undo) return;
+			const link = document.createElement('button');
+			link.type = 'button';
+			link.className = 'undo-link';
+			link.textContent = 'Undo';
+			link.addEventListener('click', undo);
+			statusEl.appendChild(link);
+		},
 		sync: (opts) => triggerBooksSync(opts),
 	};
 
