@@ -30,7 +30,9 @@
 // in the library at all (adding would move it); `resource=bookresume`
 // ({ userBookId }) moves a Want to Read, Paused or Did Not Finish book to
 // Currently Reading (the page's Reading and Resume buttons);
-// `resource=bookpause` ({ userBookId }) moves Currently Reading to Paused.
+// `resource=bookpause` ({ userBookId }) moves Currently Reading to Paused;
+// `resource=bookstop` ({ userBookId }) moves Reading or Paused to Did Not
+// Finish.
 //
 // mytv.html (myTV) rides here as well: its Admin tab's Tasks and Quick Links
 // are `?resource=tvtasks` / `?resource=tvquicklinks`, keys `tv:*`, same gating.
@@ -160,7 +162,7 @@ import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, G
 import { LIBRARY_DETAILS_KEY, detailIdsToFetch, detailEntry, buildLibrary } from './_lib/gameslibrary.mjs';
 import { EPIC_TOKEN_KEY, EPIC_MATCH_KEY, EPIC_LIBRARY_KEY, validEpicCode, exchangeEpicCode, refreshEpic, readEpicLibrary, catalogToFetch, readEpicCatalog, epicKeysToMatch, epicMatches, epicLibraryDoc, MATCH_VERSION, withEpicOwned } from './_lib/epicimport.mjs';
 import { PSN_MATCH_KEY, PSN_LIBRARY_KEY, readPsn, keysToMatch, psnMatches, psnPlays, psnLibraryDoc, withPsnPlay } from './_lib/psnimport.mjs';
-import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook } from './_lib/bookupdate.mjs';
+import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook, stopBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
 // would show each page the other's tasks and toolbar.
@@ -537,17 +539,18 @@ export function validTokenText(raw) {
 
 // myBooks → Hardcover (api/_lib/bookupdate.mjs). POST only; the login is
 // checked before anything reaches Hardcover, then the body is validated.
-// The five Hardcover resources share this gate and differ only in what they
+// The six Hardcover resources share this gate and differ only in what they
 // validate, call and answer: bookupdate (progress/review), booksearch (the
 // Add a book search; POST so the query isn't cached or logged in a URL) and
-// bookadd (adds to the card's shelf), bookresume (Want/Paused/DNF → Reading)
-// and bookpause (Reading → Paused).
+// bookadd (adds to the card's shelf), bookresume (Want/Paused/DNF → Reading),
+// bookpause (Reading → Paused) and bookstop (Reading/Paused → Did not finish).
 const HARDCOVER_RESOURCES = {
   bookupdate: { validate: validateBookUpdate, run: updateReadingBook, key: 'book', verb: 'save to' },
   booksearch: { validate: validateBookSearch, run: searchBooks, key: 'search', verb: 'search' },
   bookadd: { validate: validateBookAdd, run: addBook, key: 'book', verb: 'add to' },
   bookresume: { validate: validateBookResume, run: resumeBook, key: 'book', verb: 'resume in' },
   bookpause: { validate: validateBookResume, run: pauseBook, key: 'book', verb: 'pause in' },
+  bookstop: { validate: validateBookResume, run: stopBook, key: 'book', verb: 'stop in' },
 };
 async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
   const spec = HARDCOVER_RESOURCES[resource];

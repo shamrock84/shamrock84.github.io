@@ -19,7 +19,7 @@
 import assert from 'node:assert/strict';
 import { validateBookUpdate, updateReadingBook, openRead, pageFields, progressPages, MAX_REVIEW_CHARS, HARDCOVER_ENDPOINT } from '../api/_lib/bookupdate.mjs';
 import { HARDCOVER_ENDPOINT as SYNC_ENDPOINT, roundedPopularity as syncPopularity, toBookRecord, STATUS_KEYS } from './lib/hardcover.mjs';
-import { validateBookResume, resumeBook, pauseBook, PAUSED_STATUS_ID, MOVABLE_TO_READING } from '../api/_lib/bookupdate.mjs';
+import { validateBookResume, resumeBook, pauseBook, stopBook, PAUSED_STATUS_ID, MOVABLE_TO_READING } from '../api/_lib/bookupdate.mjs';
 import { hardcoverQuery, retryAfterMs, callName, HARDCOVER_TIMEOUT_MS, ADD_READBACK_WAITS_MS } from '../api/_lib/bookupdate.mjs';
 import { validateBookSearch, validateBookAdd, searchHit, searchBooks, addBook, addedRecord, ADD_SHELVES, roundedPopularity, SHELF_NAMES, SEARCH_RESULTS } from '../api/_lib/bookupdate.mjs';
 import handler, { validTokenText } from '../api/fam.js';
@@ -194,6 +194,22 @@ const READING = { id: 21639300, user_id: 214771, status_id: 2, has_review: false
   for (const status_id of [1, 3, 4, 5]) {
     const other = fakeHardcover({ row: { ...READING, status_id } });
     await assert.rejects(pauseBook('t', { userBookId: READING.id }, other.fetchImpl), (err) => err.status === 409 && /no longer Currently Reading/.test(err.message));
+    assert.ok(!other.calls.some((c) => c.query.startsWith('mutation')), `status ${status_id}: nothing sent`);
+  }
+}
+{
+  // Did not finish: ONLY status_id 5, from Currently Reading or Paused.
+  for (const status_id of [2, 4]) {
+    const hc = fakeHardcover({ row: { ...READING, status_id } });
+    const out = await stopBook('t', { userBookId: READING.id }, hc.fetchImpl);
+    const muts = hc.calls.filter((c) => c.query.startsWith('mutation'));
+    assert.equal(muts.length, 1);
+    assert.deepEqual(muts[0].variables, { id: READING.id, o: { status_id: 5 } }, 'status_id 5 and nothing else');
+    assert.equal(out.status, 'dnf');
+  }
+  for (const status_id of [1, 3, 5]) {
+    const other = fakeHardcover({ row: { ...READING, status_id } });
+    await assert.rejects(stopBook('t', { userBookId: READING.id }, other.fetchImpl), (err) => err.status === 409 && /no longer Currently Reading or Paused/.test(err.message));
     assert.ok(!other.calls.some((c) => c.query.startsWith('mutation')), `status ${status_id}: nothing sent`);
   }
 }
@@ -546,7 +562,7 @@ function fakeLibrary({ library = [], books = [175280, 984550], insertError = nul
   const hc = fakeLibrary();
   const counting = async (...a) => { hits++; return hc.fetchImpl(...a); };
   try {
-    for (const body of [{ resource: 'booksearch', query: 'piranesi' }, { resource: 'bookadd', bookId: 175280 }, { resource: 'bookresume', userBookId: 5 }, { resource: 'bookpause', userBookId: 5 }]) {
+    for (const body of [{ resource: 'booksearch', query: 'piranesi' }, { resource: 'bookadd', bookId: 175280 }, { resource: 'bookresume', userBookId: 5 }, { resource: 'bookpause', userBookId: 5 }, { resource: 'bookstop', userBookId: 5 }]) {
       assert.equal((await call(body, null, counting)).code, 401, `${body.resource}: no login → 401`);
       assert.equal((await call(body, 'bogus', counting)).code, 401);
       assert.equal((await call({ resource: body.resource }, null, counting, 'GET')).code, 405, `${body.resource}: GET refused`);

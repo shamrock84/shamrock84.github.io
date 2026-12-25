@@ -192,14 +192,14 @@ const M = ctx.MyBooks;
   assert.ok(!('rating' in sent) && !('review' in sent), 'Save never sends a rating or a review: those finish the book');
 }
 
-// ---- Resume: Paused rows get a button the size of Update ----------------------
+// ---- Moves: myGames' round buttons, per list ---------------------------------
 {
-  assert.ok(html.includes("(paused ? resumeButton(b) : editButton(b))"), 'Resume on Paused, Update on Reading, logged in only');
-  assert.ok(html.includes("class: 'edit-btn row-btn', text: label") && html.includes(".progress-meta .edit-btn, .list-row .row-btn {"), 'Resume and Read share the Update button style, so the same size');
-  assert.ok(html.includes("auth() && auth().loggedIn() ? resumeButton(b) : null,"), 'Did not finish rows get Resume, logged in');
-  assert.ok(html.includes("auth() && auth().loggedIn() ? readButton(b) : null,"), 'Want to read rows get Reading, logged in');
+  assert.ok(html.includes("(paused ? moves(['resume', 'stop'], b) : readingActions(b))"), 'Paused: resume and stop; Reading: its own group; logged in only');
+  assert.ok(html.includes("box.append(update, moveButton(b, 'pause'), finish, moveButton(b, 'stop'));"), 'Reading: Update, pause, finish, stop');
+  assert.equal(html.split("auth() && auth().loggedIn() ? moves(['resume'], b) : null,").length - 1, 2, 'Want to read and Did not finish rows get ▶, logged in');
+  assert.ok(html.includes("resume: { resource: 'bookresume'") && html.includes("pause: { resource: 'bookpause'") && html.includes("stop: { resource: 'bookstop'"), 'each move has its resource');
   assert.ok(!html.includes("'added ' + M.shortDate"), 'Want to read rows no longer show the added date');
-  assert.ok(html.includes("resource: 'bookresume', userBookId: b.id"), 'posts only the userBookId');
+  assert.ok(html.includes("resource: m.resource, userBookId: b.id"), 'posts only the userBookId');
 }
 
 // ---- The totals jump to their cards, below the quick links toolbar ------------
@@ -256,9 +256,9 @@ const M = ctx.MyBooks;
   assert.ok(html.includes("resource: 'bookupdate'"), 'the Update form posts resource=bookupdate');
   // Save posts editPayload only; a rating (which finishes the book in
   // Hardcover) and the review go only through the confirmed Finish button.
-  const submitSrc = html.slice(html.indexOf("form.addEventListener('submit'", html.indexOf('function editForm')), html.indexOf("finish.addEventListener('click'"));
+  const submitSrc = html.slice(html.indexOf("form.addEventListener('submit'", html.indexOf('function editForm')), html.indexOf("finish.addEventListener('click'", html.indexOf('function editForm')));
   assert.ok(submitSrc.includes('M.editPayload(') && !/rating|review/i.test(submitSrc), 'Save never sends a rating or a review');
-  assert.ok(html.includes("auth() && auth().loggedIn() ? (paused ? resumeButton(b) : editButton(b)) : null"), 'Update only on Reading (Paused gets Resume), only logged in');
+  assert.ok(html.includes("var update = editButton(b, box);") && html.split("editButton(b").length === 3, 'Update only on Reading');
 }
 
 // ---- the committed snapshot: every book has what the page needs -----------
@@ -349,8 +349,8 @@ const M = ctx.MyBooks;
   for (const [id, name] of [['h-years', 'History'], ['h-reading', 'Reading'], ['h-finished', 'Finished']]) {
     assert.ok(html.includes(`id="${id}">${name}</h2>`), `the ${id} card is called ${name}`);
   }
-  assert.ok(/el\('div', \{ class: 'progress-meta' \}, \[\s*el\('span', \{ class: 'book-meta', text: M\.progressLine\(b\)[^\n]*\n\s*auth\(\) && auth\(\)\.loggedIn\(\) \? \(paused \? resumeButton\(b\) : editButton\(b\)\)/.test(html), 'Update (or Resume) sits on the progress line');
-  assert.ok(html.includes("btn.closest('.progress-meta').after(editForm(b, btn))"), 'its form opens below that line, not inside it');
+  assert.ok(/el\('div', \{ class: 'progress-meta' \}, \[\s*el\('span', \{ class: 'book-meta', text: M\.progressLine\(b\)[^\n]*\n\s*auth\(\) && auth\(\)\.loggedIn\(\) \? \(paused \? moves/.test(html), 'the row\'s buttons sit on the progress line');
+  assert.ok(html.includes("btn.closest('.progress-meta').after(editForm(b, btn, hide))"), 'its form opens below that line, not inside it');
   assert.ok(html.includes("[g.reading.length, 'Reading', ") && !html.includes('Reading now'), "the stats row says Reading, like the card");
   assert.ok(!html.includes("years-note") && !html.includes('have a finish date'), "History has no finish-date footnote");
 }
