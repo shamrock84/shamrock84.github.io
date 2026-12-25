@@ -334,13 +334,19 @@
 		.rating-row[aria-expanded="true"] .bar > div { background: var(--accent); }
 		h3 { margin: 0.4rem 0 0; font-size: 0.95rem; }
 
-		.pills { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-		.pill {
-			min-height: 44px; padding: 0 0.9rem; border-radius: 999px; border: 1px solid var(--border);
-			background: var(--card-bg); color: var(--text); font: inherit; font-size: 0.85rem; cursor: pointer;
+		/* Finished's Recent / Rating (mytv.html's view toggle; keep in step):
+		   clicking the chosen button again reverses the order. */
+		.view-toggle { display: inline-flex; gap: 0.3rem; margin-left: auto; }
+		.view-btn {
+			border: 1px solid var(--border); background: var(--card-bg); color: var(--muted);
+			padding: 0.2rem 0.7rem; border-radius: 999px; font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer;
 		}
-		.pill[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
-		.pill:focus-visible, .more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		.view-btn:hover:not(.active) { color: var(--accent); border-color: var(--accent); }
+		.view-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; cursor: default; }
+		/* A sort toggle's chosen button flips its order (↓/↑, cardReverse). */
+		.view-btn.active.reversible { cursor: pointer; }
+		.view-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		.more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 		/* Reading / Paused pages of three: ‹ 1–3 of 4 ›, the look of
 		   fish.html's photo pager, at the card's foot. */
 		.pager { display: flex; align-items: center; justify-content: center; gap: 0.6rem; margin-top: auto; font-size: 0.8rem; color: var(--muted); }
@@ -655,9 +661,9 @@
 			<div class="card-head">
 				<h2 class="card-heading" id="h-finished">Finished</h2>
 				<span class="head-right">
-					<span class="pills" role="group" aria-label="Sort finished books">
-						<button type="button" class="pill" data-sort="newest" aria-pressed="true">Newest</button>
-						<button type="button" class="pill" data-sort="top" aria-pressed="false">Top rated</button>
+					<span class="view-toggle" role="group" aria-label="Sort finished books">
+						<button type="button" class="view-btn" data-sort="recent" aria-pressed="true">Recent</button>
+						<button type="button" class="view-btn" data-sort="rating" aria-pressed="false">Rating</button>
 					</span>
 				</span>
 			</div>
@@ -744,6 +750,14 @@ var MyBooks = (function () {
 	}
 
 	// Highest rating first; unrated last; then newest.
+	// Finished's order: 'recent' or 'rating', reversed or not. Undated (recent)
+	// and unrated (rating) books stay last either way, as myGames' do.
+	function sortFinished(books, sort, reverse) {
+		var sorted = sort === 'rating' ? sortTopRated(books) : sortNewest(books);
+		if (!reverse) return sorted;
+		var has = function (b) { return sort === 'rating' ? b.rating != null : !!b.finished; };
+		return sorted.filter(has).reverse().concat(sorted.filter(function (b) { return !has(b); }));
+	}
 	function sortTopRated(books) {
 		var newest = sortNewest(books);
 		var rank = new Map(newest.map(function (b, i) { return [b, i]; }));
@@ -1009,7 +1023,7 @@ var MyBooks = (function () {
 
 	return {
 		editPayload: editPayload, mergeBook: mergeBook, insertBook: insertBook, searchMeta: searchMeta, matchBooks: matchBooks,
-		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated,
+		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated, sortFinished: sortFinished,
 		perYear: perYear, booksInYear: booksInYear, booksWithRating: booksWithRating, sortPopular: sortPopular, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
 		finishPayload: finishPayload, nextRating: nextRating, localDate: localDate,
 		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine, totalPages: totalPages,
@@ -1542,7 +1556,14 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		if (ratingOpen != null) slot.appendChild(coverPanel('rating-books', ratingOpen + '★', M.booksWithRating(books, ratingOpen), function () { ratingOpen = null; redraw(); }));
 	}
 
-	var finishedState = { mode: 'newest', read: [] };
+	// The sort and direction are kept in this browser.
+	var SORTS = { recent: ['Most recently finished first', 'Oldest first'], rating: ['Best first', 'Worst first'] };
+	var finishedState = { mode: 'recent', reverse: false, read: [] };
+	try {
+		var savedSort = localStorage.getItem('mybooks.finishedView');
+		if (SORTS[savedSort]) finishedState.mode = savedSort;
+		finishedState.reverse = localStorage.getItem('mybooks.finishedView:reverse') === '1';
+	} catch (e) { /* Recent */ }
 	// ---- Re-rating (Finished and Reviews, logged in) ----------------------
 	// myTV's: tapping a book's stars opens a bar under that card's strip.
 	// Save posts resource=bookrate; the date finished stays as it was.
@@ -1601,9 +1622,9 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	}
 
 	function renderFinished(read, mode) {
-		finishedState = { mode: mode, read: read };
+		finishedState = { mode: mode, reverse: finishedState.reverse, read: read };
 		closeRateBar('finished');
-		var sorted = mode === 'top' ? M.sortTopRated(read) : M.sortNewest(read);
+		var sorted = M.sortFinished(read, mode, finishedState.reverse);
 		fill('finished', sorted.map(function (b) {
 			var url = M.bookUrl(b);
 			var when = b.finished ? M.shortDate(b.finished) : '';
@@ -1620,7 +1641,14 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			]);
 		}), pageQuery() ? noMatch() : 'No finished books yet.');
 		resetStrip('finished');
-		document.querySelectorAll('[data-sort]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-sort') === mode)); });
+		document.querySelectorAll('[data-sort]').forEach(function (b) {
+			var sort = b.getAttribute('data-sort'), on = sort === mode, rev = on && finishedState.reverse;
+			b.classList.toggle('active', on);
+			b.classList.toggle('reversible', on);
+			b.setAttribute('aria-pressed', String(on));
+			b.textContent = (sort === 'recent' ? 'Recent' : 'Rating') + (on ? (rev ? ' ↑' : ' ↓') : '');
+			b.title = on ? SORTS[sort][rev ? 1 : 0] + '. Click for ' + SORTS[sort][rev ? 0 : 1].toLowerCase() + '.' : SORTS[sort][0];
+		});
 	}
 
 	function renderReviews(books) {
@@ -1906,7 +1934,15 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	$('search-form').addEventListener('submit', function (e) { e.preventDefault(); runSearch($('search-input').value); });
 
 	document.querySelectorAll('[data-sort]').forEach(function (btn) {
-		btn.addEventListener('click', function () { renderFinished(finishedState.read, btn.getAttribute('data-sort')); });
+		btn.addEventListener('click', function () {
+			var sort = btn.getAttribute('data-sort');
+			finishedState.reverse = sort === finishedState.mode && !finishedState.reverse;
+			try {
+				localStorage.setItem('mybooks.finishedView', sort);
+				localStorage.setItem('mybooks.finishedView:reverse', finishedState.reverse ? '1' : '0');
+			} catch (e) { /* the view still switches */ }
+			renderFinished(finishedState.read, sort);
+		});
 	});
 
 	fetch('data/books.json', { cache: 'no-cache' })

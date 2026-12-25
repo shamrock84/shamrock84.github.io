@@ -66,5 +66,7 @@ export function buildLibrary({ steamLib, psnLib, epicLib, details, ratings, list
     if (e && typeof e.status === 'string') g.status = e.status;
     games.push(g);
   }
-  return { games, missing };
+  // The newest import's time, for the page's "updated" line.
+  const updatedAt = [steamLib, psnLib, epicLib].map((l) => (l && typeof l.at === 'string' ? l.at : '')).sort().pop() || null;
+  return { games, missing, updatedAt };
 }
