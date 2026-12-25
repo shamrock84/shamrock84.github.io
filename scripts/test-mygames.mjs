@@ -23,7 +23,7 @@ import { TASKS_KEY as VIKINGS_TASKS_KEY, QUICKLINKS_KEY as VIKINGS_QUICKLINKS_KE
 import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KEY } from '../api/bangers.js';
 import { createToken } from '../api/_lib/auth.mjs';
 import { validateGameSearch, apicalypseString, searchQuery, gameHit, searchGames, forgetIgdbToken, IGDB_TOKEN_KEY, SEARCH_RESULTS, SEARCH_FETCH, isAddon, platformName, rankHits, nameQuery, NAME_FETCH } from '../api/_lib/igdb.mjs';
-import { GAMES_LIST_KEY, GAMES_RATINGS_KEY, validateGame, validateListWrite, listEntry, listGames, importEntry, withRatings } from '../api/_lib/gamelist.mjs';
+import { GAMES_LIST_KEY, GAMES_RATINGS_KEY, validateGame, validateListWrite, listEntry, listGames, importEntry, withRatings, GAMES_UNDO_KEY } from '../api/_lib/gamelist.mjs';
 import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, RECENT_DAYS, FALLBACK_COUNT, readSteam, appIdsToMatch, steamPlayingIds, planSteamImport, libraryDoc, validSteamId, withSteamPlay } from '../api/_lib/steamimport.mjs';
 import { steamMatches, gamesByIds } from '../api/_lib/igdb.mjs';
 import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, defaultSettings, readSettings, validateSettings, chosenPlatformIds } from '../api/_lib/gamesettings.mjs';
@@ -38,7 +38,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
 
 // ---- Admin: the games keys are their own -------------------------------------
 {
-  const games = [GAMES_TASKS_KEY, GAMES_QUICKLINKS_KEY, GAMES_LIST_KEY, STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, GAMES_SETTINGS_KEY];
+  const games = [GAMES_TASKS_KEY, GAMES_QUICKLINKS_KEY, GAMES_LIST_KEY, STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, GAMES_DISMISSED_KEY, GAMES_SETTINGS_KEY, GAMES_UNDO_KEY];
   assert.equal(new Set(games).size, games.length, 'no two games keys alike');
   const others = [TASKS_KEY, QUICKLINKS_KEY, FISH_TASKS_KEY, FISH_QUICKLINKS_KEY, FISH_TRIPS_KEY, FISH_LURES_KEY, BOOKS_TASKS_KEY, BOOKS_QUICKLINKS_KEY, TV_TASKS_KEY, TV_QUICKLINKS_KEY, VIKINGS_TASKS_KEY, VIKINGS_QUICKLINKS_KEY, BANGERS_TASKS_KEY, BANGERS_QUICKLINKS_KEY];
   for (const k of games) assert.ok(!others.includes(k), `${k} is shared with another page`);
@@ -390,6 +390,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   let failWrites = false;
   const dismissedLog = [];
   const ratings = new Map();
+  const undos = new Map();
   const libs = new Map(); // string keys (the import libraries), read with GET
   globalThis.fetch = async (url, init) => {
     assert.ok(String(url).startsWith('https://fake-upstash.test'), `only the store is called: ${url}`);
@@ -398,6 +399,11 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     const commands = JSON.parse(init.body);
     const out = commands.map(([cmd, key, field, val]) => {
       if (key === GAMES_DISMISSED_KEY) { if (failWrites) return { error: 'ERR boom' }; dismissedLog.push([cmd, field]); return { result: 1 }; }
+      if (key === GAMES_UNDO_KEY) {
+        if (cmd === 'HGETALL') return { result: [...undos].flat() };
+        if (cmd === 'HSET') { undos.set(field, val); return { result: 1 }; }
+        if (cmd === 'HDEL') return { result: undos.delete(field) ? 1 : 0 };
+      }
       if (key === GAMES_RATINGS_KEY) {
         if (cmd === 'HGETALL') return { result: [...ratings].flat() };
         if (cmd === 'HSET') { ratings.set(field, val); return { result: 1 }; }
@@ -485,6 +491,25 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     r = await call('POST', { body: { resource: 'gameslist', action: 'rate', igdbId: 3, rating: 0 }, token: good });
     assert.equal(r.body.games[0].rating, undefined, '0 clears');
     assert.equal(ratings.size, 0, 'cleared is gone, not stored as 0');
+
+    // Undo: the entry comes back as it was, `since` and all; only once.
+    const before = hash.get('3');
+    const post = (body) => call('POST', { body: { resource: 'gameslist', ...body }, token: good });
+    await new Promise((ok) => setTimeout(ok, 5));
+    await post({ action: 'set', status: 'beaten', game: celeste });
+    assert.equal((await post({ action: 'undo', igdbId: 3 })).code, 200);
+    assert.equal(hash.get('3'), before, 'put back exactly');
+    assert.equal((await post({ action: 'undo', igdbId: 3 })).code, 409, 'nothing left to undo');
+    await post({ action: 'remove', igdbId: 3 });
+    await post({ action: 'undo', igdbId: 3 });
+    assert.equal(hash.get('3'), before, 'a remove is undone too');
+    await post({ action: 'set', status: 'playing', game: hades });
+    await post({ action: 'undo', igdbId: 113112 });
+    assert.ok(!hash.has('113112'), 'undoing a first add takes it off');
+    await post({ action: 'set', status: 'paused', game: celeste });
+    hash.set('3', before); // moved by something else since
+    assert.equal((await post({ action: 'undo', igdbId: 3 })).code, 409, 'changed since: refused');
+    assert.equal(hash.get('3'), before);
 
     failWrites = true;
     const failed = await call('POST', { body: { resource: 'gameslist', action: 'remove', igdbId: 3 }, token: good });
