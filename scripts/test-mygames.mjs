@@ -1269,15 +1269,15 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   assert.equal(ctx.steamPlayText(null), '');
   assert.equal(ctx.steamPlayText({ minutes: 0, lastPlayed: 1738500000 }), '', 'never played: nothing');
   assert.equal(ctx.steamPlayText({ minutes: 3324, lastPlayed: null }), '55h on Steam');
-  assert.equal(ctx.steamPlayText({ minutes: 3324, lastPlayed: Date.parse('2025-02-02T18:00:00Z') / 1000 }), '55h on Steam · played Feb 2, 2025', 'another year shows the year');
+  assert.equal(ctx.steamPlayText({ minutes: 3324, lastPlayed: Date.parse('2025-02-02T18:00:00Z') / 1000 }), '55h on Steam · played 02/02/25');
   const thisYear = new Date().toLocaleString('en-US', { timeZone: 'America/Chicago', year: 'numeric' });
   const t = Date.parse(`${thisYear}-03-04T18:00:00Z`) / 1000;
-  assert.equal(ctx.steamPlayText({ minutes: 90, lastPlayed: t }), '1.5h on Steam · played Mar 4', 'this year leaves it out');
+  assert.equal(ctx.steamPlayText({ minutes: 90, lastPlayed: t }), `1.5h on Steam · played 03/04/${thisYear.slice(2)}`);
   // Central, not UTC: 03:00 UTC on the 5th is still the 4th in Chicago.
-  assert.equal(ctx.steamPlayText({ minutes: 90, lastPlayed: Date.parse('2025-03-05T03:00:00Z') / 1000 }), '1.5h on Steam · played Mar 4, 2025');
+  assert.equal(ctx.steamPlayText({ minutes: 90, lastPlayed: Date.parse('2025-03-05T03:00:00Z') / 1000 }), '1.5h on Steam · played 03/04/25');
   assert.ok(html.includes("if (status === 'playing') return rows.sort((a, b) => playedAt(b) - playedAt(a)"), 'Playing: last played first');
   // Both platforms: each one's hours, then the latest play on either.
-  assert.equal(ctx.playText({ steam: { minutes: 408, lastPlayed: Date.parse('2025-11-02T18:00:00Z') / 1000 }, psn: { minutes: 720, lastPlayed: Date.parse('2025-12-03T18:00:00Z') / 1000 } }), '6.8h on Steam · 12h on PlayStation · played Dec 3, 2025');
+  assert.equal(ctx.playText({ steam: { minutes: 408, lastPlayed: Date.parse('2025-11-02T18:00:00Z') / 1000 }, psn: { minutes: 720, lastPlayed: Date.parse('2025-12-03T18:00:00Z') / 1000 } }), '6.8h on Steam · 12h on PlayStation · played 12/03/25');
   assert.equal(ctx.playText({ psn: { minutes: 10146, lastPlayed: null } }), '169h on PlayStation');
   assert.equal(ctx.playText({ steam: { minutes: 0, lastPlayed: 5 }, psn: { minutes: 0 } }), '');
   {
@@ -1286,7 +1286,7 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
     assert.equal(pc.playedAt({ steam: { lastPlayed: 100 }, psn: { lastPlayed: 200 }, since: '2020-01-01' }), 200000, 'the later of the two');
     assert.equal(pc.playedAt({ since: '2020-01-01T00:00:00Z' }), Date.parse('2020-01-01T00:00:00Z'), 'no play: when it was listed');
   }
-  assert.equal(ctx.shortDay(Date.parse('2024-12-18T03:00:00Z')), 'Dec 17, 2024', 'Central, with another year');
+  assert.equal(ctx.shortDay(Date.parse('2024-12-18T03:00:00Z')), '12/17/24', 'Central, as every tile date');
 
   // Playing, Paused, Finished and Did not finish: the moves each list allows, and the totals.
   const la = html.match(/\t(function listActions\([\s\S]*?\n\t\})/)[1];

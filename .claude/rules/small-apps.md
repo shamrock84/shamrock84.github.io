@@ -74,6 +74,7 @@ paths:
 - **Hardcover only** (`sync-books.yml` → `fetch-books.mjs`; `lib/hardcover.mjs`). Only `privacy_setting_id` 1 is written (the file is public); never `created_at`. **`popularity` is rounded** (`roundedPopularity`), or every sync rewrites the file. Unlike the rosters sync it **fails loudly**, keeping the old file. Read `probe-hardcover.mjs` before changing the query.
 - **Writes go through `api/fam.js` `resource=bookupdate|bookadd|bookresume|bookpause|bookstop|bookrate`** (`_lib/bookupdate.mjs`, `test-books-write.mjs`, `probe-hardcover-writes` RUNs). **A rating, 100% or the last page marks a book Read**, so Save sends none. `bookadd` refuses a book already in the library (Hardcover's add moves it). **Never retry an unanswered mutation.**
 - **Finished sorts Recent or Rating**, the chosen button reversing (myTV's and myGames' toggle).
+- **Dates on rows and tiles are MM/DD/YY on all three**; only airing headings are words.
 - **A move offers Undo in the status line** (`UNDO`, `undoMove`): the existing moves run backwards. None back to Want to read, or for a finish, rating or add.
 - **A row's moves are myGames' round buttons** (▶ ‖ ✓ ■, `MOVES`; keep in step). ✓ only opens the Update form at its rating, since a rating is what marks a book Read, so Paused has none.
 - **Re-rating (Finished and Reviews stars) sends only `rating`, on Read rows**; the server puts back a finish date Hardcover moves (never measured).

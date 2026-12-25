@@ -1568,8 +1568,8 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   assert.equal(T.abroad({ country: 'us' }), null, 'US shows get no flag');
   assert.equal(T.abroad({ country: null }), null);
   assert.equal(T.countryName('gb'), 'United Kingdom');
-  assert.equal(T.holdDate('2026-12-20', NOW), 'Dec 20');
-  assert.equal(T.holdDate('2027-01-15', NOW), 'Jan 15, 2027', 'another year shows it');
+  assert.equal(T.holdDate('2026-12-20'), '12/20/26');
+  assert.equal(T.holdDate('2027-01-15'), '01/15/27');
   const src = readFileSync(new URL('../api/fam.js', import.meta.url), 'utf8');
   assert.ok(/'rate', 'hold',/.test(src), 'hold is an action');
 }
