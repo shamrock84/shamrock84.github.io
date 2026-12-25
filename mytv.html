@@ -2928,7 +2928,11 @@ var MyTV = (function () {
 			chart.appendChild(el('p', { class: 'card-note', text: 'No watch history yet.' }));
 		}
 		const bulk = document.getElementById('history-bulk');
-		bulk.textContent = h && h.bulkEpisodes ? `Episodes watched per year, rewatches included. ${MyTV.plural(h.bulkEpisodes, 'episode')} logged on ${MyTV.plural(h.bulkDays.length, 'bulk-add day')} (${h.bulkDays.map((d) => d.day).join(', ')}) aren't counted.` : 'Episodes watched per year, rewatches included.';
+		// Bulk-add days and undated plays (Trakt's time-zero date, unknownEpisodes)
+		// are left out of the chart, though still in the total above it.
+		bulk.textContent = ['Episodes watched per year, rewatches included.',
+			h && h.bulkEpisodes ? `${MyTV.plural(h.bulkEpisodes, 'episode')} logged on ${MyTV.plural(h.bulkDays.length, 'bulk-add day')} (${h.bulkDays.map((d) => d.day).join(', ')}) aren't counted.` : '',
+			h && h.unknownEpisodes ? `${MyTV.plural(h.unknownEpisodes, 'episode')} with no watch date ${h.unknownEpisodes === 1 ? 'isn\'t' : 'aren\'t'} counted.` : ''].filter(Boolean).join(' ');
 		const recent = document.getElementById('history-recent');
 		recent.textContent = '';
 		((h && h.recent) || []).forEach((r) => {

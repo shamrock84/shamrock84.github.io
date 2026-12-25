@@ -221,6 +221,13 @@ const HISTORY_CONCURRENCY = 8;
 const RECENT_KEEP = 40;
 // 2: perDay keyed by CT day (1 was UTC); an older index is rebuilt on load.
 const INDEX_VERSION = 2;
+// A play dated exactly time zero (1970-01-01T00:00:00Z) has no real date:
+// it's the "unknown date" placeholder (seven Elsbeth plays, most likely from
+// the Television Time import, which copies the export's dates as they are).
+// In CT that moment is 1969-12-31, the only perDay key such plays land on and
+// one no real play can have (Trakt didn't exist), so the model splits that day
+// out rather than the index marking plays: no index change, no rebuild.
+export const UNKNOWN_DAY = ctDay(0);
 
 export function emptyIndex() {
   return { v: INDEX_VERSION, total: 0, newestAt: null, newestIds: [], shows: {}, perDay: {}, recent: [] };
@@ -481,8 +488,10 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
   for (const r of ratings) { const id = idOf(r); if (id && Number.isInteger(r.rating)) rated.set(id, r.rating); }
   if (rated.size) for (const k of [...SHOW_LISTS, 'dropped', 'watchlist']) for (const row of out[k]) if (rated.has(row.id)) row.rating = rated.get(row.id);
 
-  // History: plays per year (CT day of the play), without the bulk-add days.
-  const days = Object.entries(index.perDay);
+  // History: plays per year (CT day of the play), without the bulk-add days
+  // or the undated plays (UNKNOWN_DAY), both still in totalEpisodes.
+  const days = Object.entries(index.perDay).filter(([d]) => d !== UNKNOWN_DAY);
+  const unknownEpisodes = index.perDay[UNKNOWN_DAY] || 0;
   const bulkDays = days.filter(([, n]) => n > BULK_DAY).map(([d, n]) => ({ day: d, episodes: n })).sort((a, b) => a.day.localeCompare(b.day));
   const bulk = new Set(bulkDays.map((b) => b.day));
   const perYear = {};
@@ -497,6 +506,7 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
     perYear: Object.keys(perYear).sort().map((y) => ({ year: Number(y), episodes: perYear[y] })),
     bulkDays,
     bulkEpisodes: bulkDays.reduce((n, b) => n + b.episodes, 0),
+    unknownEpisodes,
     totalEpisodes: index.total,
     ...watchedTotals(index),
     recent,
