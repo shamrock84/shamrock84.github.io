@@ -191,7 +191,19 @@
 			background: var(--card-bg); color: var(--accent); font: inherit; font-size: 0.78rem; font-weight: 600; cursor: pointer;
 		}
 		.progress-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; }
-		.progress-meta .edit-btn, .list-row .row-btn { align-self: center; flex-shrink: 0; min-height: 0; height: 20px; min-width: 4rem; padding: 0 0.55rem; font-size: 0.68rem; line-height: 1; } /* min-width: Update and Resume match */
+		/* A row's moves: myGames' round buttons (mygames.html .tile-btn; keep
+		   in step). ▶ to Reading, ‖ to Paused, ✓ to Finished, ■ to Did not
+		   finish; ‖ and ■ are drawn, so they sit dead centre. */
+		.book-actions { display: flex; align-items: center; gap: 0.35rem; flex-shrink: 0; margin-left: auto; }
+		.tile-btn { flex: none; width: 1.5rem; height: 1.5rem; padding: 0 0 0.1rem; border-radius: 999px; border: 1.5px solid var(--accent); background: var(--card-bg); color: var(--accent); font: inherit; font-size: 0.9rem; font-weight: 700; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+		.tile-btn:hover:not(:disabled) { background: var(--accent); color: #fff; }
+		.tile-btn:disabled { opacity: 0.4; cursor: default; }
+		.tile-btn.pause, .tile-btn.stop { padding: 0; }
+		.tile-btn.pause::before { content: ''; box-sizing: border-box; width: 0.5rem; height: 0.5rem; border: solid currentColor; border-width: 0 0.17rem; }
+		.tile-btn.stop::before { content: ''; width: 0.5rem; height: 0.5rem; border-radius: 1px; background: currentColor; }
+		.tile-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		.book-actions.hidden { display: none; }
+		.progress-meta .edit-btn { align-self: center; flex-shrink: 0; min-height: 0; height: 20px; min-width: 4rem; padding: 0 0.55rem; font-size: 0.68rem; line-height: 1; }
 		.book-edit { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.7rem; border: 1px solid var(--border); border-radius: 8px; font-size: 0.85rem; }
 		.book-edit label { display: flex; flex-direction: column; gap: 0.25rem; color: var(--muted); font-size: 0.78rem; }
 		.book-edit .page-line { flex-direction: row; align-items: center; gap: 0.4rem; }
@@ -1044,11 +1056,11 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				titleNode(b),
 				el('span', { class: 'book-meta', text: authors(b) }),
 				pct != null ? el('div', { class: 'bar' + (paused ? ' paused' : ''), role: 'img', 'aria-label': (paused ? 'Paused at ' : 'Progress ') + pct + '%' }, [el('div', { style: 'width: ' + pct + '%' })]) : null,
-				// The Update button sits at the end of the progress line; its
-				// form opens below that line.
+				// The row's buttons sit at the end of the progress line (wrapping
+				// under it on a phone); the Update form opens below that line.
 				el('div', { class: 'progress-meta' }, [
 					el('span', { class: 'book-meta', text: M.progressLine(b) || (paused ? 'Paused' : 'No progress logged') }),
-					auth() && auth().loggedIn() ? (paused ? resumeButton(b) : editButton(b)) : null,
+					auth() && auth().loggedIn() ? (paused ? moves(['resume', 'stop'], b) : readingActions(b)) : null,
 				]),
 			]),
 		]);
@@ -1059,46 +1071,75 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	// needs as window.myBooksAuth. Saving POSTs only the changed fields; the
 	// server re-checks that the book is still Currently Reading in Hardcover.
 	function auth() { return window.myBooksAuth || null; }
-	function editButton(b) {
+	function editButton(b, box) {
 		var btn = el('button', { type: 'button', class: 'edit-btn', text: 'Update', 'aria-label': 'Update progress, review or rating for ' + b.title });
 		btn.addEventListener('click', function () {
-			btn.classList.add('hidden');
-			btn.closest('.progress-meta').after(editForm(b, btn));
+			// On Reading the whole group of buttons hides with it.
+			var hide = box || btn;
+			hide.classList.add('hidden');
+			btn.closest('.progress-meta').after(editForm(b, btn, hide));
 		});
 		return btn;
 	}
-	// Resume (Paused, Did not finish) and Reading (Want to read), logged in,
-	// the same size as Update: each moves the book to Currently Reading in
-	// Hardcover (api/fam.js resource=bookresume, which re-checks the shelf
-	// there) and to the Reading card. Hardcover keeps a paused read and its
-	// page (probe-hardcover-writes.mjs RUN 7); a book with no read gets one,
-	// started today.
-	function resumeButton(b) { return moveButton(b, 'Resume', 'Resuming…', 'Resume '); }
-	function readButton(b) { return moveButton(b, 'Reading', 'Moving…', 'Start reading '); }
-	function moveButton(b, label, busy, ariaVerb) {
-		var btn = el('button', { type: 'button', class: 'edit-btn row-btn', text: label, 'aria-label': ariaVerb + b.title + ' (move it to Reading)' });
+	// A row's moves, logged in (myGames' listActions; keep in step):
+	//   Reading: Update, then ‖ (bookpause), ✓ (the Update form at its
+	//     rating, since a rating is what marks a book Read) and ■ (bookstop).
+	//   Paused: ▶ (bookresume) and ■. Want to read, Did not finish: ▶.
+	// Each re-checks the shelf in Hardcover (api/_lib/bookupdate.mjs), which
+	// keeps a paused or stopped read and its page (probe RUN 7, 8); a book
+	// with no read gets one on ▶, started today.
+	var MOVES = {
+		resume: { resource: 'bookresume', text: '▶\uFE0E', to: 'reading', name: 'Reading' },
+		pause: { resource: 'bookpause', text: '', to: 'paused', name: 'Paused', cls: ' pause' },
+		stop: { resource: 'bookstop', text: '', to: 'dnf', name: 'Did not finish', cls: ' stop' },
+	};
+	function iconButton(text, label, title, cls) {
+		return el('button', { type: 'button', class: 'tile-btn' + (cls || ''), text: text, title: title, 'aria-label': label });
+	}
+	function moveButton(b, kind) {
+		var m = MOVES[kind];
+		var btn = iconButton(m.text, 'Move ' + b.title + ' to ' + m.name, 'Move to ' + m.name, m.cls);
 		btn.addEventListener('click', function () {
 			var a = auth();
 			if (!a || !a.loggedIn()) return;
 			btn.disabled = true;
-			btn.textContent = busy;
-			postHardcover({ resource: 'bookresume', userBookId: b.id })
+			a.status('Moving to ' + m.name + '…');
+			postHardcover({ resource: m.resource, userBookId: b.id })
 				.then(function (body) {
 					if (!body.book) throw new Error('Hardcover sent nothing back.');
 					render(M.mergeBook(currentData, b.id, body.book));
-					a.status(body.book.status === 'reading' ? 'Moved to Reading in Hardcover.' : 'Sent, but Hardcover did not move it to Reading. Sync to check.');
+					a.status(body.book.status === m.to ? 'Moved to ' + m.name + ' in Hardcover.' : 'Sent, but Hardcover did not move it to ' + m.name + '. Sync to check.');
 					a.sync({ quiet: true });
 				})
 				.catch(function (err) {
 					btn.disabled = false;
-					btn.textContent = label;
 					a.status(err.message);
 				});
 		});
 		return btn;
 	}
+	function moves(kinds, b) { return el('div', { class: 'book-actions' }, kinds.map(function (k) { return moveButton(b, k); })); }
+	// The Reading row's buttons. They hide together while the form is open (its
+	// own Pause saves a typed page first).
+	function readingActions(b) {
+		var box = el('div', { class: 'book-actions' });
+		var update = editButton(b, box);
+		var finish = iconButton('✓', 'Finish ' + b.title, 'Finished: rate it');
+		finish.addEventListener('click', function () {
+			update.click();
+			var form = box.closest('.progress-meta').nextElementSibling;
+			// After the form's own focus on the page box.
+			setTimeout(function () {
+				var section = form.querySelector('.finish');
+				section.querySelector('button').focus();
+				section.scrollIntoView({ block: 'nearest' });
+			}, 0);
+		});
+		box.append(update, moveButton(b, 'pause'), finish, moveButton(b, 'stop'));
+		return box;
+	}
 
-	function editForm(b, btn) {
+	function editForm(b, btn, hide) {
 		// Page / Percent, as in Hardcover; the last choice is remembered.
 		var mode = 'pages';
 		try { if (localStorage.getItem('booksProgressMode') === 'percent') mode = 'percent'; } catch (e) { /* pages */ }
@@ -1199,7 +1240,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 					msg.textContent = err.message;
 				});
 		});
-		cancel.addEventListener('click', function () { form.remove(); btn.classList.remove('hidden'); btn.focus(); });
+		cancel.addEventListener('click', function () { form.remove(); hide.classList.remove('hidden'); btn.focus(); });
 		form.addEventListener('submit', function (e) {
 			e.preventDefault();
 			var built = M.editPayload(b, mode, pages.value);
@@ -1336,7 +1377,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				cover(b, 'cover-xs'),
 				el('div', { class: 'book-main' }, [titleNode(b), el('span', { class: 'book-meta', text: authors(b) })]),
 				el('span', { class: 'when', text: b.progressPct != null ? 'stopped at ' + b.progressPct + '%' : (b.rating != null ? M.stars(b.rating) : '') }),
-				auth() && auth().loggedIn() ? resumeButton(b) : null,
+				auth() && auth().loggedIn() ? moves(['resume'], b) : null,
 			]);
 		}, emptyText(g.dnf, 'None.'), LIST_PAGE);
 
@@ -1532,8 +1573,8 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			return el('div', { class: 'list-row' }, [
 				cover(b, 'cover-xs'),
 				el('div', { class: 'book-main' }, [titleNode(b), el('span', { class: 'book-meta', text: [authors(b), b.pages ? b.pages + ' pages' : ''].filter(Boolean).join(' · ') })]),
-				// No added date (room for Reading); the list sorts by popularity.
-				auth() && auth().loggedIn() ? readButton(b) : null,
+				// No added date (room for ▶); the list sorts by popularity.
+				auth() && auth().loggedIn() ? moves(['resume'], b) : null,
 			]);
 		}, emptyText(all, 'Nothing on the list.'), LIST_PAGE);
 	}

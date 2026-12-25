@@ -315,6 +315,16 @@ export function pauseBook(token, value, fetchImpl = fetch) {
   return moveBook(token, value, [READING_STATUS_ID], PAUSED_STATUS_ID, 'Currently Reading', 'pause', fetchImpl);
 }
 
+// ---- Did not finish: Reading or Paused → Did Not Finish (resource=bookstop) -
+// ONLY status_id 5. probe-hardcover-writes.mjs RUN 8 measured it from a
+// Currently Reading row at page 10: the read stays open with its page. A
+// Paused row takes the same mutation (not measured on its own). Resume from
+// there opens an empty second read, which openRead passes over (RUN 8).
+export const DNF_STATUS_ID = 5;
+export function stopBook(token, value, fetchImpl = fetch) {
+  return moveBook(token, value, [READING_STATUS_ID, PAUSED_STATUS_ID], DNF_STATUS_ID, 'Currently Reading or Paused', 'stop', fetchImpl);
+}
+
 // ---- Add a book: search and add (api/fam.js resource=booksearch|bookadd) ----
 //
 // The add goes to the shelf of the card it was made from (`shelf`: want,
@@ -490,7 +500,7 @@ export function addedRecord(row, editionPages = {}) {
     dateAdded: row.date_added || null,
     started: latest('started_at')?.started_at || null,
     finished: latest('finished_at')?.finished_at || row.last_read_date || null,
-    progressPct: inProgress && has(open?.progress) ? Math.round(Number(open.progress)) : null,
+    progressPct: (inProgress || status === 'dnf') && has(open?.progress) ? Math.round(Number(open.progress)) : null,
     progressPages: inProgress && has(open?.progress_pages) ? open.progress_pages : null,
     editionPages: inProgress ? editionPages[open?.edition_id] ?? null : null,
     popularity: status !== 'read' ? roundedPopularity(book.ratings_count) : null,

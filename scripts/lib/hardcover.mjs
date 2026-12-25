@@ -163,7 +163,7 @@ export function toBookRecord(row, editionPages = {}) {
     dateAdded: row.date_added || null,
     started: lastStarted?.started_at || null,
     finished: lastFinished?.finished_at || row.last_read_date || null,
-    progressPct: (status === 'reading' || status === 'paused') && present(open?.progress) ? Math.round(Number(open.progress)) : null,
+    progressPct: (status === 'reading' || status === 'paused' || status === 'dnf') && present(open?.progress) ? Math.round(Number(open.progress)) : null,
     progressPages: (status === 'reading' || status === 'paused') && present(open?.progress_pages) ? open.progress_pages : null,
     editionPages: (status === 'reading' || status === 'paused') ? editionPages[open?.edition_id] ?? null : null,
     review: reviewOf(row),
