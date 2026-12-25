@@ -233,6 +233,8 @@
 		.star-pick { display: flex; --star-empty: color-mix(in srgb, var(--muted) 45%, transparent); }
 		.star-pick button { width: 2.1rem; height: 2.1rem; padding: 0; border: none; background: none; font-size: 1.5rem; line-height: 1; cursor: pointer; color: var(--star-empty); }
 		.star-pick button.on { color: var(--gold); }
+		/* The History row's .half (a wide column) must not stretch a half star. */
+		.star-pick button.half { flex: none; }
 		/* The half colouring sits on the glyph's own box, not the button's. */
 		.star-pick button.half span { background: linear-gradient(90deg, var(--gold) 50%, var(--star-empty) 50%); -webkit-background-clip: text; background-clip: text; color: transparent; }
 		.star-pick button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
@@ -275,6 +277,7 @@
 			padding: 0.45rem 0.9rem; font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; white-space: nowrap;
 		}
 		.add-btn, .add-more { padding: 0.3rem 0.6rem; font-size: 0.78rem; }
+		.add-btn.secondary { background: var(--card-bg); color: var(--accent); }
 		/* The other four lists: a native menu, so a phone gets its own picker. */
 		.add-more { background: var(--card-bg); color: var(--accent); max-width: 8rem; }
 		.search-form button:disabled, .add-btn:disabled, .add-more:disabled { opacity: 0.5; cursor: default; }
@@ -399,8 +402,16 @@
 		.tile { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; text-decoration: none; color: var(--text); }
 		.tile .cover { width: 100%; height: auto; aspect-ratio: 2 / 3; border-radius: 6px; }
 		.tile .cover-empty { font-size: 0.75rem; padding: 0.5rem; }
+		.tile-link { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; text-decoration: none; color: inherit; }
+		/* The rating as a button, and the bar it opens (mytv.html; keep in step). */
+		.rate-btn { border: none; background: none; padding: 0; font: inherit; text-align: left; cursor: pointer; color: var(--muted); white-space: nowrap; }
+		.rate-btn:hover, .rate-btn:hover .stars { color: var(--accent); }
+		.rate-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		.rate-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.8rem; padding: 0.6rem 0.8rem; border-radius: 10px; background: var(--chip-bg); }
+		.rate-bar.hidden { display: none; }
+		.rate-bar-title { font-size: 0.85rem; font-weight: 600; }
 		.tile-title { font-size: 0.85rem; font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-		.tile:hover .tile-title { color: var(--accent); text-decoration: underline; }
+		.tile-link:hover .tile-title { color: var(--accent); text-decoration: underline; }
 		/* Phones: Finished's tiles shrink by a third so more fit across. */
 		@media (max-width: 40rem) {
 			.strip-tiles { gap: 0.4rem; }
@@ -654,6 +665,7 @@
 				<div class="strip strip-tiles" id="finished"></div>
 				<button type="button" class="strip-btn" data-strip="finished" data-dir="1" aria-label="Later in the list" disabled>›</button>
 			</div>
+			<div id="finished-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a book"></div>
 		</section>
 
 		<section class="card" aria-labelledby="h-reviews" id="reviews-card">
@@ -663,6 +675,7 @@
 				<div class="strip strip-reviews" id="reviews"></div>
 				<button type="button" class="strip-btn" data-strip="reviews" data-dir="1" aria-label="Older reviews" disabled>›</button>
 			</div>
+			<div id="reviews-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a book"></div>
 		</section>
 
 		<div class="row row-even">
@@ -1490,20 +1503,79 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	}
 
 	var finishedState = { mode: 'newest', read: [] };
+	// ---- Re-rating (Finished and Reviews, logged in) ----------------------
+	// myTV's: tapping a book's stars opens a bar under that card's strip.
+	// Save posts resource=bookrate; the date finished stays as it was.
+	var rateFor = {};
+	function loggedIn() { var a = auth(); return !!(a && a.loggedIn()); }
+	function starsNode(b, strip) {
+		var shown = b.rating != null ? el('span', { class: 'stars', 'aria-label': b.rating + ' stars', text: M.stars(b.rating) }) : (loggedIn() ? 'Rate' : 'unrated');
+		if (!loggedIn() || b.status !== 'read') return shown;
+		var btn = el('button', { type: 'button', class: 'rate-btn', title: b.rating != null ? 'Change your rating' : 'Rate this book', 'aria-label': 'Rate ' + b.title }, [shown]);
+		btn.addEventListener('click', function () { openRateBar(b, strip); });
+		return btn;
+	}
+	function closeRateBar(strip) {
+		rateFor[strip] = null;
+		$(strip + '-rate-bar').replaceChildren();
+		$(strip + '-rate-bar').classList.add('hidden');
+	}
+	function openRateBar(b, strip) {
+		if (rateFor[strip] === b.id) { closeRateBar(strip); return; }
+		closeRateBar(strip);
+		rateFor[strip] = b.id;
+		var bar = $(strip + '-rate-bar'), chosen = b.rating;
+		var save = el('button', { type: 'button', class: 'add-btn', text: 'Save' });
+		var cancel = el('button', { type: 'button', class: 'add-btn secondary', text: 'Cancel' });
+		var msg = el('span', { class: 'edit-msg', role: 'status' });
+		var picker = starPicker(function (r) { chosen = r; save.disabled = r == null || r === b.rating; });
+		// Start at the rating it has.
+		picker.set(b.rating);
+		save.addEventListener('click', function () {
+			var a = auth();
+			if (!loggedIn()) { msg.className = 'edit-msg error'; msg.textContent = 'Log in again to save.'; return; }
+			save.disabled = true; cancel.disabled = true;
+			msg.className = 'edit-msg';
+			msg.textContent = 'Saving…';
+			postHardcover({ resource: 'bookrate', userBookId: b.id, rating: chosen })
+				.then(function (body) {
+					if (!body.book) throw new Error('Hardcover sent nothing back.');
+					var warning = body.book.warning;
+					// The strips stay where they were scrolled to.
+					var at = ['finished', 'reviews'].map(function (id) { return [id, $(id).scrollLeft]; });
+					render(M.mergeBook(currentData, b.id, { rating: body.book.rating }));
+					at.forEach(function (s) { placeStrip(s[0], s[1]); });
+					a.status(warning || 'Rated ' + b.title + ' ' + M.stars(body.book.rating) + '.');
+					a.sync({ quiet: true });
+				})
+				.catch(function (err) {
+					save.disabled = false; cancel.disabled = false;
+					msg.className = 'edit-msg error';
+					msg.textContent = err.message;
+				});
+		});
+		cancel.addEventListener('click', function () { closeRateBar(strip); });
+		bar.append(el('span', { class: 'rate-bar-title', text: 'Rate ' + b.title }), picker.group, picker.value, save, cancel, msg);
+		bar.classList.remove('hidden');
+		bar.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+	}
+
 	function renderFinished(read, mode) {
 		finishedState = { mode: mode, read: read };
+		closeRateBar('finished');
 		var sorted = mode === 'top' ? M.sortTopRated(read) : M.sortNewest(read);
 		fill('finished', sorted.map(function (b) {
 			var url = M.bookUrl(b);
 			var when = b.finished ? M.shortDate(b.finished) : '';
-			return el(url ? 'a' : 'div', { class: 'tile', href: url, target: url ? '_blank' : null, rel: url ? 'noopener' : null }, [
-				cover(b, ''),
-				el('span', { class: 'tile-title', text: b.title }),
+			// The rating is outside the link: logged in it is a button.
+			return el('div', { class: 'tile' }, [
+				el(url ? 'a' : 'div', { class: 'tile-link', href: url, target: url ? '_blank' : null, rel: url ? 'noopener' : null }, [
+					cover(b, ''),
+					el('span', { class: 'tile-title', text: b.title }),
+				]),
 				// The rating on its own line and the date below it: at this tile
 				// width the two don't fit on one line (see .strip-tiles).
-				el('span', { class: 'book-meta' }, [
-					b.rating != null ? el('span', { class: 'stars', 'aria-label': b.rating + ' stars', text: M.stars(b.rating) }) : 'unrated',
-				]),
+				el('span', { class: 'book-meta' }, [starsNode(b, 'finished')]),
 				when ? el('span', { class: 'book-meta', text: when }) : null,
 			]);
 		}), pageQuery() ? noMatch() : 'No finished books yet.');
@@ -1515,6 +1587,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		var reviewed = books.filter(function (b) { return b.review && b.review.text; }).sort(function (a, b) {
 			return cmp(b.review.date, a.review.date) || cmp(b.finished, a.finished);
 		});
+		closeRateBar('reviews');
 		$('reviews-note').textContent = plural(reviewed.length, 'review') + ' · newest first';
 		fill('reviews', reviewed.map(function (b) {
 			var ex = M.excerpt(b.review.text, EXCERPT_CHARS);
@@ -1523,7 +1596,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				cover(b, 'cover-sm'),
 				el('div', { class: 'book-main' }, [
 					titleNode(b),
-					el('span', { class: 'book-meta' }, [authors(b), b.rating != null ? ' · ' : '', b.rating != null ? el('span', { class: 'stars', text: M.stars(b.rating) }) : null]),
+					el('span', { class: 'book-meta' }, [authors(b), b.rating != null || loggedIn() ? ' · ' : '', b.rating != null || loggedIn() ? starsNode(b, 'reviews') : null]),
 					el('p', { text: ex.text }),
 					el('div', { class: 'review-foot' }, [
 						el('span', { text: b.review.date ? 'Reviewed ' + M.shortDate(b.review.date) : '' }),
@@ -1546,6 +1619,14 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		wrap.querySelectorAll('.strip-btn').forEach(function (btn) {
 			btn.disabled = btn.getAttribute('data-dir') === '-1' ? track.scrollLeft <= 1 : track.scrollLeft >= max - 1;
 		});
+	}
+	// Put the row back at `left` without the smooth scroll.
+	function placeStrip(id, left) {
+		var track = $(id);
+		track.style.scrollBehavior = 'auto';
+		track.scrollLeft = left;
+		track.style.scrollBehavior = '';
+		updateStrip(id);
 	}
 	function resetStrip(id) {
 		var track = $(id);
@@ -1611,6 +1692,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			picker.value.textContent = rating == null ? '' : String(rating).replace('.5', '½') + '★';
 			if (onChange) onChange(rating);
 		}
+		picker.set = function (r) { picker.rating = r == null ? null : r; draw(); };
 		draw();
 		return picker;
 	}

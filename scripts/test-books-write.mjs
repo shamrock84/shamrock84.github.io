@@ -19,7 +19,7 @@
 import assert from 'node:assert/strict';
 import { validateBookUpdate, updateReadingBook, openRead, pageFields, progressPages, MAX_REVIEW_CHARS, HARDCOVER_ENDPOINT } from '../api/_lib/bookupdate.mjs';
 import { HARDCOVER_ENDPOINT as SYNC_ENDPOINT, roundedPopularity as syncPopularity, toBookRecord, STATUS_KEYS } from './lib/hardcover.mjs';
-import { validateBookResume, resumeBook, pauseBook, stopBook, PAUSED_STATUS_ID, MOVABLE_TO_READING } from '../api/_lib/bookupdate.mjs';
+import { validateBookResume, resumeBook, pauseBook, stopBook, rateBook, validateBookRate, PAUSED_STATUS_ID, MOVABLE_TO_READING } from '../api/_lib/bookupdate.mjs';
 import { hardcoverQuery, retryAfterMs, callName, HARDCOVER_TIMEOUT_MS, ADD_READBACK_WAITS_MS } from '../api/_lib/bookupdate.mjs';
 import { validateBookSearch, validateBookAdd, searchHit, searchBooks, addBook, addedRecord, ADD_SHELVES, roundedPopularity, SHELF_NAMES, SEARCH_RESULTS } from '../api/_lib/bookupdate.mjs';
 import handler, { validTokenText } from '../api/fam.js';
@@ -212,6 +212,38 @@ const READING = { id: 21639300, user_id: 214771, status_id: 2, has_review: false
     await assert.rejects(stopBook('t', { userBookId: READING.id }, other.fetchImpl), (err) => err.status === 409 && /no longer Currently Reading or Paused/.test(err.message));
     assert.ok(!other.calls.some((c) => c.query.startsWith('mutation')), `status ${status_id}: nothing sent`);
   }
+}
+{
+  // Re-rate: ONLY rating, on a Read row; a finish date Hardcover moves is put back.
+  const done = () => ({ ...READING, status_id: 3, rating: 3, last_read_date: '2026-03-04', user_book_reads: [{ id: 1, finished_at: '2026-03-04', progress: 100, progress_pages: 309 }] });
+  for (const moves of [false, true]) {
+    const hc = fakeHardcover({ row: done() });
+    const fetchImpl = async (url, opt) => {
+      const res = await hc.fetchImpl(url, opt);
+      if (opt.body.includes('update_user_book(')) {
+        hc.row.last_read_date = '2026-03-04';
+        if (moves) Object.assign(hc.row.user_book_reads[0], { finished_at: '2026-12-25' });
+      }
+      return res;
+    };
+    const out = await rateBook('t', { userBookId: READING.id, rating: 4.5 }, fetchImpl);
+    const muts = hc.calls.filter((c) => c.query.startsWith('mutation'));
+    assert.deepEqual(muts[0].variables, { id: READING.id, o: { rating: 4.5 } }, 'the rating and nothing else');
+    assert.equal(muts.length, moves ? 2 : 1);
+    if (moves) assert.deepEqual(muts[1].variables, { id: 1, o: { finished_at: '2026-03-04' } });
+    assert.equal(hc.row.user_book_reads[0].finished_at, '2026-03-04');
+    assert.deepEqual(out, { userBookId: READING.id, rating: 4.5 });
+  }
+  // A last-read date that stays moved is reported, with what it was.
+  const moved = fakeHardcover({ row: done() });
+  assert.match((await rateBook('t', { userBookId: READING.id, rating: 5 }, moved.fetchImpl)).warning, /it was 2026-03-04/);
+  for (const status_id of [1, 2, 4, 5]) {
+    const other = fakeHardcover({ row: { ...done(), status_id } });
+    await assert.rejects(rateBook('t', { userBookId: READING.id, rating: 4 }, other.fetchImpl), (err) => err.status === 409);
+    assert.ok(!other.calls.some((c) => c.query.startsWith('mutation')), `status ${status_id}: nothing sent`);
+  }
+  assert.match(validateBookRate({ userBookId: 5, rating: 0 }).error, /half stars/);
+  assert.match(validateBookRate({ userBookId: 5, rating: 4, review: 'x' }).error, /Unexpected/);
 }
 {
   // pages only → no review mutation; review only → no read mutation.
@@ -562,7 +594,7 @@ function fakeLibrary({ library = [], books = [175280, 984550], insertError = nul
   const hc = fakeLibrary();
   const counting = async (...a) => { hits++; return hc.fetchImpl(...a); };
   try {
-    for (const body of [{ resource: 'booksearch', query: 'piranesi' }, { resource: 'bookadd', bookId: 175280 }, { resource: 'bookresume', userBookId: 5 }, { resource: 'bookpause', userBookId: 5 }, { resource: 'bookstop', userBookId: 5 }]) {
+    for (const body of [{ resource: 'booksearch', query: 'piranesi' }, { resource: 'bookadd', bookId: 175280 }, { resource: 'bookresume', userBookId: 5 }, { resource: 'bookpause', userBookId: 5 }, { resource: 'bookstop', userBookId: 5 }, { resource: 'bookrate', userBookId: 5, rating: 4 }]) {
       assert.equal((await call(body, null, counting)).code, 401, `${body.resource}: no login → 401`);
       assert.equal((await call(body, 'bogus', counting)).code, 401);
       assert.equal((await call({ resource: body.resource }, null, counting, 'GET')).code, 405, `${body.resource}: GET refused`);

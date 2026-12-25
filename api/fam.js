@@ -32,7 +32,7 @@
 // Currently Reading (the page's Reading and Resume buttons);
 // `resource=bookpause` ({ userBookId }) moves Currently Reading to Paused;
 // `resource=bookstop` ({ userBookId }) moves Reading or Paused to Did Not
-// Finish.
+// Finish; `resource=bookrate` ({ userBookId, rating }) re-rates a Read book.
 //
 // mytv.html (myTV) rides here as well: its Admin tab's Tasks and Quick Links
 // are `?resource=tvtasks` / `?resource=tvquicklinks`, keys `tv:*`, same gating.
@@ -162,7 +162,7 @@ import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, G
 import { LIBRARY_DETAILS_KEY, detailIdsToFetch, detailEntry, buildLibrary } from './_lib/gameslibrary.mjs';
 import { EPIC_TOKEN_KEY, EPIC_MATCH_KEY, EPIC_LIBRARY_KEY, validEpicCode, exchangeEpicCode, refreshEpic, readEpicLibrary, catalogToFetch, readEpicCatalog, epicKeysToMatch, epicMatches, epicLibraryDoc, MATCH_VERSION, withEpicOwned } from './_lib/epicimport.mjs';
 import { PSN_MATCH_KEY, PSN_LIBRARY_KEY, readPsn, keysToMatch, psnMatches, psnPlays, psnLibraryDoc, withPsnPlay } from './_lib/psnimport.mjs';
-import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook, stopBook } from './_lib/bookupdate.mjs';
+import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook, stopBook, validateBookRate, rateBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
 // would show each page the other's tasks and toolbar.
@@ -539,11 +539,12 @@ export function validTokenText(raw) {
 
 // myBooks → Hardcover (api/_lib/bookupdate.mjs). POST only; the login is
 // checked before anything reaches Hardcover, then the body is validated.
-// The six Hardcover resources share this gate and differ only in what they
+// The seven Hardcover resources share this gate and differ only in what they
 // validate, call and answer: bookupdate (progress/review), booksearch (the
 // Add a book search; POST so the query isn't cached or logged in a URL) and
 // bookadd (adds to the card's shelf), bookresume (Want/Paused/DNF → Reading),
-// bookpause (Reading → Paused) and bookstop (Reading/Paused → Did not finish).
+// bookpause (Reading → Paused), bookstop (Reading/Paused → Did not finish)
+// and bookrate (re-rate a finished book).
 const HARDCOVER_RESOURCES = {
   bookupdate: { validate: validateBookUpdate, run: updateReadingBook, key: 'book', verb: 'save to' },
   booksearch: { validate: validateBookSearch, run: searchBooks, key: 'search', verb: 'search' },
@@ -551,6 +552,7 @@ const HARDCOVER_RESOURCES = {
   bookresume: { validate: validateBookResume, run: resumeBook, key: 'book', verb: 'resume in' },
   bookpause: { validate: validateBookResume, run: pauseBook, key: 'book', verb: 'pause in' },
   bookstop: { validate: validateBookResume, run: stopBook, key: 'book', verb: 'stop in' },
+  bookrate: { validate: validateBookRate, run: rateBook, key: 'book', verb: 'rate in' },
 };
 async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
   const spec = HARDCOVER_RESOURCES[resource];

@@ -325,6 +325,51 @@ export function stopBook(token, value, fetchImpl = fetch) {
   return moveBook(token, value, [READING_STATUS_ID, PAUSED_STATUS_ID], DNF_STATUS_ID, 'Currently Reading or Paused', 'stop', fetchImpl);
 }
 
+// ---- Re-rate a finished book (api/fam.js resource=bookrate) -----------------
+// ONLY rating, on a Read row (checked on Hardcover). RUN 2: it keeps the
+// review, status and privacy; RUN 10: the book stays Read. Whether it leaves
+// an OLD finish date alone was never measured (every test read was finished
+// the day of the test), so the dates are compared and a moved one is put
+// back (update_user_book_read with only finished_at, RUN 10).
+export function validateBookRate(body) {
+  const b = body && typeof body === 'object' ? body : {};
+  const extra = Object.keys(b).filter((k) => !['resource', 'userBookId', 'rating'].includes(k));
+  if (extra.length) return { error: `Unexpected field(s): ${extra.join(', ')}. Only a userBookId and a rating can be sent.` };
+  if (!Number.isInteger(b.userBookId) || b.userBookId <= 0) return { error: 'userBookId must be a positive whole number.' };
+  if (!RATINGS.includes(b.rating)) return { error: 'rating must be 0.5 to 5 in half stars.' };
+  return { value: { userBookId: b.userBookId, rating: b.rating } };
+}
+
+export async function rateBook(token, value, fetchImpl = fetch) {
+  const fail = (status, message) => Object.assign(new Error(message), { status });
+  const q = (query, variables) => hardcoverQuery(token, query, variables, fetchImpl);
+  const uid = await myId(q);
+  const read = async () => (await q(ROW_QUERY, { id: value.userBookId, u: uid })).user_books?.[0];
+  const before = await read();
+  if (!before) throw fail(404, 'That book is not in your Hardcover library (it may have been removed). Sync and try again.');
+  if (before.status_id !== 3) throw fail(409, 'That book is no longer Read in Hardcover, so it was not rated (a rating would finish it). Sync to see where it is now.');
+  const r = await q('mutation($id: Int!, $o: UserBookUpdateInput!) { update_user_book(id: $id, object: $o) { id error } }', { id: before.id, o: { rating: value.rating } });
+  checkIdResult(r.update_user_book, 'the rating');
+  const out = { userBookId: before.id, rating: value.rating };
+  // Past here the rating is saved: a failed check warns, never errors.
+  const check = 'Rated, but check the finish date in Hardcover: ';
+  try {
+    let after = await read();
+    const dates = (row) => new Map((row?.user_book_reads || []).map((x) => [x.id, x.finished_at]));
+    const moved = (before.user_book_reads || []).filter((x) => x.finished_at && dates(after).get(x.id) !== x.finished_at);
+    for (const x of moved) {
+      checkIdResult((await q('mutation($id: Int!, $o: DatesReadInput!) { update_user_book_read(id: $id, object: $o) { id error } }', { id: x.id, o: { finished_at: x.finished_at } })).update_user_book_read, 'the finish date');
+    }
+    if (moved.length) after = await read();
+    if (!after) return { ...out, warning: `${check}the book could not be read back.` };
+    const added = (after.user_book_reads || []).length > (before.user_book_reads || []).length;
+    if (added || after.last_read_date !== before.last_read_date) return { ...out, warning: `${check}Hardcover changed it${before.last_read_date ? ` (it was ${before.last_read_date})` : ''}.` };
+  } catch {
+    return { ...out, warning: `${check}it could not be confirmed unchanged${before.last_read_date ? ` (it was ${before.last_read_date})` : ''}.` };
+  }
+  return out;
+}
+
 // ---- Add a book: search and add (api/fam.js resource=booksearch|bookadd) ----
 //
 // The add goes to the shelf of the card it was made from (`shelf`: want,
