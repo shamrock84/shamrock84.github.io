@@ -549,9 +549,8 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.equal(h.showsWatched, 2, 'and in shows watched');
   const dated = buildShowsModel({ watched: [watched[1]], index: indexFrom([watched[1]]), now: NOW }).history;
   assert.equal(dated.unknownEpisodes, 0);
-  // The page says why they're missing from the chart.
-  const note = html.slice(html.indexOf("bulk.textContent = ['Episodes watched per year"), html.indexOf("].filter(Boolean).join(' ');", html.indexOf("bulk.textContent = ['Episodes watched per year")));
-  assert.ok(note.includes('h.unknownEpisodes ?') && note.includes('with no watch date'), 'History note names the undated plays');
+  // The History card has no note under its chart (the manager's call).
+  assert.ok(!html.includes('history-bulk'), 'no History note');
 }
 {
   // loadShows: every page read, the token refreshed once, the cache honoured.

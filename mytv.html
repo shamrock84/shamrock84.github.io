@@ -697,7 +697,6 @@
 				<div class="history-split">
 					<div class="history-main">
 						<div id="history-chart"></div>
-						<p class="card-note" id="history-bulk"></p>
 					</div>
 					<div class="history-recent">
 						<h3>Recently watched</h3>
@@ -2927,12 +2926,9 @@ var MyTV = (function () {
 		} else {
 			chart.appendChild(el('p', { class: 'card-note', text: 'No watch history yet.' }));
 		}
-		const bulk = document.getElementById('history-bulk');
-		// Bulk-add days and undated plays (Trakt's time-zero date, unknownEpisodes)
-		// are left out of the chart, though still in the total above it.
-		bulk.textContent = ['Episodes watched per year, rewatches included.',
-			h && h.bulkEpisodes ? `${MyTV.plural(h.bulkEpisodes, 'episode')} logged on ${MyTV.plural(h.bulkDays.length, 'bulk-add day')} (${h.bulkDays.map((d) => d.day).join(', ')}) aren't counted.` : '',
-			h && h.unknownEpisodes ? `${MyTV.plural(h.unknownEpisodes, 'episode')} with no watch date ${h.unknownEpisodes === 1 ? 'isn\'t' : 'aren\'t'} counted.` : ''].filter(Boolean).join(' ');
+		// No note under the chart (removed at the manager's request): bulk-add
+		// days and undated plays are left out of the years silently, though
+		// still in the total above it (tvshows.mjs, BULK_DAY, UNKNOWN_DAY).
 		const recent = document.getElementById('history-recent');
 		recent.textContent = '';
 		((h && h.recent) || []).forEach((r) => {
