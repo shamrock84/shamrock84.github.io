@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { publicShows, SHOWS_LAST_KEY, sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, MAX_PREMIERE_EPISODES, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE } from '../api/_lib/tvshows.mjs';
+import { publicShows, SHOWS_LAST_KEY, sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, MAX_PREMIERE_EPISODES, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE, UNKNOWN_DAY } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -534,6 +534,24 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   const nb = [wshow(1, { aired: 400, eps: range(1, 1, BULK_DAY, bulkAt) })];
   const notBulk = buildShowsModel({ watched: nb, index: indexFrom(nb), now: NOW }).history;
   assert.equal(notBulk.bulkEpisodes, 0, `exactly ${BULK_DAY} in a day is still viewing`);
+}
+{
+  // History: plays dated time zero (Trakt's "no date", 1969-12-31 in CT) are
+  // undated: out of the years and never a bulk-add day, still in the total.
+  assert.equal(UNKNOWN_DAY, '1969-12-31');
+  const zero = '1970-01-01T00:00:00.000Z';
+  const watched = [wshow(1, { aired: 400, eps: range(1, 1, BULK_DAY + 3, zero) }), wshow(2, { aired: 20, eps: range(1, 1, 3, '2021-05-01T20:00:00.000Z') })];
+  const h = buildShowsModel({ watched, index: indexFrom(watched), now: NOW }).history;
+  assert.deepEqual(h.perYear, [{ year: 2021, episodes: 3 }], 'no 1969 column');
+  assert.equal(h.unknownEpisodes, BULK_DAY + 3);
+  assert.deepEqual(h.bulkDays, [], 'undated plays are not a bulk-add day, however many');
+  assert.equal(h.totalEpisodes, BULK_DAY + 6, 'still counted in the total');
+  assert.equal(h.showsWatched, 2, 'and in shows watched');
+  const dated = buildShowsModel({ watched: [watched[1]], index: indexFrom([watched[1]]), now: NOW }).history;
+  assert.equal(dated.unknownEpisodes, 0);
+  // The page says why they're missing from the chart.
+  const note = html.slice(html.indexOf("bulk.textContent = ['Episodes watched per year"), html.indexOf("].filter(Boolean).join(' ');", html.indexOf("bulk.textContent = ['Episodes watched per year")));
+  assert.ok(note.includes('h.unknownEpisodes ?') && note.includes('with no watch date'), 'History note names the undated plays');
 }
 {
   // loadShows: every page read, the token refreshed once, the cache honoured.
