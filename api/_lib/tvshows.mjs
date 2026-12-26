@@ -986,6 +986,24 @@ export async function startShow({ kv, fetchFn, clientId, tmdbToken, show, now = 
   return { model: { ...model, cached: false }, unlisted };
 }
 
+// Start's Undo: back on the watchlist and out of STARTED_KEY. Refused once the
+// show has a play, which makes it Watching on Trakt's own account. The
+// watchlist add goes first, so a failure leaves the show where it was.
+export async function unstartShow(args) {
+  const { kv, fetchFn, clientId, tmdbToken, show, now = Date.now() } = args;
+  validShow(show);
+  const started = (await kv.get(STARTED_KEY)) || {};
+  if (!started[show]) throw Object.assign(new Error('That show wasn\'t started here.'), { status: 409 });
+  const cached = await kv.get(SHOWS_CACHE_KEY);
+  const found = cached && cached.builtAt ? findRow(cached, show) : null;
+  if (found && (found.row.watched > 0 || found.row.lastWatched)) throw Object.assign(new Error('It has been watched since.'), { status: 409 });
+  await addToWatchlist(args);
+  delete started[show];
+  await kv.set(STARTED_KEY, started);
+  await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+  return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }) };
+}
+
 // Did not finish: the Watching card's stop button. Hides the show on Trakt
 // (POST /users/hidden/dropped) and moves its row to the cached model's
 // Dropped card, taking its episodes out of Airing soon and Recently watched,

@@ -335,7 +335,7 @@
 		   line up. */
 		.tile-title { font-size: 0.8rem; font-weight: 600; line-height: 1.25; min-height: 2.5em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 		.tile-meta { font-size: 0.8rem; color: var(--muted); }
-		/* A tile's network line (tileNet; Review and Discover): the logo on its white pill, or the
+		/* A tile's network line (tileNet; Finished and Discover): the logo on its white pill, or the
 		   network's name; a fixed height either way so the buttons under it
 		   line up across the strip. */
 		.tile-net { display: flex; align-items: center; height: 1.1rem; min-width: 0; }
@@ -349,7 +349,7 @@
 		.rate-btn { border: none; background: none; padding: 0; font: inherit; text-align: left; cursor: pointer; color: var(--muted); white-space: nowrap; }
 		.rate-btn:hover .stars, .rate-btn:hover { color: var(--accent); }
 		.rate-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-		/* The rating bar under Review's strip: five stars, each two buttons (a half and
+		/* The rating bar under Finished's strip: five stars, each two buttons (a half and
 		   a whole), on Trakt's 1–10 scale. An empty star is --star-empty, not
 		   --border, which all but vanished on the bar's --chip-bg. */
 		.rate-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.8rem; padding: 0.6rem 0.8rem; border-radius: 10px; background: var(--chip-bg); }
@@ -444,7 +444,7 @@
 		/* The Admin tab's count of open tasks (updateAdminTabBadge). */
 		.tab-badge { display: inline-block; min-width: 1.15rem; margin-left: 0.35rem; padding: 0 0.3rem; border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.72rem; line-height: 1.15rem; text-align: center; box-sizing: border-box; }
 		.tab-btn.active .tab-badge { background: #fff; color: var(--accent); }
-		/* A two-view card's switch (Review: Finished / Top rated; Discover:
+		/* A two-view card's switch (Finished: Recent / Rating; Discover:
 		   Anticipated / Popular; Did not finish: Recent / Rating): small pills, the tabs' look, at the right of
 		   the head with the count after it (setCardView). */
 		.view-toggle { display: inline-flex; gap: 0.3rem; margin-left: auto; }
@@ -640,10 +640,10 @@
 
 			<section class="card" aria-labelledby="h-review">
 				<div class="card-head">
-					<h2 class="card-heading" id="h-review">Review</h2>
-					<div class="view-toggle" role="group" aria-label="Show in Review">
-						<button type="button" class="view-btn active" data-card="review" data-view="finished" aria-pressed="true">Finished</button>
-						<button type="button" class="view-btn" data-card="review" data-view="rated" aria-pressed="false">Top rated</button>
+					<h2 class="card-heading" id="h-review">Finished</h2>
+					<div class="view-toggle" role="group" aria-label="Sort finished shows">
+						<button type="button" class="view-btn active" data-card="review" data-view="recent" aria-pressed="true">Recent</button>
+						<button type="button" class="view-btn" data-card="review" data-view="rating" aria-pressed="false">Rating</button>
 					</div>
 					<span class="card-note" id="review-note"></span>
 				</div>
@@ -858,17 +858,6 @@ var MyTV = (function () {
 		var full = Math.floor(rating / 2);
 		return '★'.repeat(full) + (rating % 2 ? '½' : '');
 	}
-	// Top Rated: every show you've rated, from any card (one row a show),
-	// highest first; ties go to the most recently watched, then by title.
-	function topRated(model) {
-		var seen = {}, out = [];
-		['watching', 'stalled', 'caughtUp', 'finished', 'dropped', 'watchlist'].forEach(function (k) {
-			(model[k] || []).forEach(function (r) { if (r.rating >= 1 && !seen[r.id]) { seen[r.id] = true; out.push(r); } });
-		});
-		return out.sort(function (a, b) {
-			return b.rating - a.rating || (b.lastWatched || '').localeCompare(a.lastWatched || '') || a.title.localeCompare(b.title);
-		});
-	}
 	// Did not finish: best rating first (worstFirst: worst first), unrated
 	// last either way; ties keep the server's order (last watched first). A
 	// copy: the model's list is left as is.
@@ -989,7 +978,7 @@ var MyTV = (function () {
 	}
 
 	return { parseCsv: parseCsv, watchedKeys: watchedKeys, planImport: planImport, chunks: chunks, backupFrom: backupFrom, BACKUP_FILES: BACKUP_FILES, hasMorePages: hasMorePages, pagedPath: pagedPath, notFoundNames: notFoundNames,
-		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, ctDate: ctDate, flag: flag, countryName: countryName, abroad: abroad, holdDate: holdDate, stars: stars, topRated: topRated, byRating: byRating, chartRows: chartRows, TIME_ZONE: TIME_ZONE };
+		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, ctDate: ctDate, flag: flag, countryName: countryName, abroad: abroad, holdDate: holdDate, stars: stars, byRating: byRating, chartRows: chartRows, TIME_ZONE: TIME_ZONE };
 })();
 </script>
 
@@ -2060,7 +2049,7 @@ var MyTV = (function () {
 		logo.addEventListener('error', () => (onDead ? onDead(logo) : logo.remove()), { once: true });
 		return logo;
 	}
-	// A tile's network line (Review and Discover): the logo, else Trakt's network name as text
+	// A tile's network line (Finished and Discover): the logo, else Trakt's network name as text
 	// (a logo not fetched yet, none on TMDB, or a dead link). Always one line
 	// tall, empty when neither is known, so the tiles in the strip line up.
 	function tileNet(row) {
@@ -2294,10 +2283,39 @@ var MyTV = (function () {
 			renderShows();
 			const off = r.unlisted ? '' : ' (Trakt still lists it on your watchlist; myTV hides it from Want to watch.)';
 			setStatus(`Started ${row.title}: it's in Watching.${off}`, 'ok');
+			offerTvUndo(row, ['unstart-show']);
 		} catch (err) {
 			watchBusy = null;
 			renderShows();
 			setStatus(`Couldn't start ${row.title}: ${err.message}`, 'error');
+		}
+	}
+
+	// Start, stop and Restore offer Undo in the status line: the actions that
+	// put the show back, run in order.
+	function offerTvUndo(row, steps) {
+		const undo = el('button', { type: 'button', class: 'undo-link', text: 'Undo', 'aria-label': `Undo the change to ${row.title}` });
+		undo.addEventListener('click', () => undoMove(row, steps));
+		document.getElementById('status').append(' ', undo);
+	}
+	async function undoMove(row, steps) {
+		if (watchBusy !== null) return;
+		watchBusy = `undo:${row.id}`;
+		setStatus(`Undoing ${row.title}…`);
+		renderShows();
+		try {
+			for (const action of steps) {
+				const r = await postTrakt({ action, show: row.id });
+				if (!isLoggedIn()) return;
+				shows = r.model;
+			}
+			watchBusy = null;
+			renderShows();
+			setStatus(`Undone: ${row.title} is back as it was.`, 'ok');
+		} catch (err) {
+			watchBusy = null;
+			renderShows();
+			setStatus(`Couldn't undo ${row.title}: ${err.message}`, 'error');
 		}
 	}
 
@@ -2323,7 +2341,10 @@ var MyTV = (function () {
 			shows = r.model;
 			watchBusy = null;
 			renderShows();
-			setStatus(`Moved ${row.title} to Did not finish. Restore it there if that was a mistake.`, 'ok');
+			setStatus(`Moved ${row.title} to Did not finish.`, 'ok');
+			// Restore sends a never-watched show to Want to watch, so a started
+			// one is started again.
+			offerTvUndo(row, !row.watched && !row.lastWatched && row.startedAt ? ['restore-show', 'start-show'] : ['restore-show']);
 		} catch (err) {
 			watchBusy = null;
 			renderShows();
@@ -2355,6 +2376,7 @@ var MyTV = (function () {
 			renderShows();
 			const where = MyTV.libraryState(shows, row.id);
 			setStatus(`Restored ${row.title}${!where ? '' : where.list === 'watchlist' ? ' to Want to watch' : ` to ${where.label}`}.`, 'ok');
+			offerTvUndo(row, where && where.list === 'watchlist' ? ['drop-show', 'watchlist-off'] : ['drop-show']);
 		} catch (err) {
 			watchBusy = null;
 			renderShows();
@@ -2364,7 +2386,7 @@ var MyTV = (function () {
 
 	function meta2(text) { return text ? el('span', { class: 'tile-meta', text }) : null; }
 
-	// ---- Ratings: stars under each Review tile (Finished and Top rated), and on the
+	// ---- Ratings: stars under each Finished tile, and on the
 	// rows of Watching (and its "not watched in a year") and Did not finish.
 	// Trakt's 1–10 shown as stars out of five (MyTV.stars). Logged in, the
 	// stars line is a button that opens that card's rating bar (RATE_BARS;
@@ -2400,7 +2422,7 @@ var MyTV = (function () {
 	// Caught up folded). Bars are held in RATE_BAR_EL, not looked up by id,
 	// since a re-render empties the row holding one; every render puts each
 	// back at its card's foot first. It stays open (on the same show) as Top
-	// Rated re-sorts, and closes if the show leaves that card (or Review's view switches).
+	// Rated re-sorts, and closes if the show leaves that card (or Finished's sort changes).
 	function renderRateBar() {
 		let row = rating && shows && findRow(rating.id);
 		if (row && !RATE_HOME[rating.strip](shows).some((x) => x.id === row.id)) row = null;
@@ -2453,7 +2475,7 @@ var MyTV = (function () {
 		}
 	}
 
-	// The sideways row (Review; mybooks.html's updateStrip, kept in step).
+	// The sideways row (Finished; mybooks.html's updateStrip, kept in step).
 	// An arrow moves one row-width (snapping lands it on a tile's edge); each
 	// arrow greys out at its end, and both hide when everything fits. Posters
 	// are lazy images, so only the ones scrolled into view load. Each render
@@ -2476,8 +2498,8 @@ var MyTV = (function () {
 	}
 	const STRIPS = ['review', 'discover'];
 	// Three cards each show one of two views, switched by a toggle in the
-	// head (.view-btn, data-card/data-view): Review is Finished (the model's
-	// `finished`) or Top rated (MyTV.topRated); Discover is Trakt's
+	// head (.view-btn, data-card/data-view): Finished (ids say `review`) sorts
+	// Recent or Rating (MyTV.byRating); Discover is Trakt's
 	// Anticipated or Popular chart; Did not finish is ordered by Recent (the
 	// server's order, last watched first) or Rating (MyTV.byRating). Each
 	// card's last view is kept in this browser (its `key`, like the tab);
@@ -2488,7 +2510,7 @@ var MyTV = (function () {
 	// (cardReverse, kept under `${key}:reverse`; ↓ as named, ↑ reversed,
 	// `orders` naming each in the button's title); a new view starts unreversed.
 	const CARD_VIEWS = {
-		review: { key: 'tvReviewView', views: ['finished', 'rated'] },
+		review: { key: 'tvReviewView', views: ['recent', 'rating'], orders: { recent: ['Last finished first', 'First finished first'], rating: ['Best first', 'Worst first'] } },
 		discover: { key: 'tvDiscoverView', views: ['anticipated', 'popular'] },
 		dropped: { key: 'tvDroppedView', views: ['recent', 'rating'], start: 'rating', orders: { recent: ['Most recent first', 'Oldest first'], rating: ['Best first', 'Worst first'] } },
 	};
@@ -2501,7 +2523,7 @@ var MyTV = (function () {
 			if (orders) cardReverse[card] = localStorage.getItem(`${key}:reverse`) === '1';
 		} catch (e) { /* opens on the first view */ }
 	}
-	const reviewRows = (m) => cardView.review === 'rated' ? MyTV.topRated(m) : m.finished;
+	const reviewRows = (m) => cardView.review === 'rating' ? MyTV.byRating(m.finished, cardReverse.review) : cardReverse.review ? [...m.finished].reverse() : m.finished;
 	function setCardView(card, view) {
 		const def = CARD_VIEWS[card];
 		if (!def.views.includes(view) || (view === cardView[card] && !def.orders)) return;
@@ -2828,7 +2850,6 @@ var MyTV = (function () {
 		[[(s.watching || 0) + shows.stalled.length, 'Watching', 'h-watching'], [finishedThisYear, 'Finished this year', 'h-review'], [s.finished, 'Finished', 'h-review'], [s.watchlist, 'Want to watch', 'h-watchlist']].forEach(([n, label, target]) => {
 			const stat = el('button', { type: 'button', class: 'stat', title: `Go to ${label}` }, [el('span', { class: 'stat-n', text: (n || 0).toLocaleString('en-US') }), el('span', { class: 'stat-label', text: label })]);
 			stat.addEventListener('click', () => {
-				if (target === 'h-review') setCardView('review', 'finished');   // Finished is a view of Review
 				const card = document.getElementById(target)?.closest('.card');
 				if (card) card.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
 			});
@@ -2885,10 +2906,8 @@ var MyTV = (function () {
 		renderHistory(shows.history, now);
 		renderSearch();
 
-		// Review, one sideways row: Finished is every finished show, last
-		// finished first, each with the date of its last watch (CT); Top rated
-		// is every show you've rated, from any card, highest first
-		// (MyTV.topRated), same tiles. The toggles pick which (cardView).
+		// Finished, one sideways row (ids still say `review`): every finished
+		// show with the date of its last watch (CT), sorted Recent or Rating.
 		document.querySelectorAll('.view-btn').forEach((btn) => {
 			const card = btn.getAttribute('data-card'), view = btn.getAttribute('data-view');
 			const on = view === cardView[card];
@@ -2904,7 +2923,7 @@ var MyTV = (function () {
 			btn.title = on ? `${orders[view][rev ? 1 : 0]}. Click for ${orders[view][rev ? 0 : 1].toLowerCase()}.` : orders[view][0];
 		});
 		const reviewAll = reviewRows(shows), reviewShown = byPageQuery(reviewAll);
-		fillStrip('review', reviewShown, emptyText(reviewAll, reviewShown, cardView.review === 'rated' ? 'No rated shows yet. Rate one from its stars.' : 'No finished shows yet.'), null, reviewAll.length);
+		fillStrip('review', reviewShown, emptyText(reviewAll, reviewShown, 'No finished shows yet.'), null, reviewAll.length);
 		// Discover: Trakt's public Anticipated or Popular chart in its order
 		// (not yours; the model's `anticipated`/`popular`, null when the read
 		// failed), less the shows already on another card (MyTV.chartRows).

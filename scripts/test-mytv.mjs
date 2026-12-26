@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { publicShows, SHOWS_LAST_KEY, sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, MAX_PREMIERE_EPISODES, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE, UNKNOWN_DAY } from '../api/_lib/tvshows.mjs';
+import { publicShows, SHOWS_LAST_KEY, sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, unstartShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, MAX_PREMIERE_EPISODES, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE, UNKNOWN_DAY } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -1323,12 +1323,14 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   // first is the default), so a renamed view can't leave a dead button.
   const toggles = {};
   for (const m of html.matchAll(/data-card="(\w+)" data-view="(\w+)"/g)) (toggles[m[1]] ||= []).push(m[2]);
-  assert.deepEqual(toggles, { review: ['finished', 'rated'], dropped: ['recent', 'rating'], discover: ['anticipated', 'popular'] }, 'Review: Finished, Top rated; Did not finish: Recent, Rating; Discover: Anticipated, Popular');
-  assert.ok(html.includes("review: { key: 'tvReviewView', views: ['finished', 'rated'] },"));
+  assert.deepEqual(toggles, { review: ['recent', 'rating'], dropped: ['recent', 'rating'], discover: ['anticipated', 'popular'] }, 'Finished: Recent, Rating; Did not finish: Recent, Rating; Discover: Anticipated, Popular');
+  assert.ok(html.includes("review: { key: 'tvReviewView', views: ['recent', 'rating'], orders:"));
   assert.ok(html.includes("discover: { key: 'tvDiscoverView', views: ['anticipated', 'popular'] },"));
-  assert.match(html, /const reviewRows = \(m\) => cardView\.review === 'rated' \? MyTV\.topRated\(m\) : m\.finished;/);
+  assert.ok(html.includes("const reviewRows = (m) => cardView.review === 'rating' ? MyTV.byRating(m.finished, cardReverse.review)"));
   assert.match(html, /review: reviewRows,/, 'the rating bar follows the view');
-  assert.match(html, /if \(target === 'h-review'\) setCardView\('review', 'finished'\);/);
+  assert.ok(!html.includes("setCardView('review'"), 'the totals leave the chosen sort alone');
+  assert.ok(html.includes('id="h-review">Finished</h2>'));
+  for (const steps of ["['unstart-show']", "['restore-show', 'start-show']", "['drop-show', 'watchlist-off']"]) assert.ok(html.includes(steps), `Undo runs ${steps}`);
   // The last view survives a reload; only a known view is honoured from storage.
   assert.match(html, /const saved = localStorage\.getItem\(key\); if \(views\.includes\(saved\)\) cardView\[card\] = saved;/);
   assert.match(html, /cardView\[card\] = view;\n\t\ttry \{\n\t\t\tlocalStorage\.setItem\(def\.key, view\);\n\t\t\tif \(def\.orders\) localStorage\.setItem\(`\$\{def\.key\}:reverse`/);
@@ -1354,17 +1356,8 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   const m = buildShowsModel({ watched: rw, index: indexFrom(rw), ratings: [{ rating: 8, show: { ids: { trakt: 1 } } }], now: NOW });
   assert.equal(m.finished[0].rating, 8);
 }
-// Top Rated: every rated show from any card, once, highest first; ties to the
-// most recently watched, then the title. Unrated shows stay out.
+// Finished sits between Airing soon and Want to watch.
 {
-  const r = (id, rating, extra = {}) => ({ id, title: `Show ${id}`, rating, ...extra });
-  const model = {
-    watching: [r(1, 6, { lastWatched: '2026-12-01T00:00:00Z' })], stalled: [], caughtUp: [r(2, 10)],
-    finished: [r(3, 8, { lastWatched: '2026-11-01T00:00:00Z' }), r(4, undefined), r(5, 8, { lastWatched: '2026-12-05T00:00:00Z' })],
-    dropped: [r(6, 2)], watchlist: [r(7, 9), r(2, 10)],
-  };
-  assert.deepEqual([...T.topRated(model).map((x) => x.id)], [2, 7, 5, 3, 1, 6]);
-  assert.equal(T.topRated({}).length, 0, 'an empty model');
   assert.ok(html.indexOf('id="h-upcoming"') < html.indexOf('id="h-review"') && html.indexOf('id="h-review"') < html.indexOf('id="h-watchlist"'), 'Review sits between Airing soon and Want to watch');
   // Discover (Anticipated and Popular, one card), just above History (after Want to watch / Did not finish).
   const at = (id) => html.indexOf(`id="${id}"`);
@@ -1676,6 +1669,19 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   await dropShow({ ...d.ctx, show: 40 });
   assert.deepEqual(Object.keys(await d.kv.get(STARTED_KEY)), ['41']);
   await assert.rejects(startShow({ ...t.ctx, show: 0 }), /show must be a Trakt id/);
+}
+
+{
+  // unstartShow (Start's Undo): only a started show with no plays, and nothing changes on a refusal.
+  const t = await moveSetup({});
+  await assert.rejects(unstartShow({ ...t.ctx, show: 40 }), (e) => e.status === 409);
+  const m0 = await t.kv.get(SHOWS_CACHE_KEY);
+  m0.watching = [{ id: 40, title: 'New One', watched: 1, lastWatched: daysAgo(1) }];
+  await t.kv.set(SHOWS_CACHE_KEY, m0);
+  await t.kv.set(STARTED_KEY, { 40: { at: daysAgo(2), row: {} } });
+  await assert.rejects(unstartShow({ ...t.ctx, show: 40 }), /watched since/);
+  assert.equal(t.writes.length, 0);
+  assert.ok((await t.kv.get(STARTED_KEY))[40]);
 }
 
 // ---- Trakt's hidden list lags: our recent drops and restores win -----------------
