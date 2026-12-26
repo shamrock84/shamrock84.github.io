@@ -196,6 +196,27 @@ export function pageFields(row) {
   };
 }
 
+// ---- Remove from Want to read (api/fam.js resource=bookremove) ----------
+//
+// delete_user_book (probe-hardcover-writes.mjs RUN 2: the row and its reads
+// go, the reading journal stays). Only a row that is still Want to Read and
+// holds nothing to lose: no rating, review or read. Anything else is removed
+// in Hardcover by hand.
+export async function removeWantedBook(token, value, fetchImpl = fetch) {
+  const fail = (status, message) => Object.assign(new Error(message), { status });
+  const q = (query, variables) => hardcoverQuery(token, query, variables, fetchImpl);
+  const uid = await myId(q);
+  const row = (await q(ROW_QUERY, { id: value.userBookId, u: uid })).user_books?.[0];
+  if (!row) throw fail(404, 'That book is not in your Hardcover library (it may already be gone). Sync to check.');
+  if (row.status_id !== 1) throw fail(409, 'That book is no longer Want to Read in Hardcover, so it was not removed. Sync to see where it is now.');
+  if (row.rating != null || row.has_review || row.last_read_date || (row.user_book_reads || []).length) {
+    throw fail(409, 'That book has a rating, review or read history in Hardcover, so it was not removed. Remove it there if you mean to.');
+  }
+  const r = await q('mutation($id: Int!) { delete_user_book(id: $id) { id error } }', { id: row.id });
+  checkIdResult(r.delete_user_book, 'the removal');
+  return { userBookId: row.id, removed: true };
+}
+
 // The page to send for { pages } or { percent }, given the edition's page
 // count (null when Hardcover has none): { pages } or { error }. Never the
 // last page, which finishes the book (RUN 5).

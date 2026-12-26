@@ -612,8 +612,7 @@
 			</section>
 		</div>
 
-		<div class="row row-even">
-			<section class="card half" aria-labelledby="h-beaten">
+		<section class="card" aria-labelledby="h-beaten">
 				<div class="card-head">
 					<h2 class="card-heading" id="h-beaten">Finished</h2>
 					<div class="view-toggle" role="group" aria-label="Order Finished">
@@ -622,9 +621,19 @@
 					</div>
 					<span class="card-note" id="beaten-note"></span>
 				</div>
-				<div class="game-list" id="beaten-list"><p class="empty">Loading…</p></div>
-				<div class="pager hidden" id="beaten-pager"></div>
+				<div class="strip-wrap">
+					<button type="button" class="strip-btn" data-strip="beaten-list" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
+					<div class="strip" id="beaten-list"><p class="empty">Loading…</p></div>
+					<button type="button" class="strip-btn" data-strip="beaten-list" data-dir="1" aria-label="Later in the list" disabled>›</button>
+				</div>
 				<div id="beaten-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a game"></div>
+		</section>
+
+		<div class="row row-even">
+			<section class="card half" aria-labelledby="h-wishlist">
+				<div class="card-head"><h2 class="card-heading" id="h-wishlist">Wishlist</h2><span class="card-note" id="want-note"></span></div>
+				<div class="game-list" id="want-list"><p class="empty">Loading…</p></div>
+				<div class="pager hidden" id="want-pager"></div>
 			</section>
 			<section class="card half" aria-labelledby="h-dropped">
 				<div class="card-head">
@@ -640,15 +649,6 @@
 				<div id="dropped-rate-bar" class="rate-bar hidden" role="group" aria-label="Rate a game"></div>
 			</section>
 		</div>
-
-		<section class="card" aria-labelledby="h-wishlist">
-			<div class="card-head"><h2 class="card-heading" id="h-wishlist">Wishlist</h2><span class="card-note" id="want-note"></span></div>
-			<div class="strip-wrap">
-				<button type="button" class="strip-btn" data-strip="want-list" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
-				<div class="strip" id="want-list"><p class="empty">Loading…</p></div>
-				<button type="button" class="strip-btn" data-strip="want-list" data-dir="1" aria-label="Later in the list" disabled>›</button>
-			</div>
-		</section>
 
 		<section class="card" aria-labelledby="h-discover">
 			<div class="card-head">
@@ -1864,7 +1864,7 @@
 	// strips of tiles (fillStrip). (Finished was a strip until it took Did not
 	// finish's rows.)
 	const PAGE_SIZE = 5;
-	const listPage = { playing: 0, paused: 0, beaten: 0, dropped: 0, library: 0 };
+	const listPage = { playing: 0, paused: 0, want: 0, dropped: 0, library: 0 };
 	// The Library: 6 rows a page, or 12 in two columns of 6 on wider screens
 	// (the same 48rem as its CSS).
 	const LIBRARY_WIDE = window.matchMedia('(min-width: 48rem)');
@@ -2077,7 +2077,7 @@
 	}
 	// A tile's buttons sit in one row; none, no row.
 	const tileActions = (btns) => (btns.length ? [el('div', { class: 'tile-actions' }, btns)] : []);
-	for (const id of ['want-list', 'discover-list']) {
+	for (const id of ['beaten-list', 'discover-list']) {
 		const track = document.getElementById(id);
 		track.addEventListener('scroll', () => updateStrip(id), { passive: true });
 		document.querySelectorAll(`.strip-btn[data-strip="${id}"]`).forEach((btn) => {
@@ -2135,15 +2135,17 @@
 			document.getElementById(`${status}-note`).textContent = games ? countNote(rows.length, all.length) : '';
 			const waiting = !games ? el('p', { class: `empty${gamesError ? ' error' : ''}`, text: gamesError ? `Couldn't load the list: ${gamesError}` : 'Loading…' }) : null;
 			const empty = waiting || (all.length && !rows.length ? noMatch() : el('p', { class: 'empty', text: emptyText }));
-			// Wishlist's tiles: ▶ and ×, then when it's out (unreleased: the
-			// day, as Anticipated shows it; else the year), then (logged in, a
-			// game the Steam import added) a link to its Steam store page, where
-			// it can come off the Steam wishlist: Valve's API can't do that.
-			if (status === 'want') fillStrip('want-list', games ? rows : [], empty, (g) => [
-				...tileActions(listActions(g, true)),
-				el('span', { class: 'tile-meta', text: wantWhen(g) }),
-				steamLink(g),
+			// Finished: cover tiles, as myBooks and myTV show theirs.
+			if (status === 'beaten') fillStrip('beaten-list', games ? rows : [], empty, (g) => [
+				starsLine(g, 'beaten'),
+				el('span', { class: 'tile-meta', text: Date.parse(g.since) ? shortDay(Date.parse(g.since)) : '' }),
+				...tileActions(listActions(g)),
 			].filter(Boolean));
+			// Wishlist: rows with ▶ and −, when it's out if it isn't yet, and
+			// (logged in, a game the Steam import added) a link to its Steam
+			// store page, where it can come off the Steam wishlist: Valve's API
+			// can't do that.
+			else if (status === 'want') fillPaged('want', games ? rows : [], (g) => gameRow(g, listActions(g, true), Date.parse(g.released) > Date.now() ? wantWhen(g) : '', [steamLink(g)]), empty);
 			else fillPaged(status, games ? rows : [], (g) => gameRow(g, listActions(g), '', RATE_HOME[status] ? [starsLine(g, status, true)] : []), empty);
 		}
 		renderRateBar();

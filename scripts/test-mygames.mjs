@@ -1639,15 +1639,15 @@ const html = readFileSync(new URL('../mygames.html', import.meta.url), 'utf8');
   pc.fillPaged('playing', [], (r) => r, 'EMPTY');
   assert.deepEqual(boxes['playing-list'].kids, ['EMPTY']);
   assert.ok(html.includes('.game-actions:has(> .tile-btn:nth-child(3)) { max-width: calc(2 * 1.5rem + 0.35rem); }'), 'more than two round buttons on a row: two to a line, on every card');
-  for (const key of ['playing', 'paused', 'beaten', 'dropped']) assert.ok(html.includes(`<div class="game-list" id="${key}-list">`) && html.includes(`id="${key}-pager"`), `${key}: rows with a pager`);
-  for (const id of ['want-list', 'discover-list']) assert.ok(html.includes(`<div class="strip" id="${id}">`) && html.includes(`data-strip="${id}" data-dir="1"`), `${id} is a strip with arrows`);
-  assert.ok(!html.includes('want-pager') && !html.includes('h-upcoming') && !html.includes('Releasing soon</h2>'), 'Releasing soon is gone; Want to play has no pager');
+  for (const key of ['playing', 'paused', 'want', 'dropped']) assert.ok(html.includes(`<div class="game-list" id="${key}-list">`) && html.includes(`id="${key}-pager"`), `${key}: rows with a pager`);
+  for (const id of ['beaten-list', 'discover-list']) assert.ok(html.includes(`<div class="strip" id="${id}">`) && html.includes(`data-strip="${id}" data-dir="1"`), `${id} is a strip with arrows`);
+  assert.ok(!html.includes('h-upcoming') && !html.includes('Releasing soon</h2>'), 'Releasing soon is gone');
   {
     const at = (id) => html.indexOf(`id="${id}"`);
-    assert.ok(at('h-playing') < at('h-paused') && at('h-paused') < at('h-beaten') && at('h-beaten') < at('h-dropped') && at('h-dropped') < at('h-wishlist'), 'Playing beside Paused, then Finished beside Did not finish');
-    for (const id of ['h-paused', 'h-beaten', 'h-dropped']) assert.ok(html.includes(`<section class="card half" aria-labelledby="${id}">`), `${id} is a half card`);
+    assert.ok(at('h-playing') < at('h-paused') && at('h-paused') < at('h-beaten') && at('h-beaten') < at('h-wishlist') && at('h-wishlist') < at('h-dropped'), 'Playing beside Paused, Finished, then Wishlist beside Did not finish');
+    for (const id of ['h-paused', 'h-wishlist', 'h-dropped']) assert.ok(html.includes(`<section class="card half" aria-labelledby="${id}">`), `${id} is a half card`);
   }
-  assert.ok(/fillStrip\('want-list'/.test(html) && html.includes("btn('▶\\uFE0E', 'Start: move to Playing'"), "Want to play's tiles start with ▶");
+  assert.ok(/fillPaged\('want'/.test(html) && html.includes("btn('▶\\uFE0E', 'Start: move to Playing'"), "Wishlist rows start with ▶");
   {
     const wc = { releaseDay: runInNewContext(`${pick('releaseDay')}\nreleaseDay`, {}) };
     const wantWhen = runInNewContext(`${pick('wantWhen')}\nwantWhen`, wc);

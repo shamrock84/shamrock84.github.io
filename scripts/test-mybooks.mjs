@@ -99,20 +99,20 @@ const M = ctx.MyBooks;
   assert.deepEqual(M.yearPage([], null).shown.length, 0);
 }
 
-// ---- sortPopular: most popular first, then newest added, then title ---------
+// ---- sortRecent: latest start (else added) first, then title ----------------
 {
   const books = [
-    { title: 'Quiet', dateAdded: '2026-12-01' },
-    { title: 'Huge', popularity: 54000, dateAdded: '2020-01-01' },
-    { title: 'Mid B', popularity: 990, dateAdded: '2025-01-01' },
-    { title: 'Mid A', popularity: 990, dateAdded: '2025-01-01' },
-    { title: 'Mid newer', popularity: 990, dateAdded: '2026-01-01' },
-    { title: 'Older quiet', dateAdded: '2021-01-01' },
+    { title: 'Old start', started: '2024-01-01', dateAdded: '2026-05-01' },
+    { title: 'B', dateAdded: '2025-01-01' },
+    { title: 'A', dateAdded: '2025-01-01' },
+    { title: 'New start', started: '2026-06-01', dateAdded: '2020-01-01' },
+    { title: 'Undated' },
   ];
-  assert.deepEqual(M.sortPopular(books).map(b => b.title), ['Huge', 'Mid newer', 'Mid A', 'Mid B', 'Quiet', 'Older quiet']);
-  const old = [{ title: 'b', dateAdded: '2024-01-01' }, { title: 'a', dateAdded: '2026-01-01' }];
-  assert.deepEqual(M.sortPopular(old).map(b => b.title), ['a', 'b'], 'a file without popularity keeps newest-added order');
-  for (const id of ['reading', 'paused', 'dnf']) assert.ok(html.includes(`pagedFill('${id}', M.sortPopular(`), `${id} sorts by popularity`);
+  assert.deepEqual([...M.sortRecent(books)].map(b => b.title), ['New start', 'A', 'B', 'Old start', 'Undated']);
+  for (const id of ['reading', 'paused', 'dnf']) assert.ok(html.includes(`pagedFill('${id}', M.sortRecent(`), `${id} sorts by recent activity`);
+  const data = { books: [{ id: 1, status: 'want' }, { id: 2, status: 'read' }] };
+  const out = M.removeBook(data, 1);
+  assert.deepEqual([[...out.books].map(b => b.id), { ...out.counts }], [[2], { read: 1 }]);
   assert.ok(html.includes("$('want-note').textContent = countNote(want.length, all.length);"), 'the Want to read note is just the count (or shown of all)');
 }
 
@@ -205,7 +205,8 @@ const M = ctx.MyBooks;
 {
   assert.ok(html.includes("(paused ? moves(['resume', 'stop'], b) : readingActions(b))"), 'Paused: resume and stop; Reading: its own group; logged in only');
   assert.ok(html.includes("box.append(update, moveButton(b, 'pause'), finish, moveButton(b, 'stop'));"), 'Reading: Update, pause, finish, stop');
-  assert.equal(html.split("auth() && auth().loggedIn() ? moves(['resume'], b) : null,").length - 1, 2, 'Want to read and Did not finish rows get ▶, logged in');
+  assert.ok(html.includes("auth() && auth().loggedIn() ? moves(['resume'], b) : null,"), 'Did not finish rows get ▶, logged in');
+  assert.ok(html.includes("el('div', { class: 'book-actions' }, [moveButton(b, 'resume'), removeButton(b)])"), 'Want to read rows get ▶ and −');
   assert.ok(html.includes("resume: { resource: 'bookresume'") && html.includes("pause: { resource: 'bookpause'") && html.includes("stop: { resource: 'bookstop'"), 'each move has its resource');
   assert.ok(!html.includes("'added ' + M.shortDate"), 'Want to read rows no longer show the added date');
   assert.ok(html.includes("resource: m.resource, userBookId: b.id"), 'posts only the userBookId');
@@ -213,7 +214,7 @@ const M = ctx.MyBooks;
 
 // ---- The totals jump to their cards, below the quick links toolbar ------------
 {
-  for (const [label, id] of [['Read', 'h-years'], ['Reading', 'h-reading'], ['Paused', 'h-paused'], ['Want to read', 'h-want'], ['Rated', 'h-years']]) {
+  for (const [label, id] of [['Reading', 'h-reading'], ['Finished this year', 'h-finished'], ['Finished', 'h-finished'], ['Want to read', 'h-want']]) {
     assert.ok(new RegExp(`'${label}', '${id}'`).test(html), `${label} jumps to #${id}'s card`);
   }
   assert.ok(html.includes("el('button', { type: 'button', class: 'stat'"), 'each total is a button');
@@ -378,3 +379,26 @@ const M = ctx.MyBooks;
 }
 
 console.log('test-mybooks: ok');
+
+// ---- bookremove: only a bare Want to Read row is deleted -----------------
+{
+  const { removeWantedBook } = await import('../api/_lib/bookupdate.mjs');
+  const run = async (row) => {
+    const sent = [];
+    const fetchFn = async (url, o) => {
+      const { query } = JSON.parse(o.body); sent.push(query);
+      const data = query.includes('me {') ? { me: [{ id: 7 }] } : query.includes('delete_user_book') ? { delete_user_book: { id: 5 } } : { user_books: row ? [row] : [] };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ data }) };
+    };
+    const out = await removeWantedBook('t', { userBookId: 5 }, fetchFn).catch((e) => e);
+    return { out, deleted: sent.some((q) => q.includes('delete_user_book')) };
+  };
+  const bare = { id: 5, status_id: 1, rating: null, has_review: false, last_read_date: null, user_book_reads: [] };
+  const ok = await run(bare);
+  assert.deepEqual([ok.deleted, ok.out.removed], [true, true]);
+  for (const bad of [{ status_id: 2 }, { rating: 4 }, { has_review: true }, { last_read_date: '2020-01-01' }, { user_book_reads: [{ id: 1 }] }]) {
+    const r = await run({ ...bare, ...bad });
+    assert.deepEqual([r.deleted, r.out.status], [false, 409], JSON.stringify(bad));
+  }
+  assert.equal((await run(null)).out.status, 404);
+}

@@ -2275,7 +2275,7 @@ var MyTV = (function () {
 	// Did not finish, whose Restore puts a never-watched show back here.
 	function startButton(row) {
 		if (!isLoggedIn()) return null;
-		const btn = el('button', { type: 'button', class: `add-btn secondary${watchBusy === `start:${row.id}` ? ' busy' : ''}`, text: 'Start', title: 'Start: move to Watching (nothing is marked watched)', 'aria-label': `Start ${row.title}` });
+		const btn = el('button', { type: 'button', class: `tile-btn${watchBusy === `start:${row.id}` ? ' busy' : ''}`, text: '▶\uFE0E', title: 'Start: move to Watching (nothing is marked watched)', 'aria-label': `Start ${row.title}` });
 		btn.disabled = watchBusy !== null;
 		btn.addEventListener('click', () => startShow(row));
 		return btn;
@@ -2337,7 +2337,7 @@ var MyTV = (function () {
 	// model, so it takes a few seconds. Same one-write rule as ✓ (watchBusy).
 	function restoreButton(row) {
 		if (!isLoggedIn()) return null;
-		const btn = el('button', { type: 'button', class: `add-btn secondary${watchBusy === `restore:${row.id}` ? ' busy' : ''}`, text: 'Restore', title: row.watched > 0 || row.lastWatched ? 'Restore: back to where your progress puts it' : 'Restore: back to Want to watch', 'aria-label': `Restore ${row.title}` });
+		const btn = el('button', { type: 'button', class: `tile-btn${watchBusy === `restore:${row.id}` ? ' busy' : ''}`, text: '▶\uFE0E', title: row.watched > 0 || row.lastWatched ? 'Restore: back to where your progress puts it' : 'Restore: back to Want to watch', 'aria-label': `Restore ${row.title}` });
 		btn.disabled = watchBusy !== null;
 		btn.addEventListener('click', () => restoreShow(row));
 		return btn;
@@ -2631,6 +2631,36 @@ var MyTV = (function () {
 		renderSearch();
 	}
 
+	// Want to watch's −: off Trakt's watchlist; Undo adds it back.
+	function unlistButton(row) {
+		if (!isLoggedIn()) return null;
+		const btn = el('button', { type: 'button', class: `tile-btn ignore${watchBusy === `off:${row.id}` ? ' busy' : ''}`, text: '−', title: 'Take off Want to watch', 'aria-label': `Take ${row.title} off Want to watch` });
+		btn.disabled = watchBusy !== null;
+		btn.addEventListener('click', () => removeFromWatchlist(row));
+		return btn;
+	}
+	async function removeFromWatchlist(row) {
+		if (watchBusy !== null) return;
+		watchBusy = `off:${row.id}`;
+		setStatus(`Removing ${row.title}…`);
+		renderShows();
+		try {
+			const r = await postTrakt({ action: 'watchlist-off', show: row.id });
+			if (!isLoggedIn()) return;
+			shows = r.model;
+			watchBusy = null;
+			renderShows();
+			setStatus(`${row.title}: taken off Want to watch.`, 'ok');
+			const undo = el('button', { type: 'button', class: 'undo-link', text: 'Undo' });
+			undo.addEventListener('click', () => addToWatchlist(row));
+			document.getElementById('status').append(' ', undo);
+		} catch (err) {
+			watchBusy = null;
+			renderShows();
+			setStatus(`Couldn't remove ${row.title}: ${err.message}`, 'error');
+		}
+	}
+
 	async function addToWatchlist(row) {
 		if (watchBusy !== null) return;
 		watchBusy = `wl:${row.id}`;
@@ -2794,7 +2824,8 @@ var MyTV = (function () {
 		const stats = document.getElementById('stats');
 		stats.textContent = '';
 		// Each total jumps to the card it counts (by the card's heading id).
-		[[(s.watching || 0) + shows.stalled.length, 'Watching', 'h-watching'], [s.episodesThisYear, `Episodes in ${MyTV.ctYear(now)}`, 'h-history'], [s.finished, 'Finished', 'h-review'], [s.watchlist, 'Want to watch', 'h-watchlist']].forEach(([n, label, target]) => {
+		const finishedThisYear = (shows.finished || []).filter((r) => r.lastWatched && MyTV.ctYear(Date.parse(r.lastWatched)) === MyTV.ctYear(now)).length;
+		[[(s.watching || 0) + shows.stalled.length, 'Watching', 'h-watching'], [finishedThisYear, 'Finished this year', 'h-review'], [s.finished, 'Finished', 'h-review'], [s.watchlist, 'Want to watch', 'h-watchlist']].forEach(([n, label, target]) => {
 			const stat = el('button', { type: 'button', class: 'stat', title: `Go to ${label}` }, [el('span', { class: 'stat-n', text: (n || 0).toLocaleString('en-US') }), el('span', { class: 'stat-label', text: label })]);
 			stat.addEventListener('click', () => {
 				if (target === 'h-review') setCardView('review', 'finished');   // Finished is a view of Review
@@ -2889,7 +2920,7 @@ var MyTV = (function () {
 		// (the server's order, sortWatchlist in tvshows.mjs); an unaired show
 		// says when it premieres.
 		const watchlistRows = byPageQuery(shows.watchlist);
-		fillPaged('watchlist', watchlistRows, (r) => plainRow(r, now, [r.firstAired && Date.parse(r.firstAired) > now ? `premieres ${MyTV.ctDate(r.firstAired)}` : '', r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : ''].filter(Boolean).join(' · '), startButton(r)));
+		fillPaged('watchlist', watchlistRows, (r) => plainRow(r, now, [r.firstAired && Date.parse(r.firstAired) > now ? `premieres ${MyTV.ctDate(r.firstAired)}` : '', r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : ''].filter(Boolean).join(' · '), isLoggedIn() ? el('div', { class: 'row-actions' }, [startButton(r), unlistButton(r)]) : null));
 		emptyNote(document.getElementById('watchlist'), emptyText(shows.watchlist, watchlistRows, 'Nothing you want to watch yet.'));
 		document.getElementById('watchlist-note').textContent = countNote(watchlistRows.length, shows.watchlist.length);
 
