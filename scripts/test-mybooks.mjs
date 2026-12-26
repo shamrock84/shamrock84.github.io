@@ -109,7 +109,11 @@ const M = ctx.MyBooks;
     { title: 'Undated' },
   ];
   assert.deepEqual([...M.sortRecent(books)].map(b => b.title), ['New start', 'A', 'B', 'Old start', 'Undated']);
-  for (const id of ['reading', 'paused', 'dnf']) assert.ok(html.includes(`pagedFill('${id}', M.sortRecent(`), `${id} sorts by recent activity`);
+  assert.ok(html.includes("pagedFill('reading', M.sortRecent("), 'reading sorts by recent activity');
+  for (const id of ['paused', 'dnf']) assert.ok(html.includes(`pagedFill('${id}', M.sortShelf(`), `${id} has a sort toggle`);
+  const rated = [{ title: 'a', started: '2026-03-01' }, { title: 'b', started: '2026-02-01', rating: 3 }, { title: 'c', started: '2026-01-01', rating: 5 }];
+  const order = (s, r) => [...M.sortShelf(rated, s, r)].map(b => b.title).join('');
+  assert.deepEqual([order('recent'), order('recent', true), order('rating'), order('rating', true)], ['abc', 'cba', 'cba', 'bca']);
   const data = { books: [{ id: 1, status: 'want' }, { id: 2, status: 'read' }] };
   const out = M.removeBook(data, 1);
   assert.deepEqual([[...out.books].map(b => b.id), { ...out.counts }], [[2], { read: 1 }]);
@@ -139,8 +143,7 @@ const M = ctx.MyBooks;
   assert.ok(html.includes('id="books-count"') && html.includes("' and counting'"), 'the "X books read since Y and counting" line');
   assert.ok(/api\/trigger-sync\?target=books'/.test(html), 'the sync button dispatches the books target, never the rosters sync');
   assert.ok(/id="sync-btn" class="hidden"/.test(html), 'the sync button starts hidden (login-gated)');
-  assert.ok(/var PROGRESS_PAGE = 3;/.test(html), 'Reading and Paused page at three books');
-  assert.ok(/var LIST_PAGE = 5;/.test(html), 'Want to read and Did not finish page at five');
+  assert.ok(/var LIST_PAGE = 5;/.test(html), 'every list pages at five');
   for (const id of ['reading', 'paused', 'want', 'dnf']) {
     assert.ok(html.includes(`id="${id}-pager"`) && html.includes(`pagedFill('${id}'`), `${id} is paged`);
   }

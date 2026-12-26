@@ -87,6 +87,7 @@
 // "✓ S01E01" is `watched`. A ✓ on a show on the watchlist sends `unlist: true`
 // (it leaves the watchlist; its Undo sends `relist: true`).
 // { action: 'start-show', show } is Want to watch's Start (to Watching, no play),
+// { action: 'unstart-show', show } is its Undo,
 // { action: 'drop-show', show } the Watching card's stop button (to Did
 // not finish), { action: 'restore-show', show } the Dropped card's Restore, and
 // { action: 'rate', show, rating } a show's stars (Trakt's 1–10; 0 clears).
@@ -154,7 +155,7 @@ import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs'
 import { catchesKey, validateCatchRequest, planCatches, tripsWithCatches, catchList, cleanName, cleanPasscode, validateCodes, CODES_KEY } from './_lib/fishcatches.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
 import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
-import { loadShows, publicShows, SHOWS_LAST_KEY, markWatched, unmarkWatched, searchShows, addToWatchlist, removeFromWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, restoreWatchedDropped, ignoreAnticipated, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
+import { loadShows, publicShows, SHOWS_LAST_KEY, markWatched, unmarkWatched, searchShows, addToWatchlist, removeFromWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, unstartShow, restoreWatchedDropped, ignoreAnticipated, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
 import { validateGameSearch, searchGames, igdbStore, steamMatches, gamesByIds } from './_lib/igdb.mjs';
 import { GAMES_LIST_KEY, GAMES_RATINGS_KEY, GAMES_UNDO_KEY, sameEntry, validateListWrite, validateGame, listEntry, importEntry, listGames, withRatings } from './_lib/gamelist.mjs';
 import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, readSettings, validateSettings, chosenPlatformIds } from './_lib/gamesettings.mjs';
@@ -647,7 +648,7 @@ async function handleGameSearch(req, res, fetchFn) {
 // the cache or the last model built. Every other action (writes, search, the
 // link, raw `get`) still needs the login.
 const TV_PUBLIC_ACTIONS = ['shows'];
-const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'watchlist-off', 'anticipated-ignore', 'start-show', 'drop-show', 'restore-show', 'rate', 'hold', 'watchlist-clear-started', 'dropped-restore-watched', 'history-add', 'watchlist-add', 'drop'];
+const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'watchlist-off', 'anticipated-ignore', 'start-show', 'unstart-show', 'drop-show', 'restore-show', 'rate', 'hold', 'watchlist-clear-started', 'dropped-restore-watched', 'history-add', 'watchlist-add', 'drop'];
 // Trakt's client id and the store, or an error answer and null. Shared by
 // tvtrakt and tvrefresh.
 function tvContext(res, fetchFn) {
@@ -736,6 +737,8 @@ async function handleTvTrakt(req, res, fetchFn) {
     else if (action === 'hold') res.status(200).json(await setHold({ ...ctx, show: req.body.show, season: req.body.season, until: req.body.until === null ? null : req.body.until, weekly: req.body.weekly, premiere: req.body.premiere }));
     // Want to watch's Start: to Watching without a play (tvshows.mjs startShow).
     else if (action === 'start-show') res.status(200).json(await startShow({ ...ctx, show: req.body.show }));
+    // Start's Undo: back to Want to watch (tvshows.mjs unstartShow).
+    else if (action === 'unstart-show') res.status(200).json(await unstartShow({ ...ctx, show: req.body.show }));
     // Watching's stop button: to Did not finish (tvshows.mjs dropShow).
     else if (action === 'drop-show') res.status(200).json(await dropShow({ ...ctx, show: req.body.show }));
     // The Dropped card's Restore (tvshows.mjs restoreShow).

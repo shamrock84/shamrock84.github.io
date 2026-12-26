@@ -653,7 +653,7 @@
 							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/></svg>
 							Paused
 						</h2>
-						<span class="head-right"><span class="card-note" id="paused-note"></span></span>
+						<span class="head-right"><span class="view-toggle" role="group" aria-label="Sort paused books"><button type="button" class="view-btn" data-shelf="paused" data-order="recent">Recent</button><button type="button" class="view-btn" data-shelf="paused" data-order="rating">Rating</button></span><span class="card-note" id="paused-note"></span></span>
 					</div>
 					<div id="paused" style="display: flex; flex-direction: column; gap: 1rem;"></div>
 					<div class="pager hidden" id="paused-pager"></div>
@@ -695,7 +695,7 @@
 				<div class="pager hidden" id="want-pager"></div>
 			</section>
 			<section class="card half dnf" aria-labelledby="h-dnf">
-				<div class="card-head"><h2 class="card-heading" id="h-dnf">Did not finish</h2><span class="head-right"><span class="card-note" id="dnf-note"></span></span></div>
+				<div class="card-head"><h2 class="card-heading" id="h-dnf">Did not finish</h2><span class="head-right"><span class="view-toggle" role="group" aria-label="Sort unfinished books"><button type="button" class="view-btn" data-shelf="dnf" data-order="recent">Recent</button><button type="button" class="view-btn" data-shelf="dnf" data-order="rating">Rating</button></span><span class="card-note" id="dnf-note"></span></span></div>
 				<div id="dnf"></div>
 				<div class="pager hidden" id="dnf-pager"></div>
 			</section>
@@ -823,6 +823,16 @@ var MyBooks = (function () {
 		return books.slice().sort(function (a, b) {
 			return (when(b) > when(a) ? 1 : when(b) < when(a) ? -1 : 0) || (String(a.title) < String(b.title) ? -1 : String(a.title) > String(b.title) ? 1 : 0);
 		});
+	}
+
+	// Paused and Did not finish: Recent (sortRecent) or Rating (best first,
+	// ties latest first). Reversed or not, unrated books stay last by rating.
+	function sortShelf(books, sort, reverse) {
+		var recent = sortRecent(books);
+		if (sort !== 'rating') return reverse ? recent.reverse() : recent;
+		var rated = recent.filter(function (b) { return b.rating != null; });
+		rated.sort(function (a, b) { return reverse ? a.rating - b.rating : b.rating - a.rating; });
+		return rated.concat(recent.filter(function (b) { return b.rating == null; }));
 	}
 
 	// Ten years of the chart at a time, counted back from the latest: page 0
@@ -1034,7 +1044,7 @@ var MyBooks = (function () {
 	return {
 		editPayload: editPayload, mergeBook: mergeBook, insertBook: insertBook, searchMeta: searchMeta, matchBooks: matchBooks,
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated, sortFinished: sortFinished,
-		perYear: perYear, booksInYear: booksInYear, booksWithRating: booksWithRating, sortRecent: sortRecent, removeBook: removeBook, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
+		perYear: perYear, booksInYear: booksInYear, booksWithRating: booksWithRating, sortRecent: sortRecent, sortShelf: sortShelf, removeBook: removeBook, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
 		finishPayload: finishPayload, nextRating: nextRating, localDate: localDate,
 		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine, totalPages: totalPages,
 	};
@@ -1046,7 +1056,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 (function () {
 	'use strict';
 	var M = MyBooks;
-	var LIST_PAGE = 5; // Want to read and Did not finish
+	var LIST_PAGE = 5; // rows a page on every list
 	var EXCERPT_CHARS = 280;
 	var $ = function (id) { return document.getElementById(id); };
 
@@ -1092,7 +1102,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			art,
 			el('div', { class: 'book-main' }, [
 				titleNode(b),
-				el('span', { class: 'book-meta', text: authors(b) }),
+				el('span', { class: 'book-meta', text: authors(b) + (paused && b.rating != null ? ' · ' + M.stars(b.rating) : '') }),
 				pct != null ? el('div', { class: 'bar' + (paused ? ' paused' : ''), role: 'img', 'aria-label': (paused ? 'Paused at ' : 'Progress ') + pct + '%' }, [el('div', { style: 'width: ' + pct + '%' })]) : null,
 				// The row's buttons sit at the end of the progress line (wrapping
 				// under it on a phone); the Update form opens below that line.
@@ -1394,13 +1404,10 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		nodes.forEach(function (n) { box.appendChild(n); });
 	}
 
-	// `size` books a page, with ‹ › under them (#<id>-pager) only when there
+	// LIST_PAGE books a page, with ‹ › under them (#<id>-pager) only when there
 	// is more than one page. A re-render (after a sync) starts again at page one.
-	// Reading and Paused page at three; Want to read and Did not finish at
-	// LIST_PAGE.
-	var PROGRESS_PAGE = 3;
-	function pagedFill(id, items, row, emptyText, size) {
-		size = size || PROGRESS_PAGE;
+	function pagedFill(id, items, row, emptyText) {
+		var size = LIST_PAGE;
 		var pager = $(id + '-pager'), start = 0;
 		function draw() {
 			fill(id, items.slice(start, start + size).map(row), emptyText);
@@ -1475,7 +1482,10 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 
 		$('paused-note').textContent = countNote(shown.paused.length, g.paused.length);
 		$('paused-card').classList.toggle('hidden', !g.paused.length);
-		pagedFill('paused', M.sortRecent(shown.paused), function (b) { return progressRow(b, true); }, emptyText(g.paused, 'Nothing paused.'));
+		shelfDraw.paused = function () {
+			pagedFill('paused', M.sortShelf(shown.paused, shelfSort.paused.mode, shelfSort.paused.reverse), function (b) { return progressRow(b, true); }, emptyText(g.paused, 'Nothing paused.'));
+		};
+		renderShelf('paused');
 
 		renderYears(g.read);
 		renderRatings(books);
@@ -1485,14 +1495,15 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		renderSearchControls();
 
 		$('dnf-note').textContent = countNote(shown.dnf.length, g.dnf.length);
-		pagedFill('dnf', M.sortRecent(shown.dnf), function (b) {
+		shelfDraw.dnf = function () { pagedFill('dnf', M.sortShelf(shown.dnf, shelfSort.dnf.mode, shelfSort.dnf.reverse), function (b) {
 			return el('div', { class: 'list-row' }, [
 				cover(b, 'cover-xs'),
 				el('div', { class: 'book-main' }, [titleNode(b), el('span', { class: 'book-meta', text: authors(b) })]),
-				el('span', { class: 'when', text: b.progressPct != null ? 'stopped at ' + b.progressPct + '%' : (b.rating != null ? M.stars(b.rating) : '') }),
+				el('span', { class: 'when', text: [b.rating != null ? M.stars(b.rating) : '', b.progressPct != null ? 'stopped at ' + b.progressPct + '%' : ''].filter(Boolean).join(' · ') }),
 				auth() && auth().loggedIn() ? moves(['resume'], b) : null,
 			]);
-		}, emptyText(g.dnf, 'None.'), LIST_PAGE);
+		}, emptyText(g.dnf, 'No books you didn’t finish.')); };
+		renderShelf('dnf');
 
 		$('message').classList.add('hidden');
 		$('content').classList.remove('hidden');
@@ -1761,6 +1772,40 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	window.addEventListener('resize', function () { updateStrip('finished'); updateStrip('reviews'); });
 	function cmp(a, b) { a = a || ''; b = b || ''; return a < b ? -1 : a > b ? 1 : 0; }
 
+	// Paused's and Did not finish's sort, myTV's and myGames' toggle: the chosen
+	// button again reverses it, and the choice survives a reload.
+	var shelfSort = { paused: { mode: 'recent', reverse: false }, dnf: { mode: 'rating', reverse: false } };
+	var shelfDraw = {};
+	Object.keys(shelfSort).forEach(function (key) {
+		try {
+			var saved = localStorage.getItem('mybooks.' + key + 'View');
+			if (saved === 'recent' || saved === 'rating') shelfSort[key].mode = saved;
+			shelfSort[key].reverse = localStorage.getItem('mybooks.' + key + 'View:reverse') === '1';
+		} catch (e) { /* opens on the default */ }
+	});
+	function renderShelf(key) {
+		shelfDraw[key]();
+		document.querySelectorAll('[data-shelf="' + key + '"]').forEach(function (b) {
+			var sort = b.getAttribute('data-order'), on = sort === shelfSort[key].mode;
+			b.classList.toggle('active', on);
+			b.classList.toggle('reversible', on);
+			b.setAttribute('aria-pressed', String(on));
+			b.textContent = (sort === 'recent' ? 'Recent' : 'Rating') + (on ? (shelfSort[key].reverse ? ' ↑' : ' ↓') : '');
+		});
+	}
+	document.querySelectorAll('[data-shelf]').forEach(function (btn) {
+		btn.addEventListener('click', function () {
+			var key = btn.getAttribute('data-shelf'), sort = btn.getAttribute('data-order'), state = shelfSort[key];
+			state.reverse = sort === state.mode && !state.reverse;
+			state.mode = sort;
+			try {
+				localStorage.setItem('mybooks.' + key + 'View', sort);
+				localStorage.setItem('mybooks.' + key + 'View:reverse', state.reverse ? '1' : '0');
+			} catch (e) { /* the sort still switches */ }
+			if (shelfDraw[key]) renderShelf(key);
+		});
+	});
+
 	function renderWant(want, all) {
 		var sorted = M.sortRecent(want);
 		$('want-note').textContent = countNote(want.length, all.length);
@@ -1771,7 +1816,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				// No added date (room for ▶); the list sorts newest first.
 				auth() && auth().loggedIn() ? el('div', { class: 'book-actions' }, [moveButton(b, 'resume'), removeButton(b)]) : null,
 			]);
-		}, emptyText(all, 'Nothing on the list.'), LIST_PAGE);
+		}, emptyText(all, 'Nothing on the list.'));
 	}
 
 	// ---- Adding a book (the Search card, logged in) ----------------------
