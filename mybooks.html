@@ -147,10 +147,9 @@
 		.years-ratings { flex: 0 0 17rem; display: flex; flex-direction: column; gap: 0.6rem; border-left: 1px solid var(--border); padding-left: 1.5rem; }
 		.years-ratings h3 { margin: 0; }
 		@media (max-width: 40rem) {
-			/* Five totals as three over two, never four plus one left alone. */
-			.stats { grid-template-columns: repeat(6, 1fr); gap: 0.5rem; }
-			.stat { grid-column: span 2; padding: 0.6rem; }
-			.stat:nth-child(n+4) { grid-column: span 3; }
+			/* Four totals, two by two, as myTV and myGames. */
+			.stats { grid-template-columns: repeat(2, 1fr); gap: 0.5rem; }
+			.stat { padding: 0.6rem; }
 			.stat-n { font-size: 1.5rem; }
 			.years-split { flex-direction: column; gap: 1rem; }
 			.years-ratings { flex-basis: auto; border-left: none; padding-left: 0; border-top: 1px solid var(--border); padding-top: 1rem; }
@@ -198,6 +197,8 @@
 		.tile-btn { flex: none; width: 1.5rem; height: 1.5rem; padding: 0 0 0.1rem; border-radius: 999px; border: 1.5px solid var(--accent); background: var(--card-bg); color: var(--accent); font: inherit; font-size: 0.9rem; font-weight: 700; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 		.tile-btn:hover:not(:disabled) { background: var(--accent); color: #fff; }
 		.tile-btn:disabled { opacity: 0.4; cursor: default; }
+		.tile-btn.ignore { border-color: var(--border); color: var(--muted); }
+		.tile-btn.ignore:hover:not(:disabled) { background: var(--muted); border-color: var(--muted); color: #fff; }
 		.tile-btn.pause, .tile-btn.stop { padding: 0; }
 		.tile-btn.pause::before { content: ''; box-sizing: border-box; width: 0.5rem; height: 0.5rem; border: solid currentColor; border-width: 0 0.17rem; }
 		.tile-btn.stop::before { content: ''; width: 0.5rem; height: 0.5rem; border-radius: 1px; background: currentColor; }
@@ -815,16 +816,12 @@ var MyBooks = (function () {
 		return years.length ? Math.min.apply(null, years) : null;
 	}
 
-	// Most popular first, for Reading, Paused, Want to read and Did not
-	// finish: `popularity` is how many Hardcover readers rated the book
-	// (rounded by the sync; lib/hardcover.mjs POPULARITY_SHELVES). Books
-	// without one go after those with one; ties, and a file synced before
-	// the field existed, fall back to newest added, then title.
-	function sortPopular(books) {
-		var s = function (v) { return v || ''; };
+	// Reading, Paused, Want to read and Did not finish: latest activity
+	// first, by when the read started, else when the book was added.
+	function sortRecent(books) {
+		var when = function (b) { return String(b.started || b.dateAdded || ''); };
 		return books.slice().sort(function (a, b) {
-			var pa = a.popularity == null ? -1 : a.popularity, pb = b.popularity == null ? -1 : b.popularity;
-			return pb - pa || (s(b.dateAdded) > s(a.dateAdded) ? 1 : s(b.dateAdded) < s(a.dateAdded) ? -1 : 0) || (s(a.title) < s(b.title) ? -1 : s(a.title) > s(b.title) ? 1 : 0);
+			return (when(b) > when(a) ? 1 : when(b) < when(a) ? -1 : 0) || (String(a.title) < String(b.title) ? -1 : String(a.title) > String(b.title) ? 1 : 0);
 		});
 	}
 
@@ -965,6 +962,17 @@ var MyBooks = (function () {
 	// A saved book (bookupdate's answer) merged into the page's copy of
 	// data/books.json: null fields are removed, as the sync leaves them out,
 	// and counts follow a status change. Returns a new object.
+	// The data without one book (Want to read's −).
+	function removeBook(data, userBookId) {
+		var books = (data.books || []).filter(function (b) { return b.id !== userBookId; });
+		var counts = {};
+		books.forEach(function (b) { counts[b.status] = (counts[b.status] || 0) + 1; });
+		var next = {};
+		Object.keys(data).forEach(function (k) { next[k] = data[k]; });
+		next.books = books;
+		next.counts = counts;
+		return next;
+	}
 	function mergeBook(data, userBookId, fields) {
 		var books = (data.books || []).map(function (b) {
 			if (b.id !== userBookId) return b;
@@ -1026,7 +1034,7 @@ var MyBooks = (function () {
 	return {
 		editPayload: editPayload, mergeBook: mergeBook, insertBook: insertBook, searchMeta: searchMeta, matchBooks: matchBooks,
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated, sortFinished: sortFinished,
-		perYear: perYear, booksInYear: booksInYear, booksWithRating: booksWithRating, sortPopular: sortPopular, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
+		perYear: perYear, booksInYear: booksInYear, booksWithRating: booksWithRating, sortRecent: sortRecent, removeBook: removeBook, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
 		finishPayload: finishPayload, nextRating: nextRating, localDate: localDate,
 		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine, totalPages: totalPages,
 	};
@@ -1187,6 +1195,42 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		return btn;
 	}
 	function moves(kinds, b) { return el('div', { class: 'book-actions' }, kinds.map(function (k) { return moveButton(b, k); })); }
+	// Want to read's −: deletes the row in Hardcover (bookremove, which
+	// refuses one with a rating, review or read). Undo adds it again.
+	function removeButton(b) {
+		var btn = iconButton('−', 'Take ' + b.title + ' off Want to read', 'Take off Want to read', ' ignore');
+		btn.addEventListener('click', function () {
+			var a = auth();
+			if (!a || !a.loggedIn()) return;
+			btn.disabled = true;
+			a.status('Removing…');
+			postHardcover({ resource: 'bookremove', userBookId: b.id })
+				.then(function (body) {
+					if (!body.book || !body.book.removed) throw new Error('Hardcover sent nothing back.');
+					render(M.removeBook(currentData, b.id));
+					a.status(b.title + ': taken off Want to read.', 'ok', b.bookId ? function () { undoRemove(b); } : null);
+					a.sync({ quiet: true });
+				})
+				.catch(function (err) {
+					btn.disabled = false;
+					a.status(err.message, 'error');
+				});
+		});
+		return btn;
+	}
+	function undoRemove(b) {
+		var a = auth();
+		if (!a || !a.loggedIn()) return;
+		a.status('Undoing…');
+		postHardcover({ resource: 'bookadd', bookId: b.bookId, shelf: 'want' })
+			.then(function (body) {
+				if (!body.book) throw new Error('Hardcover sent nothing back.');
+				if (!body.book.pending) render(M.insertBook(currentData, body.book));
+				a.status('Undone: ' + b.title + ' is back on Want to read.', 'ok');
+				a.sync({ quiet: true });
+			})
+			.catch(function (err) { a.status("Couldn't undo: " + err.message, 'error'); });
+	}
 	// The Reading row's buttons. They hide together while the form is open (its
 	// own Pause saves a typed page first).
 	function readingActions(b) {
@@ -1412,11 +1456,11 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		$('books-count').classList.toggle('hidden', !g.read.length);
 		window.myBooksUpdatedAt = data.updatedAt || null;
 
-		var rated = books.filter(function (b) { return b.rating != null; }).length;
-		// Each total jumps to its card (jumpTo): Read and Rated to History.
+		// The same four totals as myTV and myGames; each jumps to its card (jumpTo).
+		var year = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric' }).format(now));
 		fill('stats', [
-			[g.read.length, 'Read', 'h-years', 'History'], [g.reading.length, 'Reading', 'h-reading', 'Reading'], [g.paused.length, 'Paused', 'h-paused', 'Paused'],
-			[g.want.length, 'Want to read', 'h-want', 'Want to read'], [rated, 'Rated', 'h-years', 'History'],
+			[g.reading.length, 'Reading', 'h-reading', 'Reading'], [M.booksInYear(g.read, year).length, 'Finished this year', 'h-finished', 'Finished'],
+			[g.read.length, 'Finished', 'h-finished', 'Finished'], [g.want.length, 'Want to read', 'h-want', 'Want to read'],
 		].map(function (s) {
 			var box = el('button', { type: 'button', class: 'stat', 'aria-label': s[0] + ' ' + s[1] + ': go to ' + s[3] }, [el('span', { class: 'stat-n', text: String(s[0]) }), el('span', { class: 'stat-label', text: s[1] })]);
 			box.addEventListener('click', function () { jumpTo(s[2]); });
@@ -1427,11 +1471,11 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		// ratings count everything.
 		var shown = M.byStatus(pageFiltered(books));
 		$('reading-note').textContent = countNote(shown.reading.length, g.reading.length);
-		pagedFill('reading', M.sortPopular(shown.reading), function (b) { return progressRow(b, false); }, emptyText(g.reading, 'Nothing on the go right now.'));
+		pagedFill('reading', M.sortRecent(shown.reading), function (b) { return progressRow(b, false); }, emptyText(g.reading, 'Nothing on the go right now.'));
 
 		$('paused-note').textContent = countNote(shown.paused.length, g.paused.length);
 		$('paused-card').classList.toggle('hidden', !g.paused.length);
-		pagedFill('paused', M.sortPopular(shown.paused), function (b) { return progressRow(b, true); }, emptyText(g.paused, 'Nothing paused.'));
+		pagedFill('paused', M.sortRecent(shown.paused), function (b) { return progressRow(b, true); }, emptyText(g.paused, 'Nothing paused.'));
 
 		renderYears(g.read);
 		renderRatings(books);
@@ -1441,7 +1485,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		renderSearchControls();
 
 		$('dnf-note').textContent = countNote(shown.dnf.length, g.dnf.length);
-		pagedFill('dnf', M.sortPopular(shown.dnf), function (b) {
+		pagedFill('dnf', M.sortRecent(shown.dnf), function (b) {
 			return el('div', { class: 'list-row' }, [
 				cover(b, 'cover-xs'),
 				el('div', { class: 'book-main' }, [titleNode(b), el('span', { class: 'book-meta', text: authors(b) })]),
@@ -1718,14 +1762,14 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	function cmp(a, b) { a = a || ''; b = b || ''; return a < b ? -1 : a > b ? 1 : 0; }
 
 	function renderWant(want, all) {
-		var sorted = M.sortPopular(want);
+		var sorted = M.sortRecent(want);
 		$('want-note').textContent = countNote(want.length, all.length);
 		pagedFill('want', sorted, function (b) {
 			return el('div', { class: 'list-row' }, [
 				cover(b, 'cover-xs'),
 				el('div', { class: 'book-main' }, [titleNode(b), el('span', { class: 'book-meta', text: [authors(b), b.pages ? b.pages + ' pages' : ''].filter(Boolean).join(' · ') })]),
-				// No added date (room for ▶); the list sorts by popularity.
-				auth() && auth().loggedIn() ? moves(['resume'], b) : null,
+				// No added date (room for ▶); the list sorts newest first.
+				auth() && auth().loggedIn() ? el('div', { class: 'book-actions' }, [moveButton(b, 'resume'), removeButton(b)]) : null,
 			]);
 		}, emptyText(all, 'Nothing on the list.'), LIST_PAGE);
 	}

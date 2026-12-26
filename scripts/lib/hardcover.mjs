@@ -115,8 +115,8 @@ function reviewOf(row) {
   return { text: text.trim(), date: row.reviewed_at || null };
 }
 
-// How many Hardcover readers rated the book, kept only on the shelves the
-// page sorts by it, most popular first (POPULARITY_SHELVES: everything but
+// How many Hardcover readers rated the book, kept only on POPULARITY_SHELVES
+// (the page sorted by it until it went to latest activity; everything but
 // Read, whose 146 books would churn the most and which nothing sorts by
 // popularity), and rounded to two significant figures. The raw count ticks
 // up daily on every book, which would rewrite the file and move updatedAt

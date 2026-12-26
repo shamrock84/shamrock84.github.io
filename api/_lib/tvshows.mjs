@@ -1221,3 +1221,19 @@ export async function addToWatchlist({ kv, fetchFn, clientId, tmdbToken, show, n
   await savePatched(kv, cached, now);
   return { model: { ...cached, cached: false }, added: !!added };
 }
+
+// Want to watch's −: off Trakt's watchlist and the cached card. Its Undo is
+// addToWatchlist.
+export async function removeFromWatchlist({ kv, fetchFn, clientId, tmdbToken, show, now = Date.now() }) {
+  validShow(show);
+  await traktWrite({ kv: memoKv(kv), fetchFn, clientId, now, action: 'watchlist-remove', body: { shows: [{ ids: { trakt: show } }] } });
+  const cached = await kv.get(SHOWS_CACHE_KEY);
+  if (!cached || !cached.builtAt) {
+    await kv.del(SHOWS_CACHE_KEY).catch(() => {});
+    return { model: await loadShows({ kv, fetchFn, clientId, tmdbToken, refresh: true, now }) };
+  }
+  cached.watchlist = cached.watchlist.filter((r) => r.id !== show);
+  restats(cached, now);
+  await savePatched(kv, cached, now);
+  return { model: { ...cached, cached: false } };
+}

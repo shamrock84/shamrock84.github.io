@@ -1223,8 +1223,9 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   for (const raw of ['undrop', 'history-remove', 'watchlist-remove']) assert.ok(!actions.includes(`'${raw}'`), `${raw} is not callable raw`);
   // The page: Restore on Dropped rows, stop only on Watching rows, no Start button (tried and removed).
   assert.ok(html.includes("fillPaged('dropped', droppedRows, (r) => plainRow(r, now, '', restoreButton(r), [starsLine(r, 'dropped', true)]));"));
-  assert.ok(/fillPaged\('watchlist', watchlistRows, \(r\) => plainRow\(r, now, .*, startButton\(r\)\)\);/.test(html), 'Start on Want to watch rows');
+  assert.ok(/fillPaged\('watchlist', watchlistRows, \(r\) => plainRow\(r, now, .*, .*\[startButton\(r\), unlistButton\(r\)\].*\)\);/.test(html), 'Start on Want to watch rows');
   assert.ok(actions.includes("'start-show'"));
+  assert.ok(actions.includes("'watchlist-off'") && html.includes("action: 'watchlist-off'"), 'Want to watch can be taken off');
   assert.equal((html.match(/[ (]stopButton\(\w+\)[\],)]/g) || []).length, 1, 'the stop button is on Watching only');
   assert.ok(actions.includes("'drop-show'"));
   const sb = html.slice(html.indexOf('function stopButton'), html.indexOf('async function dropShow'));
@@ -1287,9 +1288,9 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
 // Each total at the top scrolls to its card by the card's heading id: a renamed
 // heading id would leave its total doing nothing, with no error.
 {
-	const m = html.match(/\[\[\(s\.watching \|\| 0\) \+ shows\.stalled\.length, 'Watching', '([\w-]+)'\], \[s\.episodesThisYear, [^,]+, '([\w-]+)'\], \[s\.finished, 'Finished', '([\w-]+)'\], \[s\.watchlist, 'Want to watch', '([\w-]+)'\]\]/);
+	const m = html.match(/\[\[\(s\.watching \|\| 0\) \+ shows\.stalled\.length, 'Watching', '([\w-]+)'\], \[finishedThisYear, 'Finished this year', '([\w-]+)'\], \[s\.finished, 'Finished', '([\w-]+)'\], \[s\.watchlist, 'Want to watch', '([\w-]+)'\]\]/);
 	assert.ok(m, 'the four totals each name a target heading');
-	assert.deepEqual(m.slice(1), ['h-watching', 'h-history', 'h-review', 'h-watchlist']);
+	assert.deepEqual(m.slice(1), ['h-watching', 'h-review', 'h-review', 'h-watchlist']);
 	for (const id of m.slice(1)) assert.ok(html.includes(`<h2 class="card-heading" id="${id}">`), `heading #${id} exists`);
 }
 

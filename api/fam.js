@@ -32,7 +32,8 @@
 // Currently Reading (the page's Reading and Resume buttons);
 // `resource=bookpause` ({ userBookId }) moves Currently Reading to Paused;
 // `resource=bookstop` ({ userBookId }) moves Reading or Paused to Did Not
-// Finish; `resource=bookrate` ({ userBookId, rating }) re-rates a Read book.
+// Finish; `resource=bookrate` ({ userBookId, rating }) re-rates a Read book;
+// `resource=bookremove` ({ userBookId }) deletes a bare Want to Read row.
 //
 // mytv.html (myTV) rides here as well: its Admin tab's Tasks and Quick Links
 // are `?resource=tvtasks` / `?resource=tvquicklinks`, keys `tv:*`, same gating.
@@ -153,7 +154,7 @@ import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs'
 import { catchesKey, validateCatchRequest, planCatches, tripsWithCatches, catchList, cleanName, cleanPasscode, validateCodes, CODES_KEY } from './_lib/fishcatches.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
 import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
-import { loadShows, publicShows, SHOWS_LAST_KEY, markWatched, unmarkWatched, searchShows, addToWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, restoreWatchedDropped, ignoreAnticipated, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
+import { loadShows, publicShows, SHOWS_LAST_KEY, markWatched, unmarkWatched, searchShows, addToWatchlist, removeFromWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, restoreWatchedDropped, ignoreAnticipated, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
 import { validateGameSearch, searchGames, igdbStore, steamMatches, gamesByIds } from './_lib/igdb.mjs';
 import { GAMES_LIST_KEY, GAMES_RATINGS_KEY, GAMES_UNDO_KEY, sameEntry, validateListWrite, validateGame, listEntry, importEntry, listGames, withRatings } from './_lib/gamelist.mjs';
 import { GAMES_SETTINGS_KEY, PLATFORM_CHOICES, readSettings, validateSettings, chosenPlatformIds } from './_lib/gamesettings.mjs';
@@ -162,7 +163,7 @@ import { STEAM_MATCH_KEY, STEAM_LIBRARY_KEY, STEAM_STATUS_KEY, STEAM_LOCK_KEY, G
 import { LIBRARY_DETAILS_KEY, detailIdsToFetch, detailEntry, buildLibrary } from './_lib/gameslibrary.mjs';
 import { EPIC_TOKEN_KEY, EPIC_MATCH_KEY, EPIC_LIBRARY_KEY, validEpicCode, exchangeEpicCode, refreshEpic, readEpicLibrary, catalogToFetch, readEpicCatalog, epicKeysToMatch, epicMatches, epicLibraryDoc, MATCH_VERSION, withEpicOwned } from './_lib/epicimport.mjs';
 import { PSN_MATCH_KEY, PSN_LIBRARY_KEY, readPsn, keysToMatch, psnMatches, psnPlays, psnLibraryDoc, withPsnPlay } from './_lib/psnimport.mjs';
-import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook, stopBook, validateBookRate, rateBook } from './_lib/bookupdate.mjs';
+import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook, stopBook, validateBookRate, rateBook, removeWantedBook } from './_lib/bookupdate.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
 // would show each page the other's tasks and toolbar.
@@ -539,12 +540,12 @@ export function validTokenText(raw) {
 
 // myBooks → Hardcover (api/_lib/bookupdate.mjs). POST only; the login is
 // checked before anything reaches Hardcover, then the body is validated.
-// The seven Hardcover resources share this gate and differ only in what they
+// The eight Hardcover resources share this gate and differ only in what they
 // validate, call and answer: bookupdate (progress/review), booksearch (the
 // Add a book search; POST so the query isn't cached or logged in a URL) and
 // bookadd (adds to the card's shelf), bookresume (Want/Paused/DNF → Reading),
 // bookpause (Reading → Paused), bookstop (Reading/Paused → Did not finish)
-// and bookrate (re-rate a finished book).
+// bookrate (re-rate a finished book) and bookremove (off Want to read).
 const HARDCOVER_RESOURCES = {
   bookupdate: { validate: validateBookUpdate, run: updateReadingBook, key: 'book', verb: 'save to' },
   booksearch: { validate: validateBookSearch, run: searchBooks, key: 'search', verb: 'search' },
@@ -553,6 +554,7 @@ const HARDCOVER_RESOURCES = {
   bookpause: { validate: validateBookResume, run: pauseBook, key: 'book', verb: 'pause in' },
   bookstop: { validate: validateBookResume, run: stopBook, key: 'book', verb: 'stop in' },
   bookrate: { validate: validateBookRate, run: rateBook, key: 'book', verb: 'rate in' },
+  bookremove: { validate: validateBookResume, run: removeWantedBook, key: 'book', verb: 'remove from' },
 };
 async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
   const spec = HARDCOVER_RESOURCES[resource];
@@ -645,7 +647,7 @@ async function handleGameSearch(req, res, fetchFn) {
 // the cache or the last model built. Every other action (writes, search, the
 // link, raw `get`) still needs the login.
 const TV_PUBLIC_ACTIONS = ['shows'];
-const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'anticipated-ignore', 'start-show', 'drop-show', 'restore-show', 'rate', 'hold', 'watchlist-clear-started', 'dropped-restore-watched', 'history-add', 'watchlist-add', 'drop'];
+const TV_TRAKT_ACTIONS = ['start', 'poll', 'status', 'disconnect', 'get', 'shows', 'watched', 'unwatched', 'search', 'watchlist', 'watchlist-off', 'anticipated-ignore', 'start-show', 'drop-show', 'restore-show', 'rate', 'hold', 'watchlist-clear-started', 'dropped-restore-watched', 'history-add', 'watchlist-add', 'drop'];
 // Trakt's client id and the store, or an error answer and null. Shared by
 // tvtrakt and tvrefresh.
 function tvContext(res, fetchFn) {
@@ -741,6 +743,7 @@ async function handleTvTrakt(req, res, fetchFn) {
     // The Shows tab's search and its "+ Watchlist" (which patches the cache).
     else if (action === 'search') res.status(200).json(await searchShows({ ...ctx, query: req.body.query }));
     else if (action === 'watchlist') res.status(200).json(await addToWatchlist({ ...ctx, show: req.body.show }));
+    else if (action === 'watchlist-off') res.status(200).json(await removeFromWatchlist({ ...ctx, show: req.body.show }));
     // The Anticipated card's − and its Undo (ignore: false); stored here, nothing goes to Trakt.
     else if (action === 'anticipated-ignore') res.status(200).json(await ignoreAnticipated({ ...ctx, show: req.body.show, ignore: req.body.ignore !== false }));
     else {
