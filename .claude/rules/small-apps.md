@@ -76,7 +76,7 @@ paths:
 - **The three share a shape**: totals are current, finished this year, finished, want; finished items are cover strips and the want list is rows with ▶ (myBooks and myGames also −, myTV too). Rows page at 5. Reading and Want to read sort by latest activity (`sortRecent`); Paused and Did not finish toggle Recent / Rating. myTV's Start, stop and Restore offer Undo (`offerTvUndo`; Start's is `unstart-show`).
 - **Want to read's − deletes the row in Hardcover** (`bookremove`): only a bare Want to Read row, refused with any rating, review or read. Undo adds it again.
 - **Finished sorts Recent or Rating**, the chosen button reversing (myTV's and myGames' toggle).
-- **Dates on rows and tiles are MM/DD/YY on all three**; only airing headings are words.
+- **Dates on rows and tiles are MM/DD/YY on all three**; only airing headings, History's recent rows and the header's "updated" are words.
 - **A move offers Undo in the status line** (`UNDO`, `undoMove`): the existing moves run backwards. None back to Want to read, or for a finish, rating or add.
 - **A row's moves are myGames' round buttons** (▶ ‖ ✓ ■, `MOVES`; keep in step; Reading's Update is a pencil). ✓ only opens the Update form at its rating, since a rating is what marks a book Read, so Paused has none.
 - **Re-rating (Finished and Reviews stars) sends only `rating`, on Read rows**; the server puts back a finish date Hardcover moves (never measured).

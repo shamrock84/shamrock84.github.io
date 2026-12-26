@@ -2171,7 +2171,7 @@ var MyTV = (function () {
 			next = el('span', { class: 'show-next' }, [el('b', { text: `Next: ${MyTV.epCode(row.next.season, row.next.number)}` })]);
 			if (row.next.title) next.appendChild(document.createTextNode(` · ${row.next.title}`));
 		}
-		const last = row.lastWatched ? `last watched ${MyTV.timeAgo(row.lastWatched, now)}` : row.startedAt ? `started ${MyTV.timeAgo(row.startedAt, now)}` : '';
+		const last = row.lastWatched ? `last watched ${MyTV.ctDate(row.lastWatched)}` : row.startedAt ? `started ${MyTV.ctDate(row.startedAt)}` : '';
 		const actions = !isLoggedIn() ? null : el('div', { class: 'row-actions' }, [row.next ? watchButton(row) : null, stopButton(row)]);
 		return showRow(row, [next, bar(row), meta([progressText(row), last].filter(Boolean).join(' · ')), starsLine(row, 'watching', true), ...holdLines(row, 'watching', row.next && row.next.season)], actions);
 	}
@@ -2939,7 +2939,7 @@ var MyTV = (function () {
 		// (the server's order, sortWatchlist in tvshows.mjs); an unaired show
 		// says when it premieres.
 		const watchlistRows = byPageQuery(shows.watchlist);
-		fillPaged('watchlist', watchlistRows, (r) => plainRow(r, now, [r.firstAired && Date.parse(r.firstAired) > now ? `premieres ${MyTV.ctDate(r.firstAired)}` : '', r.listedAt ? `added ${MyTV.timeAgo(r.listedAt, now)}` : ''].filter(Boolean).join(' · '), isLoggedIn() ? el('div', { class: 'row-actions' }, [startButton(r), unlistButton(r)]) : null));
+		fillPaged('watchlist', watchlistRows, (r) => plainRow(r, now, [r.firstAired && Date.parse(r.firstAired) > now ? `premieres ${MyTV.ctDate(r.firstAired)}` : '', r.listedAt ? `added ${MyTV.ctDate(r.listedAt)}` : ''].filter(Boolean).join(' · '), isLoggedIn() ? el('div', { class: 'row-actions' }, [startButton(r), unlistButton(r)]) : null));
 		emptyNote(document.getElementById('watchlist'), emptyText(shows.watchlist, watchlistRows, 'Nothing you want to watch yet.'));
 		document.getElementById('watchlist-note').textContent = countNote(watchlistRows.length, shows.watchlist.length);
 
