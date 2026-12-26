@@ -76,7 +76,7 @@ paths:
 - **Finished sorts Recent or Rating**, the chosen button reversing (myTV's and myGames' toggle).
 - **Dates on rows and tiles are MM/DD/YY on all three**; only airing headings are words.
 - **A move offers Undo in the status line** (`UNDO`, `undoMove`): the existing moves run backwards. None back to Want to read, or for a finish, rating or add.
-- **A row's moves are myGames' round buttons** (▶ ‖ ✓ ■, `MOVES`; keep in step). ✓ only opens the Update form at its rating, since a rating is what marks a book Read, so Paused has none.
+- **A row's moves are myGames' round buttons** (▶ ‖ ✓ ■, `MOVES`; keep in step; Reading's Update is a pencil). ✓ only opens the Update form at its rating, since a rating is what marks a book Read, so Paused has none.
 - **Re-rating (Finished and Reviews stars) sends only `rating`, on Read rows**; the server puts back a finish date Hardcover moves (never measured).
 - **The Search card (myTV's, keep in step) is the only way to add a book**: typing filters the cards by title or author (totals, History and ratings stay whole), and Search Hardcover (logged in) lists results with + Want to read and a More menu for the other lists.
 - **Its sync button POSTs `api/trigger-sync.js?target=books`** (own cooldown), then reads the commit's file from GitHub, not Pages.

@@ -201,9 +201,11 @@
 		.tile-btn.pause, .tile-btn.stop { padding: 0; }
 		.tile-btn.pause::before { content: ''; box-sizing: border-box; width: 0.5rem; height: 0.5rem; border: solid currentColor; border-width: 0 0.17rem; }
 		.tile-btn.stop::before { content: ''; width: 0.5rem; height: 0.5rem; border-radius: 1px; background: currentColor; }
+		/* The pencil: a mask, so it takes the button's colour, hover included. */
+		.tile-btn.edit { padding: 0; }
+		.tile-btn.edit::before { content: ''; width: 0.8rem; height: 0.8rem; background: currentColor; -webkit-mask: var(--pencil) center / contain no-repeat; mask: var(--pencil) center / contain no-repeat; --pencil: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 17.25V21h3.75L17.8 9.94l-3.75-3.75zM20.7 7.04a1 1 0 000-1.41l-2.33-2.34a1 1 0 00-1.42 0l-1.83 1.83 3.75 3.75z'/%3E%3C/svg%3E"); }
 		.tile-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 		.book-actions.hidden { display: none; }
-		.progress-meta .edit-btn { align-self: center; flex-shrink: 0; min-height: 0; height: 20px; min-width: 4rem; padding: 0 0.55rem; font-size: 0.68rem; line-height: 1; }
 		.book-edit { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.7rem; border: 1px solid var(--border); border-radius: 8px; font-size: 0.85rem; }
 		.book-edit label { display: flex; flex-direction: column; gap: 0.25rem; color: var(--muted); font-size: 0.78rem; }
 		.book-edit .page-line { flex-direction: row; align-items: center; gap: 0.4rem; }
@@ -1100,7 +1102,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	// server re-checks that the book is still Currently Reading in Hardcover.
 	function auth() { return window.myBooksAuth || null; }
 	function editButton(b, box) {
-		var btn = el('button', { type: 'button', class: 'edit-btn', text: 'Update', 'aria-label': 'Update progress, review or rating for ' + b.title });
+		var btn = iconButton('', 'Update progress, review or rating for ' + b.title, 'Update progress, review or rating', ' edit');
 		btn.addEventListener('click', function () {
 			// On Reading the whole group of buttons hides with it.
 			var hide = box || btn;
@@ -1110,7 +1112,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		return btn;
 	}
 	// A row's moves, logged in (myGames' listActions; keep in step):
-	//   Reading: Update, then ‖ (bookpause), ✓ (the Update form at its
+	//   Reading: ✎ (the Update form), then ‖ (bookpause), ✓ (the Update form at its
 	//     rating, since a rating is what marks a book Read) and ■ (bookstop).
 	//   Paused: ▶ (bookresume) and ■. Want to read, Did not finish: ▶.
 	// Each re-checks the shelf in Hardcover (api/_lib/bookupdate.mjs), which
