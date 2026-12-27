@@ -19,21 +19,133 @@
     "title": "Logos",
     "category": "Logo & Brand Identity",
     "tile": {
-      "cover": "cover"
+      "cover": "business-cards"
     },
-    "introTitle": "Hometown Opera",
-    "intro": "Created a distinctive logo and visual identity that reimagines opera as welcoming and accessible through expressive typography and a refined purple palette.",
-    "images": [
-      ["01", "Hometown Opera Co. logo on four backgrounds with its purple color palette"],
-      ["02", "Hometown Opera Co. business cards on lilac"],
-      ["03", "London Calling badge logo"],
-      ["04", "London Calling brand kit: logo, colors and typography"],
-      ["05", "Goody's Tip of the Day logo"],
-      ["06", "1 Yard Wednesday logo"],
-      ["07", "Perfect Pairing logo"],
-      ["08", "Stripology logo refresh, before and after"],
-      ["09", "GE Designs packaging logo refresh, before and after"],
-      ["10", "Minne Opera Project logo and benefit concert invitation"]
+    "intro": "Logo design and logo refreshes for opera companies and a quilting brand, shown on their own and in use.",
+    "style": "guide",
+    "sections": [
+      {
+        "title": "Hometown Opera Co.",
+        "lead": "Opera, made welcoming and accessible.",
+        "text": "The oversized O belongs to the word Opera and frames the name. Flowing script and a purple palette keep the logo warm and still refined.",
+        "label": "Logo",
+        "frame": true,
+        "images": [
+          ["hometown-logo", "Hometown Opera Co. logo in white and purple on navy"]
+        ]
+      },
+      {
+        "frame": true,
+        "images": [
+          ["hometown-lilac", "The Hometown Opera Co. logo on lilac"],
+          ["hometown-light", "The Hometown Opera Co. logo on off-white"],
+          ["hometown-dark", "The Hometown Opera Co. logo on dark purple"]
+        ]
+      },
+      {
+        "label": "Color",
+        "colors": [
+          ["Purple", "#7155A7", 3],
+          ["Navy", "#26204E", 2],
+          ["Dark purple", "#1B002A", 2],
+          ["Lilac", "#D6CDE5", 1.5],
+          ["Off-white", "#F9F8F7", 1],
+          ["Black", "#231F20", 1]
+        ]
+      },
+      {
+        "label": "In use",
+        "images": [
+          ["business-cards", "Hometown Opera Co. business cards in black, white and purple"]
+        ]
+      },
+      {
+        "title": "London Calling",
+        "lead": "A badge bold enough to carry a whole campaign.",
+        "text": "The logo for a GE Designs mystery quilt. The Union Jack sits inside a quatrefoil frame, and stencil lettering gives the name weight.",
+        "label": "Logo",
+        "frame": true,
+        "images": [
+          ["london-badge", "London Calling badge with the Union Jack in a navy frame"]
+        ]
+      },
+      {
+        "label": "Color",
+        "colors": [
+          ["Navy", "#223949", 3],
+          ["Red", "#AA1E31", 2],
+          ["Light blue", "#C6D0EA", 2],
+          ["Steel blue", "#506C88", 1.5],
+          ["Off-white", "#FAFAF6", 1]
+        ]
+      },
+      {
+        "label": "In use",
+        "loose": true,
+        "link": ["london-calling", "See the full London Calling project"],
+        "images": [
+          ["london-thread", "London Calling thread pack with the badge on the box"],
+          ["london-poster", "London Calling coronation poster with the badge over Big Ben"],
+          ["london-pack", "London Calling fabric pack with the badge on its quilt label"]
+        ]
+      },
+      {
+        "title": "Stripology logo refresh",
+        "lead": "From rounded and playful to bold and current.",
+        "text": "A bold serif with strong contrast replaced the earlier lettering. The new logo holds up in a single solid color.",
+        "label": "New logo",
+        "frame": true,
+        "images": [
+          ["stripology-new", "The refreshed Stripology logo in a bold serif, white on navy"]
+        ]
+      },
+      {
+        "link": ["master-your-stripology-rulers", "See the full Stripology project"],
+        "frame": true,
+        "images": [
+          ["stripology-old", "The earlier Stripology logo in rounded, playful lettering", "Before"],
+          ["stripology-letters", "Close-up of the new lettering, white on green", "The new lettering up close"]
+        ]
+      },
+      {
+        "title": "GE Designs cover logo refresh",
+        "lead": "A logo that stands out on busy quilt photos.",
+        "text": "Darker lettering sits on a ribbon-shaped banner, and its bars change color to match each pattern title.",
+        "link": ["packaging", "See it on the pattern covers"],
+        "frame": true,
+        "images": [
+          ["ge-before", "The earlier GE Designs cover logo in gray on a plain strip", "Before"],
+          ["ge-after", "The refreshed GE Designs cover logo in black on a ribbon-shaped banner with green bars", "After"]
+        ]
+      },
+      {
+        "title": "Minne Opera Project",
+        "lead": "A city skyline and its reflection.",
+        "text": "The Minneapolis skyline ties the company to its city. The same logo leads the benefit concert invitation.",
+        "frame": true,
+        "images": [
+          ["minne-logo", "Minne Opera Project logo with a white skyline reflected below the name", "The logo"],
+          ["minne-invitation", "Benefit concert invitation with the Minne Opera Project logo over a starry sky", "In use on an invitation"]
+        ]
+      },
+      {
+        "title": "Perfect Pairing",
+        "lead": "One star links the program to its brand.",
+        "text": "The logo for GE Designs gift boxes that pair fabric bundles with quilt patterns, offered in seasonal editions such as Mother’s Day. The star from the company logo sits behind the first letter, and soft, colorful shapes carry through the sticker, note card and banner.",
+        "frame": true,
+        "images": [
+          ["perfect-pairing", "Perfect Pairing logo with a green and blue star behind the P"]
+        ]
+      },
+      {
+        "label": "In use",
+        "frame": true,
+        "images": [
+          ["pairing-box", "Open gift box with a Perfect Pairing sticker in the lid and a note card inside", "Sticker and note card"],
+          ["pairing-card", "Perfect Pairing note card with yellow and pink shapes in the corners", "Note card"],
+          ["pairing-banner", "Perfect Pairing gift boxes banner for the Mother's Day edition", "Promotional banner"]
+        ]
+      }
     ]
   },
   {

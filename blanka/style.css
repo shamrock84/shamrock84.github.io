@@ -45,7 +45,28 @@ footer.site { padding: 48px var(--pad); font-size: 14px; color: #5c5c58; }
 figcaption { padding-top: 10px; font-size: 14px; color: #5c5c58; }
 .project .text { margin: 0 0 24px; max-width: 62ch; }
 .project section > .text:first-child { margin-top: 40px; }
+.project .see { margin: 18px 0 0; }
+.project .see a { text-underline-offset: 4px; }
 .row img { width: 100%; outline: 1px solid rgb(0 0 0 / .08); outline-offset: -1px; }
+
+/* Brand-guideline layout: see scripts/blanka/presentation-guide.md */
+body:has(.guide) { background: #f3f2ee; }
+.guide .head { display: grid; grid-template-columns: 1fr 3fr; gap: 16px var(--gap); padding: 88px 0 40px; }
+.guide .intro + section .head { padding-top: 40px; }
+.project.guide .head h2 { margin: 0; padding-top: 6px; font: 600 17px/1.4 Montserrat, sans-serif; }
+.guide .lead { margin: 0 0 20px; max-width: 24em; font-size: clamp(25px, 2.9vw, 40px); line-height: 1.28; text-wrap: balance; }
+.project.guide .text { margin: 0; }
+.guide h3 { margin: 28px 0 24px; padding: 12px 0; border: solid #1d1d1b; border-width: 1px 0; font: 600 14px/1.4 Montserrat, sans-serif; letter-spacing: .16em; text-transform: uppercase; }
+.guide .frame .zoom { padding: clamp(8px, 1.1vw, 16px); border: 1px solid #1d1d1b; }
+.guide .frame img { outline: 0; }
+.guide .colors { display: flex; margin-bottom: var(--gap); border: 1px solid #1d1d1b; }
+.guide .colors > div { flex: 1 1 0; padding: clamp(6px, 1.1vw, 16px); }
+.guide .colors > div + div { border-left: 1px solid #1d1d1b; }
+.guide .colors span { display: block; height: 260px; padding: 18px; font-size: 13px; }
+.guide .colors b { display: block; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
+.guide .colors .dark { color: #fff; }
+.guide .loose { gap: clamp(20px, 5vw, 72px); align-items: center; padding: 32px clamp(0px, 5vw, 72px); }
+.guide .loose img { outline: 0; mix-blend-mode: multiply; }
 
 .more { display: grid; grid-template-columns: 1fr 1fr; gap: 32px var(--gap); padding: 48px var(--pad); background: #f3f2ee; }
 .more p { margin: 0 0 12px; }
@@ -120,6 +141,11 @@ figcaption { padding-top: 10px; font-size: 14px; color: #5c5c58; }
   /* Wide pictures take the full width; pages sit two across. */
   .row { flex-wrap: wrap; max-width: none !important; }
   .row > * { flex: 1 0 min(100%, max(calc(50% - var(--gap) / 2), (var(--ar) - 1) * 9999px)); }
+  .guide .head { grid-template-columns: 1fr; padding-top: 64px; }
+  .guide .colors { flex-wrap: wrap; }
+  .guide .colors > div { flex: 1 0 50%; }
+  .guide .colors > div + div { border-left: 0; }
+  .guide .colors span { height: 120px; padding: 12px; }
   .lc section, .lc .hero { padding: 48px 16px; }
   .sheet { margin: 32px -16px 0; padding: 20px 16px; }
   .sheet .four, .sheet .six { grid-template-columns: 1fr 1fr; }
