@@ -21,6 +21,9 @@
 //   body                  a hand-written page body in scripts/blanka/, used in
 //                         place of intro + images. {{img:NAME|alt}} is a picture.
 //
+// The Stripology book's inside pages are 270px wide on purpose: they hold
+// patterns GE Designs sells, so they show the layout with the fine print hard to follow.
+//
 // Pictures live in images/, not blanka/, because Vercel's upload and every
 // sparse checkout already leave images/ out.
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
@@ -60,7 +63,7 @@ function img(p, alt, up, sizes, eager) {
 
 // A picture that opens full size (site.js turns the link into a viewer).
 const zoom = (p, alt, up, sizes, eager) =>
-  `<a class="zoom" href="${up}${p.path}.webp" style="--ar:${(p.w / p.h).toFixed(3)}">${img(p, alt, up, sizes, eager)}</a>`;
+  `<a class="zoom" href="${up}${p.path}.webp" style="--ar:${(p.w / p.h).toFixed(3)}${p.w < 300 ? `;max-width:${p.w}px` : ''}">${img(p, alt, up, sizes, eager)}</a>`;
 
 // Rows of equal height: take pictures until their shapes add up to a full row.
 function gallery(project, up) {

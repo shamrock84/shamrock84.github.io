@@ -113,41 +113,28 @@
     "tile": {
       "bg": "#8CBF45",
       "spread": [
-        "27",
-        "01",
-        "28"
+        "page-15",
+        "front",
+        "back"
       ]
     },
     "intro": "Under the director’s supervision I was in charge of designing the front and back covers of the book, which included taking and editing photos and creating page layouts. I also took part in selecting and editing all the remaining photos and their layout, as well as prepping the files for printing.",
-    "images": [
-      ["01", "Front cover"],
-      ["02", "Book page 1"],
-      ["03", "Book page 2"],
-      ["04", "Book page 3"],
-      ["05", "Book page 4"],
-      ["06", "Book page 5"],
-      ["07", "Book page 6"],
-      ["08", "Book page 7"],
-      ["09", "Book page 8"],
-      ["10", "Book page 9"],
-      ["11", "Book page 10"],
-      ["12", "Book page 11"],
-      ["13", "Book page 12"],
-      ["14", "Book page 13"],
-      ["15", "Book page 14"],
-      ["16", "Book page 15"],
-      ["17", "Book page 16"],
-      ["18", "Book page 17"],
-      ["19", "Book page 18"],
-      ["20", "Book page 19"],
-      ["21", "Book page 20"],
-      ["22", "Book page 21"],
-      ["23", "Book page 22"],
-      ["24", "Book page 23"],
-      ["25", "Book page 24"],
-      ["26", "Book page 25"],
-      ["27", "Inside back cover with four quilts"],
-      ["28", "Back cover"]
+    "sections": [
+      {
+        "images": [
+          ["mockup", "Printed copies of the spiral-bound book on green"],
+          ["front", "Front cover"],
+          ["back", "Back cover"]
+        ]
+      },
+      {
+        "title": "Inside pages",
+        "images": [
+          ["pages-12-13", "Pages 12 and 13: Order Up and Wiggle Room projects"],
+          ["pages-14-15", "Pages 14 and 15: Cutting 60° angles and the Trinket project"],
+          ["page-20", "Page 20: color-coded trimming steps and chart"]
+        ]
+      }
     ]
   },
   {
