@@ -36,6 +36,11 @@ const trip = (o = {}) => ({
 });
 const fish = (id, o = {}) => ({ id: `c00000000${id}`, name: 'Gary', day: 0, kept: false, at: 1000 + id, ...o });
 
+await check('a trip past the saved limits is not shown them as current', () => {
+  const on = (date) => Logic.limitsCover(trip({ date }), '2027-04-14'); // a two-day trip
+  assert.deepEqual([on('2027-01-15'), on('2027-04-13'), on('2027-04-14'), on('2028-01-15')], [true, true, false, false]);
+});
+
 // ---- Rules -----------------------------------------------------------------------
 await check('fish are accepted only around a dated trip', () => {
   const at = (d) => Date.parse(`${d}T18:00:00Z`);

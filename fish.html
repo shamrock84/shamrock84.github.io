@@ -313,6 +313,9 @@
 		.catch-undo { margin: 0.6rem 0; min-height: 2.6rem; width: 100%; touch-action: manipulation; }
 		.catch-warn { margin: 0 0 0.6rem; padding: 0.4rem 0.6rem; border-radius: 6px; background: var(--gold-chip-bg); color: var(--gold-chip-text); font-size: 0.85rem; }
 		.catch-error { margin: 0.6rem 0 0; color: var(--ir-text); font-size: 0.85rem; }
+		.catch-limits { margin-top: 0.9rem; padding-top: 0.7rem; border-top: 1px solid var(--border); font-size: 0.88rem; }
+		.catch-limits a { color: var(--accent); }
+		.catch-limits ul { margin: 0.35rem 0 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.2rem; }
 		.species-check { margin-top: 0.4rem; font-size: 0.8rem; color: var(--muted); }
 		.species-check.off { color: var(--ir-text); }
 		/* Trips editor */
@@ -487,7 +490,10 @@
 				const done = new Set(sent.map(opKey).filter((k) => !refused.has(k)));
 				return pending.filter((e) => !done.has(opKey(e)));
 			}
-			return { key, dayIndex, catchTrip, joined, liveCell, mergeCell, mergeLive, isFinal, speciesCheck, settle };
+			// The limits on My Catch come from one year's DNR booklet; a trip whose last
+			// day is past its season must not be shown them as current.
+			const limitsCover = (t, through) => utc(t.date) + (t.days.length - 1) * DAY_MS <= utc(through);
+			return { limitsCover, key, dayIndex, catchTrip, joined, liveCell, mergeCell, mergeLive, isFinal, speciesCheck, settle };
 		})();
 	</script>
 	<script>
@@ -1698,13 +1704,44 @@
 			tripCards().forEach((c) => view.appendChild(c));
 		}
 
+		// Minnesota's walleye and sauger rules for Lake of the Woods, Four Mile Bay and the
+		// Rainy River: pages 67-69 of the DNR's 2026 booklet (LIMITS_URL always serves the
+		// newest one). Each spring, check the new booklet, then update the list and
+		// LIMITS_THROUGH together; past that date the card only links to the booklet.
+		const LIMITS_URL = 'https://files.dnr.state.mn.us/rlp/regulations/fishing/fishing_regs.pdf';
+		const LIMITS_THROUGH = '2027-04-14';
+		const LIMITS = [
+			['6 walleye and sauger combined', ', no more than 4 of them walleye. Per person, per day, and the most you can have at once, freezer included.'],
+			['Walleye 19½ to 28 inches', ' go back right away.'],
+			['Walleye over 28 inches', ': keep only 1.'],
+			['Sauger', ': any size. Filleted, they count as walleye; keep the head and tail on.'],
+			['March 1 to April 14', ': catch and release only on Four Mile Bay and the Rainy River.'],
+		];
+		function buildLimits() {
+			const box = el('div', { class: 'catch-limits' });
+			let shown = null;
+			return { box, update(t) {
+				const covered = FishLogic.limitsCover(t, LIMITS_THROUGH);
+				if (covered === shown) return;
+				shown = covered;
+				box.textContent = '';
+				box.appendChild(el('b', { text: 'Limits: Lake of the Woods, Minnesota side' }));
+				if (covered) box.appendChild(el('ul', {}, LIMITS.map(([b, rest]) => el('li', {}, [el('b', { text: b }), document.createTextNode(rest)]))));
+				box.appendChild(el('div', { class: 'fish-note' }, [
+					document.createTextNode(covered ? 'Good through April 14, 2027. ' : 'The limits saved here ended April 14, 2027. Check the current ones: '),
+					el('a', { href: LIMITS_URL, target: '_blank', rel: 'noopener', text: 'DNR fishing regulations' }),
+				]));
+			} };
+		}
+
 		function buildCatchCard() {
 			catchUi = null;
 			fishDrawn = JSON.stringify(shownTrips());
 			if (!FishLogic.catchTrip(trips, localToday())) return null;
 			const head = el('h2', { class: 'card-heading', text: 'My Catch' });
 			const body = el('div');
-			const card = el('div', { class: 'card' }, [head, body]);
+			const limits = buildLimits();
+			const card = el('div', { class: 'card' }, [head, body, limits.box]);
 			makeCollapsible(card, head, 'myCatch');
 			let shown = null; // { mode, tripId, update }
 			const current = () => FishLogic.catchTrip(trips, localToday());
@@ -1717,6 +1754,7 @@
 			function update() {
 				const t = current();
 				if (!t) return;
+				limits.update(t);
 				const mode = me() && canLogAs(me()) ? 'log' : 'setup';
 				const shape = `${mode}:${t.id}:${t.days.length}:${t.anglers.map((a) => a.name).join('|')}`;
 				if (!shown || shown.shape !== shape) {
