@@ -202,6 +202,7 @@ await check('fish-sw.js stays inside /fish and only answers for the page\'s own 
   assert.ok(html.includes("register('/fish-sw.js', { scope: '/fish' })"));
   const files = fs.readFileSync(new URL('../fish-sw.js', import.meta.url), 'utf8').match(/const FILES = \[PAGE, (.*?)\]/)[1].match(/'([^']+)'/g).map((f) => f.slice(1, -1));
   for (const f of files) assert.ok(fs.existsSync(new URL(`..${f}`, import.meta.url)), f); // a missing one fails the whole install
+  assert.ok(files.includes(html.match(/FISH_ID_IMG = '([^']+)'/)[1]), 'the walleye or sauger picture opens offline');
 });
 
 if (failures) { console.log(`\n${failures} failed`); process.exit(1); }
