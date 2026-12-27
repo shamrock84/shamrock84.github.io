@@ -113,25 +113,32 @@
     "tile": {
       "bg": "#8CBF45",
       "spread": [
-        "page-15",
+        "page-13",
         "front",
-        "back"
+        "page-15"
       ]
     },
     "intro": "Under the director’s supervision I was in charge of designing the front and back covers of the book, which included taking and editing photos and creating page layouts. I also took part in selecting and editing all the remaining photos and their layout, as well as prepping the files for printing.",
     "sections": [
       {
         "images": [
-          ["mockup", "Printed copies of the spiral-bound book on green"],
           ["front", "Front cover"],
-          ["back", "Back cover"]
+          ["open", "The book open at pages 26 and 27, with photos of six finished quilts"]
+        ]
+      },
+      {
+        "images": [
+          ["mockup", "Printed copies of the spiral-bound book on green"],
+          ["detail", "Close-up of the cover: fabric triangles on a ruler beside a finished quilt"]
         ]
       },
       {
         "title": "Inside pages",
         "images": [
-          ["pages-12-13", "Pages 12 and 13: Order Up and Wiggle Room projects"],
-          ["pages-14-15", "Pages 14 and 15: Cutting 60° angles and the Trinket project"],
+          ["page-12", "Page 12: Order Up placemats"],
+          ["page-13", "Page 13: Wiggle Room table runner"],
+          ["page-15", "Page 15: Trinket table runner"],
+          ["page-24", "Page 24: Back Home table topper"],
           ["page-20", "Page 20: color-coded trimming steps and chart"]
         ]
       }
