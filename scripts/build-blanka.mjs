@@ -17,7 +17,9 @@
 //                         middle one in front)
 //   images                [name, alt text] pairs, in page order
 //   sections              in place of images, for a series: { title, images }
-//                         groups, each one full-width row under its heading
+//                         groups, each one full-width row under its heading.
+//                         A group can add text under the heading, and an image
+//                         a caption: [name, alt text, caption]
 //   body                  a hand-written page body in scripts/blanka/, used in
 //                         place of intro + images. {{img:NAME|alt}} is a picture.
 //
@@ -87,10 +89,13 @@ function gallery(project, up) {
 // A series: one row per section, however many pictures it holds.
 function series(project, up) {
   return project.sections.map((s, i) => {
-    const pics = s.images.map(([name, alt]) => ({ ...picture(project.slug, name), alt }));
+    const pics = s.images.map(([name, alt, caption]) => ({ ...picture(project.slug, name), alt, caption }));
     const ar = pics.reduce((n, p) => n + p.w / p.h, 0);
-    const row = pics.map((p) => zoom(p, p.alt, up, `(max-width: 640px) 50vw, ${Math.round((p.w / p.h / ar) * 100)}vw`, i === 0)).join('\n');
-    return `<section>${s.title ? `<h2>${esc(s.title)}</h2>` : ''}<div class="row">${row}</div></section>`;
+    const row = pics.map((p) => {
+      const pic = zoom(p, p.alt, up, `(max-width: 640px) 50vw, ${Math.round((p.w / p.h / ar) * 100)}vw`, i === 0);
+      return p.caption ? `<figure style="--ar:${(p.w / p.h).toFixed(3)}">${pic}<figcaption>${esc(p.caption)}</figcaption></figure>` : pic;
+    }).join('\n');
+    return `<section>${s.title ? `<h2>${esc(s.title)}</h2>` : ''}${s.text ? `<p class="text">${esc(s.text)}</p>` : ''}<div class="row">${row}</div></section>`;
   }).join('\n');
 }
 
