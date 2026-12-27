@@ -1923,10 +1923,12 @@
 				undo.disabled = !last || final;
 				undo.textContent = last ? `Undo last: ${last.kept ? 'kept' : 'threw back'}, ${clockText(last.at)}` : 'Nothing to undo';
 
-				const rows = tripTotals(shown).anglers.map((a) => ({ ...a, day: a.days[j] })).sort((a, b) => (b.day.caught ?? 0) - (a.day.caught ?? 0) || (b.caught ?? 0) - (a.caught ?? 0));
+				const tot = tripTotals(shown);
+				const rows = tot.anglers.map((a) => ({ ...a, day: a.days[j] })).sort((a, b) => (b.day.caught ?? 0) - (a.day.caught ?? 0) || (b.caught ?? 0) - (a.caught ?? 0));
 				board.replaceChildren(
 					el('thead', {}, [el('tr', {}, ['Leaderboard', `Day ${j + 1}`, 'Kept', 'Trip', 'Kept'].map((text) => el('th', { text })))]),
 					el('tbody', {}, rows.map((a) => el('tr', {}, [el('td', { text: a.name }), el('td', { class: 'fish-total', text: fmt(a.day.caught) }), el('td', { text: fmt(a.day.kept) }), el('td', { class: 'fish-total', text: fmt(a.caught) }), el('td', { text: fmt(a.kept) })]))),
+					el('tfoot', {}, [el('tr', {}, ['Total', fmt(tot.days[j].caught), fmt(tot.days[j].kept), fmt(tot.caught), fmt(tot.kept)].map((text) => el('td', { text })))]),
 				);
 
 				const waiting = readQueue().length;
