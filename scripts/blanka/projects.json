@@ -22,20 +22,20 @@
       "cover": "business-cards"
     },
     "intro": "Logo design and logo refreshes for opera companies and a quilting brand, shown on their own and in use.",
-    "style": "guide",
+    "style": "blocks",
     "sections": [
       {
         "title": "Hometown Opera Co.",
         "lead": "Opera, made welcoming and accessible.",
         "text": "The oversized O belongs to the word Opera and frames the name. Flowing script and a purple palette keep the logo warm and still refined.",
         "label": "Logo",
-        "frame": true,
         "images": [
           ["hometown-logo", "Hometown Opera Co. logo in white and purple on navy"]
-        ]
+        ],
+        "bg": "#262052",
+        "fit": "4/3"
       },
       {
-        "frame": true,
         "images": [
           ["hometown-lilac", "The Hometown Opera Co. logo on lilac"],
           ["hometown-light", "The Hometown Opera Co. logo on off-white"],
@@ -64,10 +64,12 @@
         "lead": "A badge bold enough to carry a whole campaign.",
         "text": "The logo for a GE Designs mystery quilt. The Union Jack sits inside a scalloped frame shaped like the fountain basins in Trafalgar Square, and stencil lettering gives the name weight.",
         "label": "Logo",
-        "frame": true,
         "images": [
           ["london-badge", "London Calling badge with the Union Jack in a navy frame"]
-        ]
+        ],
+        "bg": "#C7D0EB",
+        "ink": "dark",
+        "fit": "4/3"
       },
       {
         "label": "Color",
@@ -81,7 +83,6 @@
       },
       {
         "label": "In use",
-        "loose": true,
         "link": ["london-calling", "See the full London Calling project"],
         "images": [
           ["london-thread", "London Calling thread pack with the badge on the box"],
@@ -94,14 +95,13 @@
         "lead": "From rounded and playful to bold and current.",
         "text": "A bold serif with strong contrast replaced the earlier lettering. The new logo holds up in a single solid color.",
         "label": "New logo",
-        "frame": true,
         "images": [
           ["stripology-new", "The refreshed Stripology logo in a bold serif, white on navy"]
-        ]
+        ],
+        "bg": "#212457"
       },
       {
         "link": ["master-your-stripology-rulers", "See the full Stripology project"],
-        "frame": true,
         "images": [
           ["stripology-old", "The earlier Stripology logo in rounded, playful lettering", "Before"],
           ["stripology-letters", "Close-up of the new lettering, white on green", "The new lettering up close"]
@@ -112,19 +112,25 @@
         "lead": "A logo that stands out on busy quilt photos.",
         "text": "Darker lettering sits on a ribbon-shaped banner, and its bars change color to match each pattern title.",
         "link": ["packaging", "See it on the pattern covers"],
-        "frame": true,
         "images": [
           ["ge-before", "The earlier GE Designs cover logo in gray on a plain strip", "Before"],
           ["ge-after", "The refreshed GE Designs cover logo in black on a ribbon-shaped banner with green bars", "After"]
-        ]
+        ],
+        "bg": "#8DB04A",
+        "ink": "dark",
+        "panel": true
       },
       {
         "title": "Minne Opera Project",
         "lead": "A city skyline and its reflection.",
         "text": "The Minneapolis skyline ties the company to its city. The same logo leads the benefit concert invitation.",
-        "frame": true,
         "images": [
-          ["minne-logo", "Minne Opera Project logo with a white skyline reflected below the name", "The logo"],
+          ["minne-logo", "Minne Opera Project logo with a white skyline reflected below the name", "The logo"]
+        ],
+        "bg": "#3E5864"
+      },
+      {
+        "images": [
           ["minne-invitation", "Benefit concert invitation with the Minne Opera Project logo over a starry sky", "In use on an invitation"]
         ]
       },
@@ -132,14 +138,16 @@
         "title": "Perfect Pairing",
         "lead": "One star links the program to its brand.",
         "text": "The logo for GE Designs gift boxes that pair fabric bundles with quilt patterns, offered in seasonal editions such as Mother’s Day. The star from the company logo sits behind the first letter, and soft, colorful shapes carry through the sticker, note card and banner.",
-        "frame": true,
         "images": [
           ["perfect-pairing", "Perfect Pairing logo with a green and blue star behind the P"]
-        ]
+        ],
+        "bg": "#F7B5B7",
+        "fit": "2.7",
+        "ink": "dark",
+        "panel": true
       },
       {
         "label": "In use",
-        "frame": true,
         "images": [
           ["pairing-box", "Open gift box with a Perfect Pairing sticker in the lid and a note card inside", "Sticker and note card"],
           ["pairing-card", "Perfect Pairing note card with yellow and pink shapes in the corners", "Note card"],

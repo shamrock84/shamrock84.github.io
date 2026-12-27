@@ -13,5 +13,8 @@ wording or pictures from that guide are used on this site.
 7. **Always keep a brand color in view** near the logo.
 8. **Few words.** The work does the talking.
 
-In `projects.json`, `"style": "guide"` turns this layout on for a project. The
-extra section fields are described in `scripts/build-blanka.mjs`.
+The Logos page now uses the London Calling page's layout instead of thin frames
+and ruled labels (2 and 4): each logo opens a full-width block in its own color,
+words on one side and the logo on the other, with light sections below. In
+`projects.json` that is `"style": "blocks"`; the section fields are described in
+`scripts/build-blanka.mjs`.
