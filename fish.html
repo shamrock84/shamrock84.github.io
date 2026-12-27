@@ -314,6 +314,10 @@
 		.catch-warn { margin: 0 0 0.6rem; padding: 0.4rem 0.6rem; border-radius: 6px; background: var(--gold-chip-bg); color: var(--gold-chip-text); font-size: 0.85rem; }
 		.catch-error { margin: 0.6rem 0 0; color: var(--ir-text); font-size: 0.85rem; }
 		.catch-limits { margin-top: 0.9rem; padding-top: 0.7rem; border-top: 1px solid var(--border); font-size: 0.88rem; }
+		/* A finger-sized target: it is opened on the ice. */
+		.catch-id { display: block; padding: 0.6rem 0; font: inherit; font-size: 0.88rem; font-weight: 600; text-decoration: underline; touch-action: manipulation; }
+		.photo-viewer.fish-id { padding: 0.4rem; }
+		.fish-id img { background: #fff; border-radius: 8px; }
 		.catch-limits a { color: var(--accent); }
 		.catch-limits ul { margin: 0.35rem 0 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.2rem; }
 		.species-check { margin-top: 0.4rem; font-size: 0.8rem; color: var(--muted); }
@@ -1717,6 +1721,24 @@
 			['Sauger', ': any size. Filleted, they count as walleye; keep the head and tail on.'],
 			['March 1 to April 14', ': catch and release only on Four Mile Bay and the Rainy River.'],
 		];
+		// The DNR booklet's drawing (page 84), its artists' credits left in. The file is
+		// in fish-sw.js's FILES, so it also opens with no signal.
+		const FISH_ID_IMG = '/images/walleye-vs-sauger.png';
+		function openFishId(opener) {
+			const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); opener.focus(); };
+			const onKey = (e) => {
+				if (e.key === 'Escape') close();
+				else if (e.key === 'Tab') e.preventDefault(); // the close button is the only stop
+			};
+			const closeBtn = el('button', { type: 'button', class: 'photo-viewer-close', 'aria-label': 'Close', text: '×' });
+			const caption = el('div', { class: 'photo-viewer-caption', text: 'Minnesota DNR, 2026 fishing regulations, page 84' });
+			const img = el('img', { src: FISH_ID_IMG, alt: 'Walleye: no spots on the front dorsal fin, a dark area at its base, and a white spot on the bottom of the tail. Sauger: spots on the front dorsal fin and no dark area at its base.' });
+			const overlay = el('div', { class: 'photo-viewer fish-id', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Walleye or sauger?' }, [closeBtn, img, caption]);
+			overlay.addEventListener('click', close);
+			document.addEventListener('keydown', onKey);
+			document.body.appendChild(overlay);
+			closeBtn.focus();
+		}
 		function buildLimits() {
 			const box = el('div', { class: 'catch-limits' });
 			let shown = null;
@@ -1727,6 +1749,9 @@
 				box.textContent = '';
 				box.appendChild(el('b', { text: 'Limits: Lake of the Woods, Minnesota side' }));
 				if (covered) box.appendChild(el('ul', {}, LIMITS.map(([b, rest]) => el('li', {}, [el('b', { text: b }), document.createTextNode(rest)]))));
+				const idBtn = el('button', { type: 'button', class: 'login-toggle catch-id', 'aria-haspopup': 'dialog', text: 'Walleye or sauger? See the difference' });
+				idBtn.addEventListener('click', () => openFishId(idBtn));
+				box.appendChild(idBtn);
 				box.appendChild(el('div', { class: 'fish-note' }, [
 					document.createTextNode(covered ? 'Good through April 14, 2027. ' : 'The limits saved here ended April 14, 2027. Check the current ones: '),
 					el('a', { href: LIMITS_URL, target: '_blank', rel: 'noopener', text: 'DNR fishing regulations' }),
