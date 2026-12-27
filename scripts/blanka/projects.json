@@ -113,41 +113,28 @@
     "tile": {
       "bg": "#8CBF45",
       "spread": [
-        "27",
-        "01",
-        "28"
+        "page-15",
+        "front",
+        "back"
       ]
     },
     "intro": "Under the director’s supervision I was in charge of designing the front and back covers of the book, which included taking and editing photos and creating page layouts. I also took part in selecting and editing all the remaining photos and their layout, as well as prepping the files for printing.",
-    "images": [
-      ["01", "Front cover"],
-      ["02", "Book page 1"],
-      ["03", "Book page 2"],
-      ["04", "Book page 3"],
-      ["05", "Book page 4"],
-      ["06", "Book page 5"],
-      ["07", "Book page 6"],
-      ["08", "Book page 7"],
-      ["09", "Book page 8"],
-      ["10", "Book page 9"],
-      ["11", "Book page 10"],
-      ["12", "Book page 11"],
-      ["13", "Book page 12"],
-      ["14", "Book page 13"],
-      ["15", "Book page 14"],
-      ["16", "Book page 15"],
-      ["17", "Book page 16"],
-      ["18", "Book page 17"],
-      ["19", "Book page 18"],
-      ["20", "Book page 19"],
-      ["21", "Book page 20"],
-      ["22", "Book page 21"],
-      ["23", "Book page 22"],
-      ["24", "Book page 23"],
-      ["25", "Book page 24"],
-      ["26", "Book page 25"],
-      ["27", "Inside back cover with four quilts"],
-      ["28", "Back cover"]
+    "sections": [
+      {
+        "images": [
+          ["mockup", "Printed copies of the spiral-bound book on green"],
+          ["front", "Front cover"],
+          ["back", "Back cover"]
+        ]
+      },
+      {
+        "title": "Inside pages",
+        "images": [
+          ["pages-12-13", "Pages 12 and 13: Order Up and Wiggle Room projects"],
+          ["pages-14-15", "Pages 14 and 15: Cutting 60° angles and the Trinket project"],
+          ["page-20", "Page 20: color-coded trimming steps and chart"]
+        ]
+      }
     ]
   },
   {
@@ -183,6 +170,75 @@
       ["18", "Corn recipe"],
       ["19", "Green cocktail recipe"],
       ["20", "Thank you page"]
+    ]
+  },
+  {
+    "slug": "goodys-bundle-club",
+    "title": "Goody’s Bundle Club",
+    "category": "Booklet Series",
+    "tile": {
+      "bg": "#E8B23A",
+      "spread": [
+        "filigree-cover",
+        "anew-cover",
+        "blissful-cover"
+      ]
+    },
+    "sections": [
+      {
+        "images": [
+          ["listen-cover", "Listen to Your Heart cover"],
+          ["blissful-cover", "Blissful cover, January 2023"],
+          ["filigree-cover", "Filigree cover, March 2023"],
+          ["anew-cover", "Anew cover, July 2023"],
+          ["sea-cover", "Sea Sisters cover, October 2023"]
+        ]
+      },
+      {
+        "title": "Listen to Your Heart",
+        "images": [
+          ["listen-bundle", "Listen to Your Heart: the fabric bundle"],
+          ["listen-millie", "Listen to Your Heart: Millie quilt"],
+          ["listen-inga", "Listen to Your Heart: Inga quilt"],
+          ["listen-strip-ribbons", "Listen to Your Heart: Strip Ribbons quilt"]
+        ]
+      },
+      {
+        "title": "Blissful",
+        "images": [
+          ["blissful-bundle", "Blissful: the fabric bundle"],
+          ["blissful-alberta", "Blissful: Alberta quilt"],
+          ["blissful-amalie", "Blissful: Amalie quilt"],
+          ["blissful-strip-cocoon", "Blissful: Strip Cocoon quilt"]
+        ]
+      },
+      {
+        "title": "Filigree",
+        "images": [
+          ["filigree-bundle", "Filigree: the fabric bundle"],
+          ["filigree-kite-runner", "Filigree: Kite Runner quilt"],
+          ["filigree-zoe", "Filigree: Zoe quilt"],
+          ["filigree-strips-salsa", "Filigree: Strips & Salsa quilt"]
+        ]
+      },
+      {
+        "title": "Anew",
+        "images": [
+          ["anew-bundle", "Anew: the fabric bundle"],
+          ["anew-clarissa", "Anew: Clarissa quilt"],
+          ["anew-helena", "Anew: Helena quilt"],
+          ["anew-bob-weave", "Anew: Bob & Weave quilt"]
+        ]
+      },
+      {
+        "title": "Sea Sisters",
+        "images": [
+          ["sea-bundle", "Sea Sisters: the fabric bundle"],
+          ["sea-coral", "Sea Sisters: Coral quilt"],
+          ["sea-hang-glide", "Sea Sisters: Hang Glide quilt"],
+          ["sea-nikki", "Sea Sisters: Nikki quilt"]
+        ]
+      }
     ]
   },
   {
@@ -241,52 +297,6 @@
     ]
   },
   {
-    "slug": "listen-to-your-heart",
-    "title": "Listen to Your Heart",
-    "category": "Goody’s Bundle Club · Booklet",
-    "tile": {
-      "bg": "#E8B23A",
-      "spread": [
-        "03",
-        "01",
-        "07"
-      ]
-    },
-    "images": [
-      ["01", "Cover"],
-      ["02", "Designer page"],
-      ["03", "The bundle"],
-      ["04", "Millie quilt"],
-      ["05", "Inga quilt"],
-      ["06", "Strip Ribbons quilt"],
-      ["07", "Quilt photos"],
-      ["08", "Back cover"]
-    ]
-  },
-  {
-    "slug": "anew",
-    "title": "Anew",
-    "category": "Goody’s Bundle Club · Booklet",
-    "tile": {
-      "bg": "#6B2347",
-      "spread": [
-        "04",
-        "01",
-        "05"
-      ]
-    },
-    "images": [
-      ["01", "Cover, July 2023"],
-      ["02", "Designer page"],
-      ["03", "The bundle"],
-      ["04", "Clarissa quilt"],
-      ["05", "Helena quilt"],
-      ["06", "Charm Shuffle quilt"],
-      ["07", "Bob & Weave quilt"],
-      ["08", "Back cover"]
-    ]
-  },
-  {
     "slug": "ge-famfest-brochure",
     "title": "GE FamFest Visitor’s Guide",
     "category": "Books, Booklets & Brochures",
@@ -307,29 +317,6 @@
     ]
   },
   {
-    "slug": "blissful",
-    "title": "Blissful",
-    "category": "Goody’s Bundle Club · Booklet",
-    "tile": {
-      "bg": "#14808F",
-      "spread": [
-        "04",
-        "01",
-        "07"
-      ]
-    },
-    "images": [
-      ["01", "Cover, January 2023"],
-      ["02", "About the fabric"],
-      ["03", "The bundle"],
-      ["04", "Alberta quilt"],
-      ["05", "Criss Cross Double Toss quilt"],
-      ["06", "Annie quilt"],
-      ["07", "Strip Cocoon quilt"],
-      ["08", "Back cover"]
-    ]
-  },
-  {
     "slug": "image-alterations",
     "title": "Image Alterations",
     "category": "Photo Editing",
@@ -340,52 +327,6 @@
       ["01", "Willow Bark, before and after"],
       ["02", "Silver Bells, before and after"],
       ["03", "Norway Spruce, before and after"]
-    ]
-  },
-  {
-    "slug": "filigree",
-    "title": "Filigree",
-    "category": "Goody’s Bundle Club · Booklet",
-    "tile": {
-      "bg": "#C98B2E",
-      "spread": [
-        "04",
-        "01",
-        "05"
-      ]
-    },
-    "images": [
-      ["01", "Cover, March 2023"],
-      ["02", "Designer page"],
-      ["03", "The bundle"],
-      ["04", "Kite Runner quilt"],
-      ["05", "Zoe quilt"],
-      ["06", "Strips & Salsa quilt"],
-      ["07", "Fabrics and patterns"],
-      ["08", "Back cover"]
-    ]
-  },
-  {
-    "slug": "sea-sisters",
-    "title": "Sea Sisters",
-    "category": "Goody’s Bundle Club · Booklet",
-    "tile": {
-      "bg": "#5E7C93",
-      "spread": [
-        "05",
-        "02",
-        "08"
-      ]
-    },
-    "images": [
-      ["02", "Cover, October 2023"],
-      ["03", "Designer page"],
-      ["04", "The bundle"],
-      ["05", "Coral quilt"],
-      ["06", "Wanda quilt"],
-      ["07", "Hang Glide quilt"],
-      ["08", "Nikki quilt"],
-      ["09", "Back cover"]
     ]
   }
 ]
