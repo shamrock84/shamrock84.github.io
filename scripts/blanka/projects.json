@@ -27,12 +27,14 @@
         "title": "Hometown Opera Co.",
         "text": "A logo and visual identity that reimagines opera as welcoming and accessible. The oversized O belongs to the word Opera and frames the name, while flowing script and a purple palette keep it warm and still refined.",
         "images": [
-          ["hometown-cards", "Hometown Opera Co. business cards in black, white and purple", "Business cards"]
+          ["hometown-logo", "Hometown Opera Co. logo in white and purple on navy"]
         ]
       },
       {
         "images": [
-          ["hometown-colors", "The Hometown Opera Co. logo on navy, lilac, off-white and dark purple", "The logo on light and dark backgrounds"]
+          ["hometown-lilac", "The Hometown Opera Co. logo on lilac"],
+          ["hometown-light", "The Hometown Opera Co. logo on off-white"],
+          ["hometown-dark", "The Hometown Opera Co. logo on dark purple"]
         ]
       },
       {
@@ -41,21 +43,36 @@
         ]
       },
       {
+        "images": [
+          ["hometown-cards", "Hometown Opera Co. business cards in black, white and purple", "In use on business cards"]
+        ]
+      },
+      {
         "title": "London Calling",
         "text": "A badge for a GE Designs mystery quilt. The Union Jack sits inside a quatrefoil frame, and stencil lettering keeps the name bold enough to read on everything from thread packs to web banners.",
+        "images": [
+          ["london-badge", "London Calling badge with the Union Jack in a navy frame"]
+        ]
+      },
+      {
         "link": ["london-calling", "See the full London Calling project"],
         "images": [
-          ["london-badge", "London Calling badge with the Union Jack in a navy frame", "The badge"],
-          ["london-thread", "London Calling thread pack with the badge on the box", "In use on a thread pack"]
+          ["london-thread", "London Calling thread pack with the badge on the box", "In use on a thread pack"],
+          ["london-pack", "London Calling fabric pack with the badge on its quilt label", "In use on a fabric pack"]
         ]
       },
       {
         "title": "Stripology logo refresh",
         "text": "Rounded, playful lettering gave way to a bold serif with a more current look. The new logo holds up in a single solid color.",
+        "images": [
+          ["stripology-new", "The refreshed Stripology logo in a bold serif, white on navy"]
+        ]
+      },
+      {
         "link": ["master-your-stripology-rulers", "See the full Stripology project"],
         "images": [
           ["stripology-old", "The earlier Stripology logo in rounded, playful lettering", "Before"],
-          ["stripology-new", "The refreshed Stripology logo in a bold serif, white on navy", "After"]
+          ["stripology-letters", "Close-up of the new lettering, white on green", "The new lettering up close"]
         ]
       },
       {
