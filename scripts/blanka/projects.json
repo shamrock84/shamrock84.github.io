@@ -39,25 +39,47 @@
   {
     "slug": "packaging",
     "title": "Packaging",
-    "category": "Boxes, Pouches & Labels",
-    "tile": {
-      "cover": "05"
-    },
-    "images": [
-      ["01", "Perfect Pairing gift box with inside sticker, note card and promotional banner"],
-      ["02", "Perfect Pairing note card"],
-      ["03", "GE Designs box with blue organic shapes"],
-      ["04", "GE Designs box die line"],
-      ["05", "Advent Box 2023 packaging"],
-      ["06", "G-Easy Clips pouch in purple"],
-      ["07", "G-Easy Clips purple pouch print layout"],
-      ["08", "G-Easy Clips pouch in green"],
-      ["09", "G-Easy Clips green pouch print layout"],
-      ["10", "GE Designs candle tin label"],
-      ["11", "Pattern covers, original and updated"],
-      ["12", "Braid Runner pattern packaging relaunch with video page and web banner"],
-      ["13", "Arianna headband hang card"],
-      ["14", "Small J-hook packaging layout"]
+    "category": "Boxes, Pouches & Pattern Covers",
+    "tile": { "cover": "advent-box" },
+    "intro": "Packaging for GE Designs, a quilting brand, from pouches and boxes to pattern covers. Each piece uses the star from the company logo in its own way, so the products look like one family.",
+    "sections": [
+      {
+        "title": "G-Easy Clips pouches",
+        "text": "Packaging design for two sizes of sewing clips. The star from the GE Designs logo becomes a clear window, so shoppers can see the clips inside. Color tells the sizes apart: purple for large, green for standard. The back panel carries an original sketch of the clip and a code that opens a video tutorial.",
+        "images": [
+          ["pouch-large", "Purple G-Easy Clips pouch, large size, with red clips beside it", "Large"],
+          ["pouch-standard", "Green G-Easy Clips pouch, standard size, with blue clips beside it", "Standard"],
+          ["pouch-back", "Back panel of the purple pouch with a sketch of the clip", "Back panel, with the sketched clip"]
+        ]
+      },
+      {
+        "images": [
+          ["pouch-print", "Flat print layout of the purple pouch with the clear areas marked", "Print layout. The areas marked “window” stay clear."]
+        ]
+      },
+      {
+        "title": "Advent Box 2023",
+        "text": "A holiday box in a folk-art style, with birds, reindeer, trees and snowflakes around a wreath. Red on silver gray keeps it festive with very few colors, and the GE Designs star appears among the flowers.",
+        "images": [
+          ["advent-box", "Advent Box 2023 in red and silver gray with a folk-art pattern"]
+        ]
+      },
+      {
+        "title": "GE Designs box",
+        "text": "A branded box with loose organic shapes and a looping line in the company’s blue, navy and green. The flat layout places the artwork on each panel so it lands the right way up once the box is folded.",
+        "images": [
+          ["box", "GE Designs box with blue organic shapes", "Finished box"],
+          ["box-layout", "Flat layout of the GE Designs box with fold and cut lines", "Flat layout"]
+        ]
+      },
+      {
+        "title": "Pattern covers",
+        "text": "Braid Runner returned as a 20th anniversary edition with a cleaner cover, larger photos and a new logo banner. The same banner ties together other new patterns, with its color picked to suit each quilt.",
+        "images": [
+          ["braid-runner", "The original Braid Runner cover beside the new 20th anniversary cover", "Braid Runner, before and after"],
+          ["pattern-covers", "Three quilt pattern covers, Ariel, Amalie and Nikki, with the new logo banner", "New pattern covers"]
+        ]
+      }
     ]
   },
   {
