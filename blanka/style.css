@@ -86,6 +86,7 @@ body:has(.guide) { background: #f3f2ee; }
 .lc .in { max-width: 1152px; margin: 0 auto; }
 .lc .white { background: #fff; }
 .lc h1 { margin: 0; font-size: clamp(44px, 6vw, 72px); font-weight: 700; line-height: 1; text-transform: uppercase; }
+.lc h1 span { display: block; margin-top: 14px; font-size: .5em; line-height: 1.15; }
 .lc h2 { margin: 0; font-size: 36px; font-weight: 700; line-height: 1.2; }
 .lc p { margin: 0; }
 .lc h2 + p { margin-top: 8px; max-width: 640px; }
