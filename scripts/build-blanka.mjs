@@ -26,8 +26,9 @@
 //                         with a title opens a full-width block: bg, ink ("dark"
 //                         for dark text), label, lead (one large sentence), text,
 //                         and its images beside the words, on a light panel when
-//                         `panel` is set, cropped to `fit` when given. Sections
-//                         without a title sit below it: label, images, and
+//                         `panel` is set, next to each other when `side` is set
+//                         (else stacked), cropped to `fit` when given. Sections
+//                         without a title sit below it: label, text, images and
 //                         colors ([name, hex, relative width])
 //   body                  a hand-written page body in scripts/blanka/, used in
 //                         place of intro + images. {{img:NAME|alt}} is a picture.
@@ -119,11 +120,11 @@ function blocks(project, up) {
     if (s.title) {
       const pics = figures(project, s, up, () => '(max-width: 960px) 100vw, 620px', i === 0);
       const style = `background:${s.bg}${s.fit ? `;--fit:${s.fit}` : ''}`;
-      return `<section class="hero${s.ink === 'dark' ? ' ink' : ''}${s.fit ? ' fit' : ''}" style="${style}"><div class="in"><div class="words">${s.label ? `<p class="kinds">${esc(s.label)}</p>` : ''}<h2>${esc(s.title)}</h2><p class="lead">${esc(s.lead)}</p><p>${esc(s.text)}</p>${seeLink(s)}</div><div class="screen${s.panel ? ' panel' : ''}">${pics}</div></div></section>`;
+      return `<section class="hero${s.ink === 'dark' ? ' ink' : ''}${s.fit ? ' fit' : ''}" style="${style}"><div class="in"><div class="words">${s.label ? `<p class="kinds">${esc(s.label)}</p>` : ''}<h2>${esc(s.title)}</h2>${s.lead ? `<p class="lead">${esc(s.lead)}</p>` : ''}<p>${esc(s.text)}</p>${seeLink(s)}</div><div class="screen${s.panel ? ' panel' : ''}${s.side ? ' side' : ''}">${pics}</div></div></section>`;
     }
     const pics = figures(project, s, up, () => '(max-width: 640px) 100vw, 50vw');
     const colors = s.colors ? `<div class="colors">${s.colors.map(swatch).join('')}</div>` : '';
-    return `<section${light++ % 2 ? '' : ' class="white"'}><div class="in">${s.label ? `<h3>${esc(s.label)}</h3>` : ''}${colors}${pics ? `<div class="pics${s.images.length === 1 ? ' one' : ''}">${pics}</div>` : ''}${seeLink(s)}</div></section>`;
+    return `<section${light++ % 2 ? '' : ' class="white"'}><div class="in">${s.label ? `<h3>${esc(s.label)}</h3>` : ''}${s.text ? `<p>${esc(s.text)}</p>` : ''}${colors}${pics ? `<div class="pics${s.images.length === 1 ? ' one' : ''}">${pics}</div>` : ''}${seeLink(s)}</div></section>`;
   }).join('\n');
 }
 

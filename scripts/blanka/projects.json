@@ -162,18 +162,22 @@
     "category": "Boxes, Pouches & Pattern Covers",
     "tile": { "cover": "advent-box" },
     "intro": "Packaging for GE Designs, a quilting brand, from pouches and shipping boxes to pattern covers. Each piece uses the star from the company logo in its own way, so the products look like one family.",
+    "style": "blocks",
     "sections": [
       {
         "title": "G-Easy Clips pouches",
         "text": "Packaging design for two sizes of sewing clips. The star from the GE Designs logo becomes a clear window, so shoppers can see the clips inside. Color tells the sizes apart: purple for large, green for standard. The back panel carries an original sketch of the clip and a code that opens a video tutorial.",
         "images": [
           ["pouch-large", "Purple G-Easy Clips pouch, large size, with red clips beside it", "Large"],
-          ["pouch-standard", "Green G-Easy Clips pouch, standard size, with blue clips beside it", "Standard"],
-          ["pouch-back", "Back panel of the purple pouch with a sketch of the clip", "Back panel, with the sketched clip"]
-        ]
+          ["pouch-standard", "Green G-Easy Clips pouch, standard size, with blue clips beside it", "Standard"]
+        ],
+        "bg": "#4A2C7F",
+        "side": true,
+        "fit": "6/7"
       },
       {
         "images": [
+          ["pouch-back", "Back panel of the purple pouch with a sketch of the clip", "Back panel, with the sketched clip"],
           ["pouch-print", "Flat print layout of the purple pouch with the clear areas marked", "Print layout. The areas marked “window” stay clear."]
         ]
       },
@@ -182,13 +186,19 @@
         "text": "A holiday box in a folk-art style, with birds, reindeer, trees and snowflakes around a wreath. Red on silver gray keeps it festive with very few colors, and the GE Designs star appears among the flowers.",
         "images": [
           ["advent-box", "Advent Box 2023 in red and silver gray with a folk-art pattern"]
-        ]
+        ],
+        "bg": "#9B2A30"
       },
       {
         "title": "GE Designs shipping box",
         "text": "The goal was one shipping box in GE Designs colors that would suit any fabric inside, whatever its theme. It also had to match the company logo, which is simple and geometric, so the look stays modern and clean with plenty of white space. Abstract shapes and a looping line in blue, navy and green keep it on brand without hinting at a season or style.",
         "images": [
-          ["box", "GE Designs box with blue organic shapes", "Finished box"],
+          ["box", "GE Designs box with blue organic shapes", "Finished box"]
+        ],
+        "bg": "#202C50"
+      },
+      {
+        "images": [
           ["box-layout", "Flat layout of the GE Designs box with fold and cut lines", "Flat layout"]
         ]
       },
@@ -198,7 +208,9 @@
         "images": [
           ["covers-before", "Three earlier pattern covers, Teen Spirit, Harmony and Strip Ribbons, each with a different title style", "Covers, before"],
           ["covers-updated", "Three new pattern covers, Nikki, Ariel and Amalie, sharing one layout", "Covers, after"]
-        ]
+        ],
+        "bg": "#8DB04A",
+        "ink": "dark"
       },
       {
         "text": "The logo on the covers was refreshed too. Darker lettering on a ribbon-shaped banner helps it stand out against busy quilt photos, and its bars pick up the color of the title.",
