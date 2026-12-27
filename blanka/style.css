@@ -38,6 +38,7 @@ footer.site { padding: 48px var(--pad); font-size: 14px; color: #5c5c58; }
 .intro .cat { margin-top: 12px; }
 .row { display: flex; gap: var(--gap); margin-bottom: var(--gap); }
 .project section h2 { margin: 56px 0 16px; font-size: 32px; }
+.project .intro + section h2 { margin-top: 0; }
 .zoom { display: block; cursor: zoom-in; }
 .row > * { flex: var(--ar) 1 0; min-width: 0; }
 .row figure { margin: 0; }
