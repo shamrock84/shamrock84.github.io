@@ -130,11 +130,20 @@
       },
       {
         "title": "Perfect Pairing",
-        "lead": "One star links the product to its brand.",
-        "text": "The star from the GE Designs logo sits behind the first letter.",
+        "lead": "One star links the program to its brand.",
+        "text": "The logo for a GE Designs gift box program. The star from the company logo sits behind the first letter, and soft, colorful shapes carry through the sticker, note card and banner.",
         "frame": true,
         "images": [
           ["perfect-pairing", "Perfect Pairing logo with a green and blue star behind the P"]
+        ]
+      },
+      {
+        "label": "In use",
+        "frame": true,
+        "images": [
+          ["pairing-box", "Open gift box with a Perfect Pairing sticker in the lid and a note card inside", "Sticker and note card"],
+          ["pairing-card", "Perfect Pairing note card with yellow and pink shapes in the corners", "Note card"],
+          ["pairing-banner", "Perfect Pairing gift boxes banner for the Mother's Day edition", "Promotional banner"]
         ]
       }
     ]
