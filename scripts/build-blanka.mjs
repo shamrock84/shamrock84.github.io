@@ -21,12 +21,14 @@
 //                         A group can add text under the heading, and an image
 //                         a caption: [name, alt text, caption]. `link` is
 //                         [slug, label], a link to another project
-//   style: "guide"        brand-guideline layout for sections (see
-//                         scripts/blanka/presentation-guide.md). Sections can
-//                         then also have: lead (one large sentence), label (a
-//                         ruled band), colors ([name, hex, relative width]),
-//                         frame (thin line around pictures), loose (pictures
-//                         on white blend into the page)
+//   style: "blocks"       color-block layout, matching the London Calling page
+//                         (see scripts/blanka/presentation-guide.md). A section
+//                         with a title opens a full-width block: bg, ink ("dark"
+//                         for dark text), label, lead (one large sentence), text,
+//                         and its images beside the words, on a light panel when
+//                         `panel` is set, cropped to `fit` when given. Sections
+//                         without a title sit below it: label, images, and
+//                         colors ([name, hex, relative width])
 //   body                  a hand-written page body in scripts/blanka/, used in
 //                         place of intro + images. {{img:NAME|alt}} is a picture.
 //
@@ -97,26 +99,44 @@ function gallery(project, up) {
 function swatch([name, hex, grow]) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   const light = r * 0.299 + g * 0.587 + b * 0.114 > 150;
-  return `<div style="flex-grow:${grow}"><span class="${light ? 'light' : 'dark'}" style="background:${hex}"><b>${esc(name)}</b>${hex}</span></div>`;
+  return `<div class="${light ? 'light' : 'dark'}" style="flex-grow:${grow};background:${hex}"><b>${esc(name)}</b>${hex}</div>`;
+}
+
+const seeLink = (s) => (s.link ? `<p class="see"><a href="../${s.link[0]}/">${esc(s.link[1])}</a></p>` : '');
+
+function figures(project, s, up, sizes, eager) {
+  return (s.images || []).map(([name, alt, caption]) => {
+    const p = picture(project.slug, name);
+    const pic = zoom(p, alt, up, sizes(p), eager);
+    return `<figure style="--ar:${(p.w / p.h).toFixed(3)}">${pic}${caption ? `<figcaption>${esc(caption)}</figcaption>` : ''}</figure>`;
+  }).join('\n');
+}
+
+// Color blocks: the logo beside its words on its own color, then light sections.
+function blocks(project, up) {
+  let light = 0;
+  return project.sections.map((s, i) => {
+    if (s.title) {
+      const pics = figures(project, s, up, () => '(max-width: 960px) 100vw, 620px', i === 0);
+      const style = `background:${s.bg}${s.fit ? `;--fit:${s.fit}` : ''}`;
+      return `<section class="hero${s.ink === 'dark' ? ' ink' : ''}${s.fit ? ' fit' : ''}" style="${style}"><div class="in"><div class="words">${s.label ? `<p class="kinds">${esc(s.label)}</p>` : ''}<h2>${esc(s.title)}</h2><p class="lead">${esc(s.lead)}</p><p>${esc(s.text)}</p>${seeLink(s)}</div><div class="screen${s.panel ? ' panel' : ''}">${pics}</div></div></section>`;
+    }
+    const pics = figures(project, s, up, () => '(max-width: 640px) 100vw, 50vw');
+    const colors = s.colors ? `<div class="colors">${s.colors.map(swatch).join('')}</div>` : '';
+    return `<section${light++ % 2 ? '' : ' class="white"'}><div class="in">${s.label ? `<h3>${esc(s.label)}</h3>` : ''}${colors}${pics ? `<div class="pics${s.images.length === 1 ? ' one' : ''}">${pics}</div>` : ''}${seeLink(s)}</div></section>`;
+  }).join('\n');
 }
 
 // A series: one row per section, however many pictures it holds.
 function series(project, up) {
-  const guide = project.style === 'guide';
   return project.sections.map((s, i) => {
-    const pics = (s.images || []).map(([name, alt, caption]) => ({ ...picture(project.slug, name), alt, caption }));
+    const pics = s.images.map(([name, alt, caption]) => ({ ...picture(project.slug, name), alt, caption }));
     const ar = pics.reduce((n, p) => n + p.w / p.h, 0);
     const row = pics.map((p) => {
       const pic = zoom(p, p.alt, up, `(max-width: 640px) 50vw, ${Math.round((p.w / p.h / ar) * 100)}vw`, i === 0);
       return p.caption ? `<figure style="--ar:${(p.w / p.h).toFixed(3)}">${pic}<figcaption>${esc(p.caption)}</figcaption></figure>` : pic;
     }).join('\n');
-    const title = s.title ? `<h2>${esc(s.title)}</h2>` : '';
-    const text = s.text ? `<p class="text">${esc(s.text)}</p>` : '';
-    const head = guide && title ? `<div class="head">${title}<div><p class="lead">${esc(s.lead)}</p>${text}</div></div>` : title + text;
-    const label = s.label ? `<h3>${esc(s.label)}</h3>` : '';
-    const colors = s.colors ? `<div class="colors">${s.colors.map(swatch).join('')}</div>` : '';
-    const kind = ['row', s.frame && 'frame', s.loose && 'loose'].filter(Boolean).join(' ');
-    return `<section>${head}${label}${colors}${row ? `<div class="${kind}">${row}</div>` : ''}${s.link ? `<p class="see"><a href="../${s.link[0]}/">${esc(s.link[1])}</a></p>` : ''}</section>`;
+    return `<section>${s.title ? `<h2>${esc(s.title)}</h2>` : ''}${s.text ? `<p class="text">${esc(s.text)}</p>` : ''}<div class="row">${row}</div>${seeLink(s)}</section>`;
   }).join('\n');
 }
 
@@ -180,7 +200,12 @@ export function build() {
       ? readFileSync(new URL(`scripts/blanka/${p.body}`, root), 'utf8')
           .replace(/\{\{img:([\w-]+)\|([^}]*)\}\}/g, (_, n, alt) => zoom(picture(p.slug, n), alt, up, '(max-width: 640px) 100vw, 60vw'))
           .trim()
-      : `<main class="project${p.style ? ` ${p.style}` : ''}">
+      : p.style === 'blocks'
+      ? `<main class="lc blocks">
+<section class="top"><div class="in"><div><h1>${esc(p.title)}</h1><p class="cat">${esc(p.category)}</p></div><p>${esc(p.intro)}</p></div></section>
+${blocks(p, up)}
+</main>`
+      : `<main class="project">
 <div class="intro"><div><h1>${esc(p.title).replace(': ', ':<br>')}</h1><p class="cat">${esc(p.category)}</p></div>${p.intro ? `<div>${p.introTitle ? `<h2>${esc(p.introTitle)}</h2>` : ''}<p>${esc(p.intro)}</p></div>` : ''}</div>
 ${p.sections ? series(p, up) : gallery(p, up)}
 </main>`;
