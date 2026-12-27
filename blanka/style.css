@@ -39,7 +39,10 @@ footer.site { padding: 48px var(--pad); font-size: 14px; color: #5c5c58; }
 .row { display: flex; gap: var(--gap); margin-bottom: var(--gap); }
 .project section h2 { margin: 56px 0 16px; font-size: 32px; }
 .zoom { display: block; cursor: zoom-in; }
-.row .zoom { flex: var(--ar) 1 0; min-width: 0; }
+.row > * { flex: var(--ar) 1 0; min-width: 0; }
+.row figure { margin: 0; }
+figcaption { padding-top: 10px; font-size: 14px; color: #5c5c58; }
+.project .text { margin: 0 0 24px; max-width: 62ch; }
 .row img { width: 100%; outline: 1px solid rgb(0 0 0 / .08); outline-offset: -1px; }
 
 .more { display: grid; grid-template-columns: 1fr 1fr; gap: 32px var(--gap); padding: 48px var(--pad); background: #f3f2ee; }
@@ -114,7 +117,7 @@ footer.site { padding: 48px var(--pad); font-size: 14px; color: #5c5c58; }
   .cap .cat { display: block; }
   /* Wide pictures take the full width; pages sit two across. */
   .row { flex-wrap: wrap; max-width: none !important; }
-  .row .zoom { flex: 1 0 min(100%, max(calc(50% - var(--gap) / 2), (var(--ar) - 1) * 9999px)); }
+  .row > * { flex: 1 0 min(100%, max(calc(50% - var(--gap) / 2), (var(--ar) - 1) * 9999px)); }
   .lc section, .lc .hero { padding: 48px 16px; }
   .sheet { margin: 32px -16px 0; padding: 20px 16px; }
   .sheet .four, .sheet .six { grid-template-columns: 1fr 1fr; }

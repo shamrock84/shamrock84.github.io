@@ -109,7 +109,7 @@
   {
     "slug": "master-your-stripology-rulers",
     "title": "Master Your Stripology Rulers",
-    "category": "Books, Booklets & Brochures",
+    "category": "Book Design · Logo Refresh",
     "tile": {
       "bg": "#C1DD90",
       "spread": [
@@ -118,7 +118,8 @@
         "page-15"
       ]
     },
-    "intro": "Under the director’s supervision I was in charge of designing the front and back covers of the book, which included taking and editing photos and creating page layouts. I also took part in selecting and editing all the remaining photos and their layout, as well as prepping the files for printing.",
+    "description": "Cover, page layout and logo refresh for a quilting technique and pattern book by Gudrun Erla of GE Designs.",
+    "intro": "I designed the covers and page layouts for this quilting book by Gudrun Erla of GE Designs, working under the director’s supervision. My goal was a book that is easy to read and easy to use, so a quilter can open it and go straight to the project they want to make. I also took and edited photos for the covers, helped select and edit the photos inside, and prepared the files for print.",
     "sections": [
       {
         "images": [
@@ -131,12 +132,30 @@
         ]
       },
       {
+        "title": "Logo refresh",
+        "text": "Along with the book, I was asked to refresh the Stripology logo and make it more current. I moved from rounded, playful lettering to a bold serif with strong contrast between thick and thin strokes. The new logo holds up in a single solid color, and it sets the style for the whole cover title.",
+        "images": [
+          ["logo-before", "The earlier Stripology logo in rounded lettering, shown on the Stripology Squared book cover", "Before"],
+          ["logo-after", "The refreshed Stripology logo in a bold serif, shown on the Master Your Stripology Rulers cover", "After"]
+        ]
+      },
+      {
+        "title": "Finding your way around",
+        "text": "The book mixes cutting charts, techniques and six quilt projects, so I used color to tell them apart. Green headings mark charts and techniques, navy headings mark projects, and the table of contents uses the same two colors. Page numbers sit in the outer corners, each on a green bar with small arrows, so they are easy to spot while flipping through.",
+        "images": [
+          ["contents", "Table of contents with a green heading over charts and techniques and a navy heading over patterns", "The table of contents introduces the two colors"],
+          ["heading-green", "Top of a technique page, The Stripology Rulers, with a green heading", "Green heading: charts and techniques"],
+          ["heading-navy", "Top of a project page, Order Up placemats, with a navy heading", "Navy heading: projects"]
+        ]
+      },
+      {
         "images": [
           ["pages-26-27", "The book open at pages 26 and 27, with photos of six finished quilts"]
         ]
       },
       {
         "title": "Inside pages",
+        "text": "Every project follows the same order: name and finished photo at the top, then fabric requirements, cutting, and numbered assembly steps with diagrams. Once you have made one, you know where to look on the next.",
         "images": [
           ["page-12", "Page 12: Order Up placemats"],
           ["page-13", "Page 13: Wiggle Room table runner"],
