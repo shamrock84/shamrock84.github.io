@@ -45,6 +45,8 @@ footer.site { padding: 48px var(--pad); font-size: 14px; color: #5c5c58; }
 figcaption { padding-top: 10px; font-size: 14px; color: #5c5c58; }
 .project .text { margin: 0 0 24px; max-width: 62ch; }
 .project section > .text:first-child { margin-top: 40px; }
+.project .see { margin: 18px 0 0; }
+.project .see a { text-underline-offset: 4px; }
 .row img { width: 100%; outline: 1px solid rgb(0 0 0 / .08); outline-offset: -1px; }
 
 .more { display: grid; grid-template-columns: 1fr 1fr; gap: 32px var(--gap); padding: 48px var(--pad); background: #f3f2ee; }

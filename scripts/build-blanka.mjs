@@ -19,7 +19,8 @@
 //   sections              in place of images, for a series: { title, images }
 //                         groups, each one full-width row under its heading.
 //                         A group can add text under the heading, and an image
-//                         a caption: [name, alt text, caption]
+//                         a caption: [name, alt text, caption]. `link` is
+//                         [slug, label], a link to another project
 //   body                  a hand-written page body in scripts/blanka/, used in
 //                         place of intro + images. {{img:NAME|alt}} is a picture.
 //
@@ -95,7 +96,7 @@ function series(project, up) {
       const pic = zoom(p, p.alt, up, `(max-width: 640px) 50vw, ${Math.round((p.w / p.h / ar) * 100)}vw`, i === 0);
       return p.caption ? `<figure style="--ar:${(p.w / p.h).toFixed(3)}">${pic}<figcaption>${esc(p.caption)}</figcaption></figure>` : pic;
     }).join('\n');
-    return `<section>${s.title ? `<h2>${esc(s.title)}</h2>` : ''}${s.text ? `<p class="text">${esc(s.text)}</p>` : ''}<div class="row">${row}</div></section>`;
+    return `<section>${s.title ? `<h2>${esc(s.title)}</h2>` : ''}${s.text ? `<p class="text">${esc(s.text)}</p>` : ''}<div class="row">${row}</div>${s.link ? `<p class="see"><a href="../${s.link[0]}/">${esc(s.link[1])}</a></p>` : ''}</section>`;
   }).join('\n');
 }
 

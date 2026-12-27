@@ -21,19 +21,67 @@
     "tile": {
       "cover": "cover"
     },
-    "introTitle": "Hometown Opera",
-    "intro": "Created a distinctive logo and visual identity that reimagines opera as welcoming and accessible through expressive typography and a refined purple palette.",
-    "images": [
-      ["01", "Hometown Opera Co. logo on four backgrounds with its purple color palette"],
-      ["02", "Hometown Opera Co. business cards on lilac"],
-      ["03", "London Calling badge logo"],
-      ["04", "London Calling brand kit: logo, colors and typography"],
-      ["05", "Goody's Tip of the Day logo"],
-      ["06", "1 Yard Wednesday logo"],
-      ["07", "Perfect Pairing logo"],
-      ["08", "Stripology logo refresh, before and after"],
-      ["09", "GE Designs packaging logo refresh, before and after"],
-      ["10", "Minne Opera Project logo and benefit concert invitation"]
+    "intro": "Logo design and logo refreshes for opera companies and a quilting brand, shown on their own and in use.",
+    "sections": [
+      {
+        "title": "Hometown Opera Co.",
+        "text": "A logo and visual identity that reimagines opera as welcoming and accessible. The oversized O belongs to the word Opera and frames the name, while flowing script and a purple palette keep it warm and still refined.",
+        "images": [
+          ["hometown-cards", "Hometown Opera Co. business cards in black, white and purple", "Business cards"]
+        ]
+      },
+      {
+        "images": [
+          ["hometown-colors", "The Hometown Opera Co. logo on navy, lilac, off-white and dark purple", "The logo on light and dark backgrounds"]
+        ]
+      },
+      {
+        "images": [
+          ["hometown-palette", "The Hometown Opera Co. palette: dark purple, navy, purple, lilac, off-white and black", "Color palette"]
+        ]
+      },
+      {
+        "title": "London Calling",
+        "text": "A badge for a GE Designs mystery quilt. The Union Jack sits inside a quatrefoil frame, and stencil lettering keeps the name bold enough to read on everything from thread packs to web banners.",
+        "link": ["london-calling", "See the full London Calling project"],
+        "images": [
+          ["london-badge", "London Calling badge with the Union Jack in a navy frame", "The badge"],
+          ["london-thread", "London Calling thread pack with the badge on the box", "In use on a thread pack"]
+        ]
+      },
+      {
+        "title": "Stripology logo refresh",
+        "text": "Rounded, playful lettering gave way to a bold serif with a more current look. The new logo holds up in a single solid color.",
+        "link": ["master-your-stripology-rulers", "See the full Stripology project"],
+        "images": [
+          ["stripology-old", "The earlier Stripology logo in rounded, playful lettering", "Before"],
+          ["stripology-new", "The refreshed Stripology logo in a bold serif, white on navy", "After"]
+        ]
+      },
+      {
+        "title": "GE Designs cover logo refresh",
+        "text": "Darker lettering on a ribbon-shaped banner helps the logo stand out on busy pattern covers, and its bars change color to match each title.",
+        "link": ["packaging", "See it on the pattern covers"],
+        "images": [
+          ["ge-before", "The earlier GE Designs cover logo in gray on a plain strip", "Before"],
+          ["ge-after", "The refreshed GE Designs cover logo in black on a ribbon-shaped banner with green bars", "After"]
+        ]
+      },
+      {
+        "title": "Minne Opera Project",
+        "text": "The Minneapolis skyline and its reflection tie the company to its city. The same logo leads the benefit concert invitation.",
+        "images": [
+          ["minne-logo", "Minne Opera Project logo with a white skyline reflected below the name", "The logo"],
+          ["minne-invitation", "Benefit concert invitation with the Minne Opera Project logo over a starry sky", "Benefit concert invitation"]
+        ]
+      },
+      {
+        "title": "Perfect Pairing",
+        "text": "The star from the GE Designs logo sits behind the first letter, linking the product name back to the brand.",
+        "images": [
+          ["perfect-pairing", "Perfect Pairing logo with a green and blue star behind the P"]
+        ]
+      }
     ]
   },
   {
