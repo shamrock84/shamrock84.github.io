@@ -74,7 +74,14 @@
       },
       {
         "title": "Pattern covers and logo refresh",
-        "text": "The logo on the pattern covers was refreshed along with the covers. Darker lettering on a ribbon-shaped banner helps it stand out against busy quilt photos, and the bars around it change color to suit each quilt. Braid Runner, a 20th anniversary edition, also gained a cleaner cover and larger photos.",
+        "text": "Earlier covers each had their own title style, with details placed around the edges. The new layout gives them one system: the pattern name at the top left in matching lettering, the number and sizes at the top right, and a color accent chosen to suit each quilt.",
+        "images": [
+          ["covers-before", "Three earlier pattern covers, Teen Spirit, Harmony and Strip Ribbons, each with a different title style", "Covers, before"],
+          ["covers-after", "Three new pattern covers, Nikki, Ariel and Amalie, sharing one layout", "Covers, after"]
+        ]
+      },
+      {
+        "text": "The logo on the covers was refreshed too. Darker lettering on a ribbon-shaped banner helps it stand out against busy quilt photos, and its bars pick up the color of the title.",
         "images": [
           ["cover-logo-before", "The earlier GE Designs cover logo in gray on a plain strip", "Cover logo, before"],
           ["cover-logo-after", "The refreshed GE Designs cover logo in black on a ribbon-shaped banner with green bars", "Cover logo, after"]
@@ -82,8 +89,7 @@
       },
       {
         "images": [
-          ["braid-runner", "The original Braid Runner cover beside the new 20th anniversary cover", "Braid Runner, before and after"],
-          ["pattern-covers", "Three quilt pattern covers, Ariel, Amalie and Nikki, with the refreshed logo", "New covers with the refreshed logo"]
+          ["braid-runner-covers", "The original Braid Runner cover beside the new 20th anniversary cover", "Braid Runner, before and after, for its 20th anniversary edition"]
         ]
       }
     ]
