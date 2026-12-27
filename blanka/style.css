@@ -32,7 +32,7 @@ footer.site { padding: 48px var(--pad); font-size: 14px; color: #5c5c58; }
 /* Project page */
 .project { padding: 24px var(--pad) 72px; }
 .intro { display: grid; grid-template-columns: 1fr 1fr; gap: 24px var(--gap); padding-bottom: 48px; }
-.intro h1 { margin: 0; font-size: clamp(38px, 5vw, 64px); }
+.intro h1 { margin: 0; text-wrap: balance; font-size: clamp(38px, 5vw, 64px); }
 .intro h2 { margin: 0 0 8px; font-size: 24px; }
 .intro p { margin: 0; max-width: 62ch; }
 .intro .cat { margin-top: 12px; }

@@ -160,7 +160,7 @@ export function build() {
           .replace(/\{\{img:([\w-]+)\|([^}]*)\}\}/g, (_, n, alt) => zoom(picture(p.slug, n), alt, up, '(max-width: 640px) 100vw, 60vw'))
           .trim()
       : `<main class="project">
-<div class="intro"><div><h1>${esc(p.title)}</h1><p class="cat">${esc(p.category)}</p></div>${p.intro ? `<div>${p.introTitle ? `<h2>${esc(p.introTitle)}</h2>` : ''}<p>${esc(p.intro)}</p></div>` : ''}</div>
+<div class="intro"><div><h1>${esc(p.title).replace(': ', ':<br>')}</h1><p class="cat">${esc(p.category)}</p></div>${p.intro ? `<div>${p.introTitle ? `<h2>${esc(p.introTitle)}</h2>` : ''}<p>${esc(p.intro)}</p></div>` : ''}</div>
 ${p.sections ? series(p, up) : gallery(p, up)}
 </main>`;
     out[`blanka/${p.slug}/index.html`] = page({
