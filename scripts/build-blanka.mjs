@@ -16,6 +16,8 @@
 //   tile.bg + tile.spread a color with three pictures fanned out on it (the
 //                         middle one in front)
 //   images                [name, alt text] pairs, in page order
+//   sections              in place of images, for a series: { title, images }
+//                         groups, each one full-width row under its heading
 //   body                  a hand-written page body in scripts/blanka/, used in
 //                         place of intro + images. {{img:NAME|alt}} is a picture.
 //
@@ -76,6 +78,16 @@ function gallery(project, up) {
     // A short last row keeps the usual height instead of stretching.
     const cap = ar < 1.9 ? ` style="max-width:${Math.round((ar / 1.9) * 100)}%"` : '';
     return `<div class="row"${cap}>${r.map((p) => zoom(p, p.alt, up, `(max-width: 640px) 100vw, ${Math.round((p.w / p.h / Math.max(ar, 1.9)) * 100)}vw`, i === 0)).join('\n')}</div>`;
+  }).join('\n');
+}
+
+// A series: one row per section, however many pictures it holds.
+function series(project, up) {
+  return project.sections.map((s, i) => {
+    const pics = s.images.map(([name, alt]) => ({ ...picture(project.slug, name), alt }));
+    const ar = pics.reduce((n, p) => n + p.w / p.h, 0);
+    const row = pics.map((p) => zoom(p, p.alt, up, `(max-width: 640px) 50vw, ${Math.round((p.w / p.h / ar) * 100)}vw`, i === 0)).join('\n');
+    return `<section>${s.title ? `<h2>${esc(s.title)}</h2>` : ''}<div class="row">${row}</div></section>`;
   }).join('\n');
 }
 
@@ -141,7 +153,7 @@ export function build() {
           .trim()
       : `<main class="project">
 <div class="intro"><div><h1>${esc(p.title)}</h1><p class="cat">${esc(p.category)}</p></div>${p.intro ? `<div>${p.introTitle ? `<h2>${esc(p.introTitle)}</h2>` : ''}<p>${esc(p.intro)}</p></div>` : ''}</div>
-${gallery(p, up)}
+${p.sections ? series(p, up) : gallery(p, up)}
 </main>`;
     out[`blanka/${p.slug}/index.html`] = page({
       title: `${p.title} · ${NAME}`,
