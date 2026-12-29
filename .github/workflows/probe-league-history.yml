@@ -22,7 +22,7 @@ on:
         options: [league-history, playoffs, playoff-seeding]
         default: league-history
       mfl_league_id:
-        description: 'MFL league ID to probe (blank to skip MFL)'
+        description: 'MFL league ID to probe (blank to skip MFL); playoff-seeding also takes all, which may 429'
         required: false
         default: '26696'
       espn_league_id:
@@ -82,6 +82,6 @@ jobs:
         run: |
           case "$PROBE" in
             playoffs) node scripts/probe-playoffs.mjs ;;
-            playoff-seeding) PROBE_SEEDING=1 PROBE_YEARS=2026,2025,2024,2023,2022 node scripts/probe-playoffs.mjs ;;
+            playoff-seeding) PROBE_ONLY="$PROBE_MFL_LEAGUE_ID" PROBE_SEEDING=1 PROBE_YEARS=2026,2025,2024,2023,2022 node scripts/probe-playoffs.mjs ;;
             *) node scripts/probe-league-history.mjs ;;
           esac

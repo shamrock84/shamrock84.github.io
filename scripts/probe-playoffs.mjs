@@ -10,9 +10,12 @@
 // Per ESPN league: scheduleSettings, each team's seed and simulation fields,
 // and the playoff-tier matchups.
 import { readFile } from 'node:fs/promises';
+import { seedTeams, tallyGames } from './lib/playoffs.mjs';
 import { mflLogin, mflGet, espnGet, YEAR, setMflRequestInterval } from './lib/providers.mjs';
 
-const { leagues } = JSON.parse(await readFile(new URL('../config/leagues.json', import.meta.url), 'utf8'));
+const only = process.env.PROBE_ONLY || 'all';
+const config = JSON.parse(await readFile(new URL('../config/leagues.json', import.meta.url), 'utf8'));
+const leagues = config.leagues.filter((l) => only === 'all' || l.id === only);
 const years = (process.env.PROBE_YEARS || `${YEAR},${Number(YEAR) - 1}`).split(',').map((y) => y.trim());
 // PROBE_SEEDING=1 prints only what fitting a league's seeding rule needs, one
 // compact JSON line per league-year: standings order, divisions, main-bracket
@@ -33,7 +36,7 @@ function matching(obj, re, path = '', out = []) {
   return out;
 }
 
-setMflRequestInterval(seedingOnly ? 400 : 1000);
+setMflRequestInterval(1000);
 const cookie = await mflLogin(process.env.MFL_USERNAME, process.env.MFL_PASSWORD);
 async function seedingLine(l, year) {
   const id = l.historyLeagueIds?.[year] || l.id;
@@ -51,6 +54,14 @@ async function seedingLine(l, year) {
     w: Number(w.week),
     g: list(w.matchup).map((m) => list(m.franchise).flatMap((f) => [f.id, f.score == null || f.score === '' ? null : Number(f.score), f.result])),
   }));
+  // Replay the league's own season through seedTeams: "ok" means the rule in
+  // lib/playoffs.mjs reproduces the bracket this league really ran.
+  const real = Object.keys(seeds).sort((a, b) => a - b).map((k) => seeds[k]);
+  const last = Number(lg.lastRegularSeasonWeek);
+  const games = weeks.filter((w) => w.w <= last).flatMap((w) => w.g.filter((g) => g.length === 6).map(([a, as, , b, bs]) => ({ week: w.w, a, b, as, bs })));
+  const teams = tallyGames(order, new Map(list(lg.franchises?.franchise).map((f) => [f.id, f.division])), games);
+  const ours = seedTeams(teams, { spots: real.length, sort: lg.standingsSort, pointsSpot: !!l.playoffPointsSpot }).seeds;
+  console.log(`REPLAY ${l.name} ${year}: ${!real.length ? 'no seeds yet' : ours.join() === real.join() ? 'ok' : `MISS ours ${ours} real ${real}`}`);
   console.log(`SEED ${JSON.stringify({ league: l.name, year, last: Number(lg.lastRegularSeasonWeek), sort: lg.standingsSort, div: Object.fromEntries(list(lg.franchises?.franchise).map((f) => [f.id, f.division ?? null])), order, seeds, weeks })}`);
 }
 
