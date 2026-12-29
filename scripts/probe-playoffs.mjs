@@ -14,6 +14,10 @@ import { mflLogin, mflGet, espnGet, YEAR, setMflRequestInterval } from './lib/pr
 
 const { leagues } = JSON.parse(await readFile(new URL('../config/leagues.json', import.meta.url), 'utf8'));
 const years = (process.env.PROBE_YEARS || `${YEAR},${Number(YEAR) - 1}`).split(',').map((y) => y.trim());
+// PROBE_SEEDING=1 prints only what fitting a league's seeding rule needs, one
+// compact JSON line per league-year: standings order, divisions, main-bracket
+// seeds and the whole schedule with scores.
+const seedingOnly = process.env.PROBE_SEEDING === '1';
 const list = (v) => (Array.isArray(v) ? v : v ? [v] : []);
 const attempt = async (label, fn) => {
   try { await fn(); } catch (err) { console.log(`  ${label} threw — ${err.message}`); }
@@ -29,9 +33,32 @@ function matching(obj, re, path = '', out = []) {
   return out;
 }
 
-setMflRequestInterval(1000);
+setMflRequestInterval(seedingOnly ? 400 : 1000);
 const cookie = await mflLogin(process.env.MFL_USERNAME, process.env.MFL_PASSWORD);
+async function seedingLine(l, year) {
+  const id = l.historyLeagueIds?.[year] || l.id;
+  const get = (type, extra = '') => mflGet(`/export?TYPE=${type}&L=${id}${extra}&JSON=1`, cookie, year);
+  const lg = (await get('league')).league;
+  const order = list((await get('leagueStandings')).leagueStandings?.franchise).map((r) => r.id);
+  const brackets = list((await get('playoffBrackets')).playoffBrackets?.playoffBracket);
+  const main = brackets.filter((b) => !/toilet/i.test(b.name + b.bracketWinnerTitle)).sort((a, b) => b.teamsInvolved - a.teamsInvolved)[0];
+  const seeds = {};
+  if (main) {
+    const body = (await get('playoffBracket', `&BRACKET_ID=${main.id}`)).playoffBracket;
+    for (const r of list(body?.playoffRound)) for (const g of list(r.playoffGame)) for (const s of [g.home, g.away]) if (s?.seed) seeds[s.seed] = s.franchise_id;
+  }
+  const weeks = list((await get('schedule')).schedule?.weeklySchedule).map((w) => ({
+    w: Number(w.week),
+    g: list(w.matchup).map((m) => list(m.franchise).flatMap((f) => [f.id, f.score == null || f.score === '' ? null : Number(f.score), f.result])),
+  }));
+  console.log(`SEED ${JSON.stringify({ league: l.name, year, last: Number(lg.lastRegularSeasonWeek), sort: lg.standingsSort, div: Object.fromEntries(list(lg.franchises?.franchise).map((f) => [f.id, f.division ?? null])), order, seeds, weeks })}`);
+}
+
 for (const l of leagues.filter((x) => (!x.provider || x.provider === 'mfl') && x.type !== 'draftonly')) {
+  if (seedingOnly) {
+    for (const year of years) await attempt(`${l.name} ${year}`, () => seedingLine(l, year));
+    continue;
+  }
   for (const year of years) {
     console.log(`\n=== MFL ${l.name} (${l.id}) ${year} ===`);
     await attempt('league', async () => {
@@ -64,7 +91,7 @@ for (const l of leagues.filter((x) => (!x.provider || x.provider === 'mfl') && x
   }
 }
 
-for (const l of leagues.filter((x) => x.provider === 'espn')) {
+for (const l of seedingOnly ? [] : leagues.filter((x) => x.provider === 'espn')) {
   for (const season of years) {
     console.log(`\n=== ESPN ${l.id} ${season} ===`);
     await attempt('espn', async () => {

@@ -16,10 +16,10 @@ on:
   workflow_dispatch:
     inputs:
       probe:
-        description: 'league-history (past seasons, inputs below) or playoffs (probe-playoffs.mjs: every league, this season and last)'
+        description: 'league-history (past seasons, inputs below) playoffs (every league, this season and last) or playoff-seeding (what fits a seeding rule, five seasons)'
         required: false
         type: choice
-        options: [league-history, playoffs]
+        options: [league-history, playoffs, playoff-seeding]
         default: league-history
       mfl_league_id:
         description: 'MFL league ID to probe (blank to skip MFL)'
@@ -80,4 +80,8 @@ jobs:
           PROBE_LOOKBACK_YEARS: ${{ inputs.lookback_years }}
           PROBE: ${{ inputs.probe }}
         run: |
-          if [ "$PROBE" = playoffs ]; then node scripts/probe-playoffs.mjs; else node scripts/probe-league-history.mjs; fi
+          case "$PROBE" in
+            playoffs) node scripts/probe-playoffs.mjs ;;
+            playoff-seeding) PROBE_SEEDING=1 PROBE_YEARS=2026,2025,2024,2023,2022 node scripts/probe-playoffs.mjs ;;
+            *) node scripts/probe-league-history.mjs ;;
+          esac
