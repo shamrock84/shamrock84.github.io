@@ -3068,6 +3068,37 @@
 		}
 		/* Playoffs tab (renderPlayoffsCard): rounds side by side, stacked on a
 		   phone rather than scrolled sideways. */
+		.playoff-summary-card {
+			grid-column: 1 / -1;
+		}
+		.playoff-summary-list {
+			display: grid;
+			grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+			column-gap: 2rem;
+			margin-top: 0.4rem;
+		}
+		.playoff-summary-row {
+			display: flex;
+			justify-content: space-between;
+			gap: 0.75rem;
+			padding: 0.3rem 0;
+			border-bottom: 1px solid var(--border);
+			font-size: 0.9rem;
+		}
+		.playoff-summary-row span:last-child {
+			text-align: right;
+		}
+		.playoff-summary-in {
+			color: var(--accent);
+			font-weight: 700;
+		}
+		.playoff-summary-won {
+			color: var(--gold-chip-text);
+			font-weight: 700;
+		}
+		.playoff-summary-out {
+			color: var(--muted);
+		}
 		.playoff-status {
 			font-weight: 700;
 			margin-top: 0.4rem;
@@ -8897,6 +8928,8 @@
 		function rerenderPlayoffCards() {
 			const gridEl = document.getElementById('grid');
 			gridEl.querySelectorAll('.card[data-view="playoffs"]').forEach((c) => c.remove());
+			const summary = renderPlayoffSummaryCard(pageData.leagues);
+			if (summary) gridEl.appendChild(summary);
 			for (const league of pageData.leagues) {
 				if (hasPlayoffsCard(league)) gridEl.appendChild(renderPlayoffsCard(league));
 			}
@@ -8995,6 +9028,73 @@
 			return `${Math.round(t.odds)}%`;
 		}
 
+		// Every bracket game a team is in, main bracket first.
+		function playoffGamesOf(playoffs, id) {
+			return playoffs.brackets.flatMap((b, i) => b.rounds.flatMap((r, ri) => r.games
+				.filter((g) => g.a.id === id || g.b.id === id)
+				.map((g) => ({ g, week: r.week, main: i === 0, name: b.name, round: playoffRoundLabel(b, ri), last: ri === b.rounds.length - 1, won: g.won && g[g.won].id === id }))));
+		}
+
+		// The summary card's few words for one league, and which way it is
+		// going: 'in' (still alive, or in as of today), 'out', or 'won'.
+		// Only the championship race counts; a consolation game is on the
+		// league's own card. Null with nothing to say yet.
+		function playoffShortStatus(league) {
+			const p = league.playoffs;
+			const me = (league.standings || []).find((r) => r.isMe);
+			if (!p || !me) return null;
+			if (p.phase === 'projected') {
+				const t = p.teams.find((x) => x.id === me.franchiseId);
+				if (!t) return null;
+				if (t.clinch === 'out') return { state: 'out', text: 'Out' };
+				if (t.clinch === 'in') return { state: 'in', text: `In, ${t.seed} seed` };
+				const state = t.seed <= p.spots ? 'in' : 'out';
+				const spot = state === 'in' ? `${t.seed} seed` : `${t.seed - p.spots} back`;
+				return { state, text: t.odds == null ? spot : `${spot}, ${playoffOddsText(t)}` };
+			}
+			const games = playoffGamesOf(p, me.franchiseId).filter((x) => x.main);
+			if (games.length === 0) return { state: 'out', text: 'Missed playoffs' };
+			const next = games.find((x) => !x.g.won);
+			if (next) {
+				const opp = next.g.a.id === me.franchiseId ? next.g.b : next.g.a;
+				const row = (league.standings || []).find((r) => r.franchiseId === opp.id);
+				const round = (next.round || 'Playoffs').replace(/finals$/, 'final');
+				return { state: 'in', text: row ? `${round} vs ${row.teamName}` : `${round}, Week ${next.week}` };
+			}
+			const last = games[games.length - 1];
+			if (last.won) return { state: 'won', text: 'Champion' };
+			return { state: 'out', text: `Lost in ${(last.round || 'playoffs').toLowerCase()}` };
+		}
+
+		// Every league's line on one card, first on the tab. It ignores the
+		// type pills on purpose (no data-league-type): it is the overview.
+		// Null when no league has anything to say, as before Week 1.
+		function renderPlayoffSummaryCard(leagues) {
+			const rows = leagues.filter(hasPlayoffsCard).map((league) => ({ league, status: playoffShortStatus(league) })).filter((r) => r.status);
+			if (rows.length === 0) return null;
+			const card = el('div', { class: 'card playoff-summary-card', 'data-view': 'playoffs', 'data-league-type': '' });
+			const heading = el('h2', { class: 'card-heading', text: 'My Playoffs' });
+			card.appendChild(heading);
+			makeCollapsible(card, heading, 'playoffs-summary');
+			const count = (state) => rows.filter((r) => r.status.state === state).length;
+			const projected = rows.every((r) => r.league.playoffs.phase === 'projected');
+			const tally = [
+				count('won') ? `${count('won')} won` : null,
+				count('in') || !count('won') ? `${count('in')} ${projected ? 'in today' : 'still alive'}` : null,
+				`${count('out')} out`,
+			].filter(Boolean).join(' \u00b7 ');
+			card.appendChild(el('div', { class: 'team card-collapse-visible', text: tally }));
+			const list = el('div', { class: 'playoff-summary-list' });
+			for (const { league, status } of rows) {
+				list.appendChild(el('div', { class: 'playoff-summary-row' }, [
+					el('span', { text: quickLinkLabelForLeague(league) }),
+					el('span', { class: `playoff-summary-${status.state}`, text: status.text }),
+				]));
+			}
+			card.appendChild(list);
+			return card;
+		}
+
 		// The manager's own one-liner, the part that stays on a collapsed card.
 		// Null when their team isn't in the standings the page has.
 		function playoffStatusText(league) {
@@ -9009,9 +9109,7 @@
 				return t.odds == null ? spot : `${spot}, ${playoffOddsText(t)} to make it`;
 			}
 			const nameOf = (id) => (league.standings || []).find((r) => r.franchiseId === id)?.teamName || id;
-			const mine = p.brackets.flatMap((b, i) => b.rounds.flatMap((r, ri) => r.games
-				.filter((g) => g.a.id === me.franchiseId || g.b.id === me.franchiseId)
-				.map((g) => ({ g, week: r.week, main: i === 0, name: b.name, last: ri === b.rounds.length - 1, won: g.won && g[g.won].id === me.franchiseId }))));
+			const mine = playoffGamesOf(p, me.franchiseId);
 			const final = mine.find((x) => x.main && x.last && x.g.won);
 			if (final) return final.won ? 'My team won the championship' : 'My team lost in the final';
 			const next = mine.filter((x) => !x.g.won).sort((x, y) => x.week - y.week)[0];
@@ -20648,6 +20746,9 @@
 					gridEl.appendChild(powerCard);
 				}
 			}
+			// Before the league loop, so it comes first on the Playoffs tab.
+			const playoffSummary = renderPlayoffSummaryCard(data.leagues);
+			if (playoffSummary) gridEl.appendChild(playoffSummary);
 			for (const league of data.leagues) {
 				gridEl.appendChild(renderCard(league));
 				if (league.standings !== undefined || league.standingsError) {
