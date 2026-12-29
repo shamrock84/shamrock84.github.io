@@ -240,6 +240,25 @@ const onPage = (playoffs, more = {}) => ({ id: '1', name: 'L', season: '2026', t
   assert.equal(status(onPage(bracket, { standings: standings.map((s) => ({ ...s, isMe: false })) })), null);
   assert.match(status(onPage(projected)), /^My team is the 1 seed today, /);
 
+  // The summary card's few words, championship race only.
+  const short = (l) => { const x = run('playoffShortStatus(__v)', l); return x && `${x.state}: ${x.text}`; };
+  assert.equal(short(onPage(bracket)), 'in: Final vs Cubs');
+  assert.equal(short(as('0004')), 'out: Lost in semifinals');
+  assert.equal(short(as('0009')), null, 'no team of mine in the league');
+  assert.match(short(onPage(projected)), /^in: 1 seed, /);
+  const won = structuredClone(bracket);
+  won.brackets[0].rounds[1].games[0].won = 'a';
+  assert.equal(short(onPage(won)), 'won: Champion');
+  assert.equal(short(onPage(won, { standings: as('0003').standings })), 'out: Lost in final');
+  const missed = structuredClone(bracket);
+  missed.brackets[0].rounds[0].games[0].b.id = '0008';
+  assert.equal(short(onPage(missed, { standings: as('0004').standings })), 'out: Missed playoffs');
+  assert.equal(short(onPage({ ...projected, teams: [{ id: '0001', seed: 6, odds: 41 }] })), 'out: 2 back, 41%');
+  const card = run('renderPlayoffSummaryCard(__v)', [onPage(bracket), as('0004'), onPage(null)]);
+  assert.equal(texts(card, 'team')[0], '1 still alive \u00b7 1 out');
+  assert.equal(texts(card, 'playoff-summary-row').length, 2);
+  assert.equal(run('renderPlayoffSummaryCard(__v)', [onPage({ ...projected, teams: [] })]), null, 'nothing before week 1');
+
   const odds = (t) => run('playoffOddsText(__v)', t);
   assert.equal(odds({ odds: 100 }), '>99%', 'a simulated 100% is not a clinch');
   assert.equal(odds({ odds: 0 }), '<1%');
