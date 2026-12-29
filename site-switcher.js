@@ -50,6 +50,11 @@
 // box, because inside it the track's edge fade and the neighbours' opacity
 // would wash them out.
 //
+// Opened as a Home Screen web app, the strip holds only this site's logo and
+// badge: no neighbours, arrows or swipe, since an app icon is for one site.
+// webApp() decides, and a browser tab is never affected. The strip is still
+// built, so the header's height and the badge are the same either way.
+//
 // Not done on purpose: no prefetch of the neighbours (myffl.html is ~1MB and
 // a visit to myVST would pay for it every time), and no ← → keyboard shortcut
 // (it fights text fields and the tables' own scrolling).
@@ -99,7 +104,17 @@
 		return { text: total > 99 ? '99+' : String(total), label: words.join(', ') };
 	}
 
-	var api = { SITES: SITES, neighbours: neighbours, badgeFor: badgeFor, report: function () {} };
+	// Whether `win` was opened as a Home Screen web app. navigator.standalone is
+	// iOS's own flag. Framed by a host shell, the display mode isn't dependable,
+	// so the shell checks and adds webapp=1 to the frame's address; the marker
+	// counts only when framed, so a copied link can't hide the switcher in a tab.
+	function webApp(win) {
+		if (win.matchMedia && win.matchMedia('(display-mode: standalone)').matches) return true;
+		if (win.navigator && win.navigator.standalone === true) return true;
+		return win.top !== win.self && /[?&]webapp=1(&|$)/.test(win.location.search);
+	}
+
+	var api = { SITES: SITES, neighbours: neighbours, badgeFor: badgeFor, webApp: webApp, report: function () {} };
 	if (typeof globalThis !== 'undefined') globalThis.SiteSwitcher = api;
 
 	var script = typeof document !== 'undefined' ? document.currentScript : null;
@@ -420,10 +435,13 @@
 		var title = document.querySelector('header .site-title');
 		if (!title || document.querySelector('.site-switcher')) return;
 
+		var alone = webApp(window);
 		strip = document.createElement('div');
 		strip.className = 'site-switcher';
-		strip.setAttribute('role', 'navigation');
-		strip.setAttribute('aria-label', 'Switch site');
+		if (!alone) {
+			strip.setAttribute('role', 'navigation');
+			strip.setAttribute('aria-label', 'Switch site');
+		}
 		var track = document.createElement('div');
 		track.className = 'sw-track';
 
@@ -435,17 +453,20 @@
 		title.classList.add('sw-item');
 		title.style.setProperty('--sw-x', '0');
 
-		if (around.prev2) track.appendChild(neighbourLink(around.prev2, -2, -1));
-		track.appendChild(neighbourLink(around.prev, -1, -1));
+		if (!alone && around.prev2) track.appendChild(neighbourLink(around.prev2, -2, -1));
+		if (!alone) track.appendChild(neighbourLink(around.prev, -1, -1));
 		track.appendChild(title);
-		track.appendChild(neighbourLink(around.next, 1, 1));
-		if (around.next2) track.appendChild(neighbourLink(around.next2, 2, 1));
+		if (!alone) track.appendChild(neighbourLink(around.next, 1, 1));
+		if (!alone && around.next2) track.appendChild(neighbourLink(around.next2, 2, 1));
 		strip.appendChild(track);
-		strip.appendChild(arrowButton(around.prev, -1));
-		strip.appendChild(arrowButton(around.next, 1));
+		if (!alone) {
+			strip.appendChild(arrowButton(around.prev, -1));
+			strip.appendChild(arrowButton(around.next, 1));
+		}
 		var logo = title.querySelector('.site-logo');
 		if (logo) logos.push({ key: siteKey, name: around.current.name, item: title, img: logo, link: null, badge: null });
 		startBadges();
+		if (alone) return;
 
 		// Swipe: a mostly-horizontal drag of SWIPE_PX or more on the strip.
 		// Left (negative dx) reveals the next site, like turning a page.
