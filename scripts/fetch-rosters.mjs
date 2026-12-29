@@ -235,6 +235,7 @@ function stripScoringPlayers(scoring) {
 // window and still hit 429s often enough to need mflRateLimited, so they opt in
 // to the same floor rather than each picking a number.
 export const MFL_REQUEST_INTERVAL_MS = 300;
+const PLAYOFFS_REQUEST_INTERVAL_MS = 1000;
 
 // League/franchise IDs live in config/leagues.json, not here — edit that file
 // each offseason instead of this script. See its _readme field for the schema.
@@ -1872,7 +1873,10 @@ async function main() {
   // seeded. After the wire because it is the largest MFL read here when it is
   // due (every bracket of every league, ~35 requests) and the least urgent;
   // playoffsAreFresh keeps it to about once a day. A failed read keeps the last
-  // one, and a 429 ends the pass for this run rather than digging in.
+  // one, and a 429 ends the pass for this run rather than digging in. Paced
+  // slower than the rest of the sync: at the usual interval these requests, on
+  // top of everything above, ran into the limit halfway through the leagues.
+  setMflRequestInterval(PLAYOFFS_REQUEST_INTERVAL_MS);
   let playoffsRead = 0;
   let playoffsLimited = false;
   for (const league of LEAGUES) {
@@ -1902,6 +1906,7 @@ async function main() {
       if (isMfl && err.status === 429) playoffsLimited = true;
     }
   }
+  setMflRequestInterval(MFL_REQUEST_INTERVAL_MS);
   console.log(`Playoffs: re-read ${playoffsRead} league(s)`);
 
   // FantasyPros consensus rankings, layered over whatever rosters we managed
