@@ -321,11 +321,16 @@ const onPage = (playoffs, more = {}) => ({ id: '1', name: 'L', season: '2026', t
   assert.deepEqual(treeOf([
     { week: 15, games: [g('1', { seed: 3 }, { seed: 6 }), g('2', { seed: 4 }, { seed: 5 })] },
     { week: 16, games: [g('3', { seed: 1 }, w('2')), g('4', { seed: 2 }, w('1'))] },
-    { week: 17, games: [g('5', w('4'), w('3'))] }]).at, { 1: '0:0-0', 4: '1:0-0', 2: '0:1-1', 3: '1:1-1', 5: '2:0-1' });
+    { week: 17, games: [g('5', w('4'), w('3'))] }]).at, { 2: '0:0-0', 3: '1:0-0', 1: '0:1-1', 4: '1:1-1', 5: '2:0-1' }, 'the 1 seed\u2019s half is on top');
   // ESPN names no feeders: the winner's earlier game.
   assert.deepEqual(treeOf([
     { week: 16, games: [g('71', { id: 'a' }, { id: 'b' }, 'a'), g('72', { id: 'c' }, { id: 'd' }, 'b')] },
     { week: 17, games: [g('80', { id: 'd' }, { id: 'a' })] }]).at, { 72: '0:0-0', 71: '0:1-1', 80: '1:0-1' });
+  // The final lists its sides to match: 1 seed's half first.
+  const upside = structuredClone(bracket);
+  const last = upside.brackets[0].rounds[1].games[0];
+  [last.a, last.b] = [last.b, last.a];
+  assert.deepEqual(texts(run('renderPlayoffBracket(__v, playoffBracketsShown(__v.playoffs)[0])', onPage(upside)), 'playoff-name').slice(-2), ['Aces', 'Cubs']);
   assert.equal(treeOf(espn.brackets[2].rounds), null, 'a ladder is not a tree');
   const drawn = run('renderPlayoffBracket(__v, playoffBracketsShown(__v.playoffs)[0])', onPage(bracket));
   assert.equal(flat(drawn).filter((n) => n.className.startsWith('playoff-line')).length, 3);
