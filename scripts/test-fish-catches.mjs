@@ -57,12 +57,12 @@ await check('one bad fish is refused alone; names are stored as the trip spells 
 });
 
 // ---- The page's counting ---------------------------------------------------------
-await check('My Catch finds the trip a week either side, and today\'s day', () => {
+await check('My Catch finds the trip 2 days either side, and today\'s day', () => {
   const t = trip();
-  assert.equal(Logic.catchTrip([trip({ id: 'x', date: null }), t], '2026-12-24').id, 't1');
-  assert.equal(Logic.catchTrip([t], '2026-12-19'), null);
-  assert.equal(Logic.catchTrip([t], '2027-01-04').id, 't1');
-  assert.equal(Logic.catchTrip([t], '2027-01-05'), null);
+  assert.equal(Logic.catchTrip([trip({ id: 'x', date: null }), t], '2026-12-25').id, 't1');
+  assert.equal(Logic.catchTrip([t], '2026-12-24'), null);
+  assert.equal(Logic.catchTrip([t], '2026-12-30').id, 't1');
+  assert.equal(Logic.catchTrip([t], '2026-12-31'), null);
   assert.equal(Logic.dayIndex(t, '2026-12-26'), -1);
   assert.equal(Logic.dayIndex(t, '2026-12-28'), 1);
 });

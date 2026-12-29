@@ -432,8 +432,8 @@
 		// the answer never came back) counts once.
 		const FishLogic = (() => {
 			const DAY_MS = 86400000;
-			const SHOW_BEFORE_DAYS = 7; // time to set phones up while there is a signal
-			const SHOW_AFTER_DAYS = 7;
+			const SHOW_BEFORE_DAYS = 2; // time to set phones up while there is a signal
+			const SHOW_AFTER_DAYS = 2; // for late entries; unsent fish still go out after it
 			const utc = (ymd) => Date.parse(`${ymd}T00:00:00Z`);
 			const key = (name) => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
@@ -1560,8 +1560,8 @@
 		}
 
 		// ---- My Catch ----------------------------------------------------------
-		// Each fisherman logs their own fish, one tap a fish, from a week before the
-		// trip's first day (setting up) to a week after its last (late entries). First
+		// Each fisherman logs their own fish, one tap a fish, from 2 days before the
+		// trip's first day (setting up) to 2 days after its last (late entries). First
 		// fish, biggest fish and species stay in the Trips card, behind the login.
 		//
 		// Built for no signal: a tap goes into a queue in localStorage and shows at
