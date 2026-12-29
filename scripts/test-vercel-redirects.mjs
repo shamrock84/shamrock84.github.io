@@ -72,7 +72,7 @@ for (const [key, [page, icons]] of Object.entries(APPS)) {
   // The shell frames its own app and declares the icons its host's root
   // icon paths redirect to (same ?v=), so the two can't drift apart.
   const shell = readFileSync(new URL(`shells/${key}.html`, root), 'utf8');
-  assert.ok(shell.includes(`'https://melbostads.com/${page}' + location.search + location.hash`), `shells/${key}.html frames ${page}`);
+  assert.ok(shell.includes(`'https://melbostads.com/${page}' + search + location.hash`), `shells/${key}.html frames ${page}`);
   assert.ok(shell.includes(`<link rel="apple-touch-icon" href="${touch[1]}">`), `shells/${key}.html declares ${touch[1]}`);
   assert.ok(shell.includes('allow="clipboard-write"'), `shells/${key}.html keeps clipboard-write for the framed page`);
 }

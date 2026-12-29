@@ -25,7 +25,12 @@
 	<iframe id="app" title="myFFL" allow="clipboard-write"></iframe>
 	<noscript><a href="https://melbostads.com/myffl.html">Open myFFL</a></noscript>
 	<script>
-		document.getElementById('app').src = 'https://melbostads.com/myffl.html' + location.search + location.hash;
+		// Opened from a Home Screen icon as its own app? Only this top-level page
+		// can tell for sure, so the frame is told in its address, before it draws:
+		// site-switcher.js then shows this site's logo alone (webApp(), there).
+		var webApp = !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || !!(window.navigator && window.navigator.standalone === true);
+		var search = location.search + (webApp ? (location.search ? '&' : '?') + 'webapp=1' : '');
+		document.getElementById('app').src = 'https://melbostads.com/myffl.html' + search + location.hash;
 		// The login and the frame's other localStorage (tabs, card states),
 		// kept here for the frame: on iOS Safari the frame's own storage did
 		// not keep them between visits. The other half, and why:
