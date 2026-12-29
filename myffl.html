@@ -3134,6 +3134,71 @@
 			justify-content: space-around;
 			gap: 0.5rem;
 		}
+		/* A knockout bracket as a tree (playoffTree). A game is centred on the
+		   rows of the games that feed it, and each line runs from a game's
+		   middle to the edge it shares with its pair, so everything meets
+		   however tall a wrapped name makes a box. Rows carry no gap, which
+		   would break the lines; the games have margins instead. */
+		.playoff-bracket {
+			container-type: inline-size;
+			margin-bottom: 0.6rem;
+		}
+		.playoff-tree {
+			--playoff-gap: 0.9rem;
+			display: grid;
+		}
+		.playoff-tree .playoff-game {
+			align-self: center;
+			margin: 0.25rem 0;
+		}
+		.playoff-line {
+			position: relative;
+		}
+		.playoff-line::before {
+			content: '';
+			position: absolute;
+			left: 0;
+			right: calc(var(--playoff-gap) / 2);
+			border: 0 solid var(--muted);
+		}
+		.playoff-line-level::before {
+			right: 0;
+			top: 50%;
+			border-top-width: 1px;
+		}
+		.playoff-line-down::before {
+			top: 50%;
+			bottom: 0;
+			border-width: 1px 1px 0 0;
+		}
+		.playoff-line-up::before {
+			top: 0;
+			bottom: 50%;
+			border-width: 0 1px 1px 0;
+		}
+		.playoff-line-in::before {
+			left: calc(var(--playoff-gap) / 2 - 1px);
+			right: 0;
+			top: 50%;
+			border-top-width: 1px;
+		}
+		/* Three rounds or more in one card's width: the score goes under the
+		   name, which otherwise gets too little room to keep a word whole. */
+		@container (max-width: 560px) {
+			.playoff-tree-tight {
+				--playoff-gap: 0.7rem;
+			}
+			.playoff-tree-tight .playoff-side {
+				flex-wrap: wrap;
+				padding: 0.25rem;
+			}
+			.playoff-tree-tight .playoff-name {
+				flex-basis: calc(100% - 1rem);
+			}
+			.playoff-tree-tight .playoff-pts {
+				margin-left: 0.85rem;
+			}
+		}
 		.playoff-round-label {
 			color: var(--muted);
 			font-size: 0.7rem;
@@ -3210,8 +3275,8 @@
 			.playoff-rounds {
 				flex-direction: column;
 			}
-			.playoff-game,
-			.playoff-pts {
+			.playoff-round .playoff-game,
+			.playoff-round .playoff-pts {
 				font-size: 0.8rem;
 			}
 		}
@@ -9027,36 +9092,98 @@
 			return { a: Number(a.score), b: Number(b.score) };
 		}
 
+		// Lays a knockout bracket out as a tree: each game with its round (its
+		// column) and the rows it spans, one row per game nothing feeds, plus
+		// the games that feed it. Read back from the final, so feeders sit next
+		// to each other whatever order the provider lists them in and no line
+		// crosses. A feeder is the game a side is waiting on, or (ESPN names
+		// none once a round is paired) the previous game its team won.
+		//
+		// Null when there is no tree to draw: one round, no single final (an
+		// ESPN ladder), or a game the final doesn't lead back to.
+		function playoffTree(bracket) {
+			const rounds = bracket.rounds;
+			const end = rounds.length - 1;
+			if (end < 1 || rounds[end].games.length !== 1) return null;
+			const nodes = [];
+			let row = 0;
+			const place = (game, col) => {
+				const first = row;
+				const feeders = [];
+				for (const s of [game.a, game.b]) {
+					const at = rounds.slice(0, col).findLastIndex((r) => r.games.some((g) => (s.from?.win && (!s.from.bracket || s.from.bracket === bracket.id)
+						? g.n === s.from.win
+						: s.id && g.won && g[g.won].id === s.id)));
+					if (at < 0) continue;
+					const feeder = rounds[at].games.find((g) => (s.from?.win ? g.n === s.from.win : g.won && g[g.won].id === s.id));
+					if (nodes.some((x) => x.game === feeder)) continue;
+					feeders.push(place(feeder, at));
+				}
+				if (feeders.length === 0) row++;
+				const node = { game, col, first, last: row - 1, feeders };
+				nodes.push(node);
+				return node;
+			};
+			place(rounds[end].games[0], end);
+			return nodes.length === rounds.reduce((n, r) => n + r.games.length, 0) ? { nodes, rows: row } : null;
+		}
+
 		function renderPlayoffBracket(league, bracket) {
 			const playoffs = league.playoffs;
 			const rows = new Map((league.standings || []).map((r) => [r.franchiseId, r]));
 			const seeds = playoffSeeds(bracket);
-			const wrap = el('div', { class: 'playoff-rounds' });
-			bracket.rounds.forEach((round, i) => {
-				const col = el('div', { class: 'playoff-round' });
+			const labelEl = (round, i) => {
 				const label = playoffRoundLabel(bracket, i);
-				col.appendChild(el('div', { class: 'playoff-round-label', text: `${label ? `${label} · ` : ''}Week ${round.week}` }));
-				for (const game of round.games) {
-					const live = playoffLiveScores(league, round.week, game);
-					const box = el('div', { class: 'playoff-game' });
-					for (const key of ['a', 'b']) {
-						const s = game[key];
-						const row = rows.get(s.id);
-						const state = game.won ? (game.won === key ? ' playoff-won' : ' playoff-lost') : '';
-						const line = el('div', { class: `playoff-side${state}${row?.isMe ? ' playoff-me' : ''}${s.id ? '' : ' playoff-open'}` });
-						const seed = s.seed ?? seeds.get(s.id);
-						line.appendChild(el('span', { class: 'playoff-seed', text: seed == null ? '' : String(seed) }));
-						const name = s.id ? (row ? row.teamName : s.id) : playoffSlotLabel(playoffs, bracket, s.from);
-						line.appendChild(el('span', { class: 'playoff-name', text: name, title: row ? teamNameWithOwner(row) : name }));
-						const pts = live ? live[key] : (game.won || round.week <= playoffs.through ? s.pts : null);
-						if (pts != null) line.appendChild(el('span', { class: `playoff-pts${live ? ' playoff-live' : ''}`, text: pts.toFixed(2), title: live ? 'Score so far' : '' }));
-						box.appendChild(line);
-					}
-					col.appendChild(box);
+				return el('div', { class: 'playoff-round-label', text: `${label ? `${label} \u00b7 ` : ''}Week\u00a0${round.week}` });
+			};
+			const gameEl = (round, game) => {
+				const live = playoffLiveScores(league, round.week, game);
+				const box = el('div', { class: 'playoff-game' });
+				for (const key of ['a', 'b']) {
+					const s = game[key];
+					const row = rows.get(s.id);
+					const state = game.won ? (game.won === key ? ' playoff-won' : ' playoff-lost') : '';
+					const line = el('div', { class: `playoff-side${state}${row?.isMe ? ' playoff-me' : ''}${s.id ? '' : ' playoff-open'}` });
+					const seed = s.seed ?? seeds.get(s.id);
+					line.appendChild(el('span', { class: 'playoff-seed', text: seed == null ? '' : String(seed) }));
+					const name = s.id ? (row ? row.teamName : s.id) : playoffSlotLabel(playoffs, bracket, s.from);
+					line.appendChild(el('span', { class: 'playoff-name', text: name, title: row ? teamNameWithOwner(row) : name }));
+					const pts = live ? live[key] : (game.won || round.week <= playoffs.through ? s.pts : null);
+					if (pts != null) line.appendChild(el('span', { class: `playoff-pts${live ? ' playoff-live' : ''}`, text: pts.toFixed(2), title: live ? 'Score so far' : '' }));
+					box.appendChild(line);
 				}
-				wrap.appendChild(col);
-			});
-			return wrap;
+				return box;
+			};
+
+			const tree = playoffTree(bracket);
+			if (!tree) {
+				const wrap = el('div', { class: 'playoff-rounds' });
+				bracket.rounds.forEach((round, i) => {
+					wrap.appendChild(el('div', { class: 'playoff-round' }, [labelEl(round, i), ...round.games.map((g) => gameEl(round, g))]));
+				});
+				return wrap;
+			}
+
+			// Rounds are the odd grid columns, the lines between them the even
+			// ones; grid row 1 is the labels.
+			const grid = el('div', { class: `playoff-tree${bracket.rounds.length > 2 ? ' playoff-tree-tight' : ''}` });
+			grid.style.gridTemplateColumns = bracket.rounds.map(() => 'minmax(0, 1fr)').join(' var(--playoff-gap) ');
+			const at = (node, col, from) => {
+				node.style.gridColumn = String(col);
+				node.style.gridRow = from ? `${from.first + 2} / ${from.last + 3}` : '1';
+				grid.appendChild(node);
+			};
+			bracket.rounds.forEach((round, i) => at(labelEl(round, i), i * 2 + 1));
+			for (const x of [...tree.nodes].sort((a, b) => a.col - b.col || a.first - b.first)) {
+				at(gameEl(bracket.rounds[x.col], x.game), x.col * 2 + 1, x);
+				x.feeders.forEach((f, i) => {
+					const way = x.feeders.length === 1 ? 'level' : i === 0 ? 'down' : 'up';
+					// To the column before the next game's, past any round between.
+					at(el('div', { class: `playoff-line playoff-line-${way}` }), `${f.col * 2 + 2} / ${x.col * 2 + 1}`, f);
+				});
+				if (x.feeders.length > 1) at(el('div', { class: 'playoff-line playoff-line-in' }), x.col * 2, x);
+			}
+			return el('div', { class: 'playoff-bracket' }, [grid]);
 		}
 
 		// A simulated 100% or 0% isn't a clinch, just nothing seen in 2,000
@@ -9256,7 +9383,7 @@
 				if (t.div) name.appendChild(el('span', { class: 'playoff-tag', text: 'Division', title: 'Leads its division' }));
 				if (p.pointsSpot && t.seed === p.spots) name.appendChild(el('span', { class: 'playoff-tag', text: 'Points', title: 'This league gives its last spot to the highest scorer not already in' }));
 				tr.appendChild(name);
-				tr.appendChild(el('td', { text: r ? `${r.wins}-${r.losses}` : '' }));
+				tr.appendChild(el('td', { class: 'standings-record', text: r ? `${r.wins}-${r.losses}` : '' }));
 				tr.appendChild(el('td', { class: t.clinch === 'in' ? 'playoff-in' : t.clinch === 'out' ? 'playoff-out' : '', text: playoffOddsText(t) }));
 				table.appendChild(tr);
 			}

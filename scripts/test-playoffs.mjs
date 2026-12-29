@@ -226,7 +226,7 @@ const onPage = (playoffs, more = {}) => ({ id: '1', name: 'L', season: '2026', t
   const p = run('renderPlayoffBracket(__v, playoffBracketsShown(__v.playoffs)[0])', onPage(projected, { scoring }));
   assert.deepEqual(texts(p, 'playoff-pts'), [], 'a projected game never shows a live score');
   assert.deepEqual(texts(p, 'playoff-name').slice(-2), ['1/4 winner', '2/3 winner']);
-  assert.deepEqual(texts(p, 'playoff-round-label'), ['Semifinals · Week 3', 'Fantasy Bowl · Week 4']);
+  assert.deepEqual(texts(p, 'playoff-round-label'), ['Semifinals · Week\u00a03', 'Fantasy Bowl · Week\u00a04']);
 
   const b = run('renderPlayoffBracket(__v, playoffBracketsShown(__v.playoffs)[0])', onPage(bracket, { scoring: { ...scoring, week: 4 } }));
   assert.deepEqual(texts(b, 'playoff-pts'), ['99.00', '50.00', '60.00', '70.00', '42.00', '42.00']);
@@ -307,6 +307,28 @@ const onPage = (playoffs, more = {}) => ({ id: '1', name: 'L', season: '2026', t
   const order = run('renderPlayoffSummaryCard(__v)', [as('0004'), onPage(won, { standings: as('0003').standings }), onPage(bracket)]);
   assert.deepEqual(flat(order).filter((n) => /^playoff-summary-(in|won|toilet|out)$/.test(n.className)).map((n) => n.textContent),
     ['Fantasy Bowl vs Cubs', 'Lost Fantasy Bowl', 'Lost in Fantasy Bowl semifinals']);
+
+  // The drawn tree: every game centred on what feeds it, no lines crossing.
+  const treeOf = (rounds) => {
+    const t = run('playoffTree(__v)', { id: '1', name: 'M', rounds });
+    return t && { rows: t.rows, at: Object.fromEntries(t.nodes.map((n) => [n.game.n, `${n.col}:${n.first}-${n.last}`])) };
+  };
+  assert.deepEqual(treeOf(standardRounds(4, 16)), { rows: 2, at: { 1: '0:0-0', 2: '0:1-1', 3: '1:0-1' } });
+  assert.deepEqual(treeOf(standardRounds(5, 15)), { rows: 2, at: { 1: '0:0-0', 2: '1:0-0', 3: '1:1-1', 4: '2:0-1' } }, 'a bye game has its own row');
+  assert.equal(treeOf(standardRounds(8, 15)).rows, 4);
+  // MFL lists round one in seed order, not beside the game each feeds.
+  const w = (n) => ({ from: { win: n } });
+  assert.deepEqual(treeOf([
+    { week: 15, games: [g('1', { seed: 3 }, { seed: 6 }), g('2', { seed: 4 }, { seed: 5 })] },
+    { week: 16, games: [g('3', { seed: 1 }, w('2')), g('4', { seed: 2 }, w('1'))] },
+    { week: 17, games: [g('5', w('4'), w('3'))] }]).at, { 1: '0:0-0', 4: '1:0-0', 2: '0:1-1', 3: '1:1-1', 5: '2:0-1' });
+  // ESPN names no feeders: the winner's earlier game.
+  assert.deepEqual(treeOf([
+    { week: 16, games: [g('71', { id: 'a' }, { id: 'b' }, 'a'), g('72', { id: 'c' }, { id: 'd' }, 'b')] },
+    { week: 17, games: [g('80', { id: 'd' }, { id: 'a' })] }]).at, { 72: '0:0-0', 71: '0:1-1', 80: '1:0-1' });
+  assert.equal(treeOf(espn.brackets[2].rounds), null, 'a ladder is not a tree');
+  const drawn = run('renderPlayoffBracket(__v, playoffBracketsShown(__v.playoffs)[0])', onPage(bracket));
+  assert.equal(flat(drawn).filter((n) => n.className.startsWith('playoff-line')).length, 3);
 
   const odds = (t) => run('playoffOddsText(__v)', t);
   assert.equal(odds({ odds: 100 }), '>99%', 'a simulated 100% is not a clinch');
