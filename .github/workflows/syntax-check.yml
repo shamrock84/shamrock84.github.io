@@ -16,6 +16,7 @@ name: Syntax Check
 # mybooks.html, mytv.html, mygames.html and bangers.html are listed because test-mybooks.mjs,
 # test-mytv.mjs, test-mygames.mjs and test-bangers.mjs read them; without it a PR
 # touching only that page got no run at all.
+# fish.html and fish-sw.js likewise, for test-fish.mjs and test-fish-catches.mjs.
 # vercel.json, .vercelignore and shells/ likewise, for test-vercel-redirects.mjs,
 # shell-auth.js for test-shell-auth.mjs, site-switcher.js for
 # test-site-switcher.mjs, and blanka/ and images/blanka/ for
@@ -33,6 +34,8 @@ on:
       - 'mytv.html'
       - 'mygames.html'
       - 'bangers.html'
+      - 'fish.html'
+      - 'fish-sw.js'
       - 'vercel.json'
       - '.vercelignore'
       - 'shells/**'
@@ -55,6 +58,8 @@ on:
       - 'mytv.html'
       - 'mygames.html'
       - 'bangers.html'
+      - 'fish.html'
+      - 'fish-sw.js'
       - 'vercel.json'
       - '.vercelignore'
       - 'shells/**'
