@@ -9099,28 +9099,37 @@
 		// crosses. A feeder is the game a side is waiting on, or (ESPN names
 		// none once a round is paired) the previous game its team won.
 		//
+		// The half holding the best seed is always the upper one, and so is
+		// that side of each game (`sides`), so the 1 seed runs along the top.
+		//
 		// Null when there is no tree to draw: one round, no single final (an
 		// ESPN ladder), or a game the final doesn't lead back to.
 		function playoffTree(bracket) {
 			const rounds = bracket.rounds;
 			const end = rounds.length - 1;
 			if (end < 1 || rounds[end].games.length !== 1) return null;
+			const seeds = playoffSeeds(bracket);
+			const feederOf = (side, col) => {
+				const own = side.from?.win && (!side.from.bracket || side.from.bracket === bracket.id);
+				for (let i = col - 1; i >= 0; i--) {
+					const game = rounds[i].games.find((g) => (own ? g.n === side.from.win : side.id && g.won && g[g.won].id === side.id));
+					if (game) return { game, col: i };
+				}
+				return null;
+			};
+			// The best seed that can come out of, or did enter, a side.
+			const best = (side, col) => {
+				const from = feederOf(side, col);
+				return from ? Math.min(best(from.game.a, from.col), best(from.game.b, from.col)) : (side.seed ?? seeds.get(side.id) ?? 99);
+			};
 			const nodes = [];
 			let row = 0;
 			const place = (game, col) => {
 				const first = row;
-				const feeders = [];
-				for (const s of [game.a, game.b]) {
-					const at = rounds.slice(0, col).findLastIndex((r) => r.games.some((g) => (s.from?.win && (!s.from.bracket || s.from.bracket === bracket.id)
-						? g.n === s.from.win
-						: s.id && g.won && g[g.won].id === s.id)));
-					if (at < 0) continue;
-					const feeder = rounds[at].games.find((g) => (s.from?.win ? g.n === s.from.win : g.won && g[g.won].id === s.id));
-					if (nodes.some((x) => x.game === feeder)) continue;
-					feeders.push(place(feeder, at));
-				}
+				const sides = best(game.b, col) < best(game.a, col) ? ['b', 'a'] : ['a', 'b'];
+				const feeders = sides.map((key) => feederOf(game[key], col)).filter(Boolean).map((f) => place(f.game, f.col));
 				if (feeders.length === 0) row++;
-				const node = { game, col, first, last: row - 1, feeders };
+				const node = { game, col, first, last: row - 1, feeders, sides };
 				nodes.push(node);
 				return node;
 			};
@@ -9136,10 +9145,10 @@
 				const label = playoffRoundLabel(bracket, i);
 				return el('div', { class: 'playoff-round-label', text: `${label ? `${label} \u00b7 ` : ''}Week\u00a0${round.week}` });
 			};
-			const gameEl = (round, game) => {
+			const gameEl = (round, game, sides = ['a', 'b']) => {
 				const live = playoffLiveScores(league, round.week, game);
 				const box = el('div', { class: 'playoff-game' });
-				for (const key of ['a', 'b']) {
+				for (const key of sides) {
 					const s = game[key];
 					const row = rows.get(s.id);
 					const state = game.won ? (game.won === key ? ' playoff-won' : ' playoff-lost') : '';
@@ -9175,7 +9184,7 @@
 			};
 			bracket.rounds.forEach((round, i) => at(labelEl(round, i), i * 2 + 1));
 			for (const x of [...tree.nodes].sort((a, b) => a.col - b.col || a.first - b.first)) {
-				at(gameEl(bracket.rounds[x.col], x.game), x.col * 2 + 1, x);
+				at(gameEl(bracket.rounds[x.col], x.game, x.sides), x.col * 2 + 1, x);
 				x.feeders.forEach((f, i) => {
 					const way = x.feeders.length === 1 ? 'level' : i === 0 ? 'down' : 'up';
 					// To the column before the next game's, past any round between.
