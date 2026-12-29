@@ -15,6 +15,12 @@ name: Probe League History (manual, read-only)
 on:
   workflow_dispatch:
     inputs:
+      probe:
+        description: 'league-history (past seasons, inputs below) or playoffs (probe-playoffs.mjs: every league, this season and last)'
+        required: false
+        type: choice
+        options: [league-history, playoffs]
+        default: league-history
       mfl_league_id:
         description: 'MFL league ID to probe (blank to skip MFL)'
         required: false
@@ -72,4 +78,6 @@ jobs:
           PROBE_SLEEPER_LEAGUE_ID: ${{ inputs.sleeper_league_id }}
           PROBE_PAST_YEAR: ${{ inputs.past_year }}
           PROBE_LOOKBACK_YEARS: ${{ inputs.lookback_years }}
-        run: node scripts/probe-league-history.mjs
+          PROBE: ${{ inputs.probe }}
+        run: |
+          if [ "$PROBE" = playoffs ]; then node scripts/probe-playoffs.mjs; else node scripts/probe-league-history.mjs; fi
