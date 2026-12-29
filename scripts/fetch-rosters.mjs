@@ -90,6 +90,7 @@ import {
   needsWeekResult,
   carriedWeekResult,
 } from '../api/_lib/weeklyresults.mjs';
+import { fetchLeaguePlayoffs, playoffsAreFresh, lastFinishedWeek } from './lib/playoffs.mjs';
 import { resolveMflLeagueInfo, parseLeagueMeta, serializeLeagueMeta } from './lib/league-meta.mjs';
 import { fetchAllDepthCharts, DEPTH_CHART_POSITIONS } from './lib/espn-depth-chart.mjs';
 import { fetchNflStandings } from './lib/espn-standings.mjs';
@@ -1366,6 +1367,9 @@ async function main() {
   // of how this project used to believe that was gated by commissioner
   // access instead).
   const mflFranchiseInfoById = new Map();
+  // The raw response too, for the playoffs pass (week limits, divisions, the
+  // standings sort). Same rule: a local, never a field on the result.
+  const mflLeagueDataById = new Map();
 
   // MFL leagues whose host could not be reached this run, by league id, with the
   // error text. A rejected fetch (no HTTP answer at all: err.transport, set by
@@ -1461,6 +1465,7 @@ async function main() {
           franchiseDivisions: mflFranchiseDivisions,
         });
         mflLeagueData = resolved.leagueData;
+        if (mflLeagueData) mflLeagueDataById.set(league.id, mflLeagueData);
         mflFranchiseInfoById.set(league.id, resolved.info);
         if (resolved.record) leagueMeta[league.id] = resolved.record;
         metaRequestsSaved += resolved.requestsSaved;
@@ -1862,6 +1867,42 @@ async function main() {
   }
   console.log(`Free agents: re-read ${refreshed} league(s), kept ${carried} from the last daily read, skipped ${drafting} mid-draft`);
   console.log(`Draft status: asked about ${LEAGUES.length - settled} league(s), ${settled} already settled this season`);
+
+  // The Playoffs tab: projected picture in season, real brackets once they are
+  // seeded. After the wire because it is the largest MFL read here when it is
+  // due (every bracket of every league, ~35 requests) and the least urgent;
+  // playoffsAreFresh keeps it to about once a day. A failed read keeps the last
+  // one, and a 429 ends the pass for this run rather than digging in.
+  let playoffsRead = 0;
+  let playoffsLimited = false;
+  for (const league of LEAGUES) {
+    const target = leagues.find((l) => l.id === league.id);
+    if (!target || !league.franchiseId || league.type === 'draftonly') continue;
+    const prev = previousById.get(league.id)?.playoffs ?? null;
+    target.playoffs = String(prev?.season) === String(league.season) ? prev : null;
+    const isMfl = !league.provider || league.provider === 'mfl';
+    const through = lastFinishedWeek(now, nflKickoffUtc(Number(league.season)));
+    if (unreachable.has(league.id) || playoffsAreFresh(target.playoffs, league.season, through, now)) continue;
+    if (isMfl && (playoffsLimited || !mflLeagueDataById.has(league.id))) continue;
+    try {
+      target.playoffs = await fetchLeaguePlayoffs(league, {
+        through,
+        now,
+        prev: target.playoffs,
+        leagueData: mflLeagueDataById.get(league.id),
+        reads: {
+          mfl: (type, params, year = seasonOf(league)) => mflGet(`/export?TYPE=${type}&L=${league.historyLeagueIds?.[year] || league.id}${params}&JSON=1`, cookie, year),
+          espn: () => espnGet(league, 'view=mTeam&view=mSettings&view=mMatchupScore'),
+        },
+      });
+      playoffsRead++;
+    } catch (err) {
+      console.error(`Failed to read playoffs for ${league.name}: ${err.message}`);
+      markUnreachable(league, err);
+      if (isMfl && err.status === 429) playoffsLimited = true;
+    }
+  }
+  console.log(`Playoffs: re-read ${playoffsRead} league(s)`);
 
   // FantasyPros consensus rankings, layered over whatever rosters we managed
   // to fetch above. Skipped entirely without an API key so the sync behaves

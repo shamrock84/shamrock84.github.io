@@ -13,6 +13,14 @@ import { readFile } from 'node:fs/promises';
 import { seedTeams, tallyGames } from './lib/playoffs.mjs';
 import { mflLogin, mflGet, espnGet, YEAR, setMflRequestInterval } from './lib/providers.mjs';
 
+// --snapshot: print what the sync just wrote instead of asking anybody
+// (probe=sync-dry-run).
+if (process.argv.includes('--snapshot')) {
+  const snap = JSON.parse(await readFile(new URL('../data/rosters.json', import.meta.url), 'utf8'));
+  for (const l of snap.leagues) if (l.type !== 'draftonly') console.log(`PLAYOFFS ${l.id} ${l.name}: ${JSON.stringify(l.playoffs)}`);
+  process.exit(0);
+}
+
 const only = process.env.PROBE_ONLY || 'all';
 const config = JSON.parse(await readFile(new URL('../config/leagues.json', import.meta.url), 'utf8'));
 const leagues = config.leagues.filter((l) => only === 'all' || l.id === only);

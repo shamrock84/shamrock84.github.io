@@ -16,10 +16,10 @@ on:
   workflow_dispatch:
     inputs:
       probe:
-        description: 'league-history (past seasons, inputs below) playoffs (every league, this season and last) or playoff-seeding (what fits a seeding rule, five seasons)'
+        description: 'league-history (past seasons, inputs below) playoffs (every league, this season and last) or playoff-seeding (what fits a seeding rule, five seasons) or sync-dry-run (the real sync, nothing committed)'
         required: false
         type: choice
-        options: [league-history, playoffs, playoff-seeding]
+        options: [league-history, playoffs, playoff-seeding, sync-dry-run]
         default: league-history
       mfl_league_id:
         description: 'MFL league ID to probe (blank to skip MFL); playoff-seeding also takes all, which may 429'
@@ -82,6 +82,9 @@ jobs:
         run: |
           case "$PROBE" in
             playoffs) node scripts/probe-playoffs.mjs ;;
+            # The way to try a sync change from a branch: dispatching the sync
+            # itself there pushes the branch's commits to main.
+            sync-dry-run) node scripts/fetch-rosters.mjs && node scripts/check-snapshot.mjs && node scripts/probe-playoffs.mjs --snapshot ;;
             playoff-seeding) PROBE_ONLY="$PROBE_MFL_LEAGUE_ID" PROBE_SEEDING=1 PROBE_YEARS=2026,2025,2024,2023,2022 node scripts/probe-playoffs.mjs ;;
             *) node scripts/probe-league-history.mjs ;;
           esac

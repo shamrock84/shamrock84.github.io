@@ -21,6 +21,8 @@
 // (h2hw/h2hl don't), so points that decide a seed must be summed from
 // TYPE=schedule through lastRegularSeasonWeek, never read off the standings.
 
+import { bracketFamily, pickMainBracket } from './history.mjs';
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -179,4 +181,313 @@ export function playoffOdds(teams, games, seedOptions, runs = SIM_RUNS) {
     for (const id of seedTeams([...sim.values()], seedOptions).seeds) made.set(id, made.get(id) + 1);
   }
   return new Map([...made].map(([id, n]) => [id, round1((n / runs) * 100)]));
+}
+
+// ---- The shape the page draws ------------------------------------------------
+//
+// league.playoffs in data/rosters.json (renderPlayoffsCard in myffl.html):
+//   { season, at, through,          when it was read, and the last finished week then
+//     phase: 'projected'|'bracket',
+//     spots, startWeek,
+//     pointsSpot?,                  the last spot goes to points
+//     formatFrom?,                  the year the bracket format was borrowed from
+//     oddsFrom: 'espn'|'sim'|null,
+//     teams: [{ id, seed, odds, clinch: 'in'|'out'|null, div }],   projected only
+//     brackets: [{ id, name, rounds: [{ week, games }] }],         main one first
+//     doneAt? }                     when every game was first seen decided
+//   game: { n, a, b, won: 'a'|'b'|null }
+//   side: { id, seed, pts, from: { win|lose: game n, bracket? } }  absent keys = unknown
+// Team names are not repeated here; the page has them in league.standings.
+
+const side = (fields) => Object.fromEntries(Object.entries(fields).filter(([, v]) => v != null));
+
+// A single-elimination bracket for n seeds: [1 v 8, 4 v 5, 2 v 7, 3 v 6], the
+// top seeds sitting out round one when n isn't a power of two. Matches every
+// MFL and ESPN format probed for 4, 5 and 8 teams; six-team MFL leagues differ
+// on which semifinal the 3-6 winner joins, which is why MFL's own bracket is
+// used whenever there is one.
+export function standardRounds(n, startWeek) {
+  let order = [1];
+  while (order.length < n) order = order.flatMap((s) => [s, order.length * 2 + 1 - s]);
+  let slots = order.map((s) => (s <= n ? { seed: s } : null));
+  const rounds = [];
+  let game = 0;
+  while (slots.length > 1) {
+    const games = [];
+    const next = [];
+    for (let i = 0; i < slots.length; i += 2) {
+      const [a, b] = [slots[i], slots[i + 1]];
+      if (!a || !b) { next.push(a || b); continue; }
+      game += 1;
+      games.push({ n: String(game), a, b, won: null });
+      next.push({ from: { win: String(game) } });
+    }
+    rounds.push({ week: startWeek + rounds.length, games });
+    slots = next;
+  }
+  return rounds;
+}
+
+// Puts projected teams into a bracket's seeded slots and drops anything real.
+function projectRounds(rounds, seeds) {
+  const put = (s) => (s.seed != null ? side({ id: seeds[s.seed - 1], seed: s.seed }) : side({ from: s.from }));
+  return rounds.map((r) => ({ week: r.week, games: r.games.map((g) => ({ n: g.n, a: put(g.a), b: put(g.b), won: null })) }));
+}
+
+const allGames = (brackets) => brackets.flatMap((b) => b.rounds.flatMap((r) => r.games.map((g) => ({ bracket: b, week: r.week, game: g }))));
+
+// ---- MFL ---------------------------------------------------------------------
+
+export function parseMflBracketList(data) {
+  return asList(data?.playoffBrackets?.playoffBracket).map((b) => ({
+    id: String(b.id), name: b.name, bracketWinnerTitle: b.bracketWinnerTitle, teamsInvolved: b.teamsInvolved, startWeek: Number(b.startWeek),
+  }));
+}
+
+// The championship bracket off the listing, picked the way the history
+// backfill picks it.
+export function mainMflBracket(list) {
+  return pickMainBracket(list.filter((b) => bracketFamily(b.name, b.bracketWinnerTitle) === 'top'));
+}
+
+export function parseMflBracket(body) {
+  const parse = (s) => side({
+    id: s?.franchise_id || null,
+    seed: numOrNull(s?.seed),
+    pts: numOrNull(s?.points),
+    from: s?.winner_of_game ? side({ win: String(s.winner_of_game), bracket: s.bracket && String(s.bracket) })
+      : s?.loser_of_game ? side({ lose: String(s.loser_of_game), bracket: s.bracket && String(s.bracket) })
+      : null,
+  });
+  return asList(body?.playoffRound)
+    .map((r) => ({ week: Number(r.week), games: asList(r.playoffGame).map((g) => ({ n: String(g.game_id), a: parse(g.home), b: parse(g.away), won: null })) }))
+    .sort((x, y) => x.week - y.week);
+}
+
+// Marks each finished game's winner: whoever the next game says advanced, else
+// the higher score. A week still being played has no winners however lopsided,
+// and a dead heat nobody has advanced from stays open.
+export function markMflWinners(brackets, through) {
+  const advanced = new Map();
+  for (const { bracket, game } of allGames(brackets)) {
+    for (const s of [game.a, game.b]) {
+      const n = s.from?.win ?? s.from?.lose;
+      if (n && s.id) advanced.set(`${s.from.bracket || bracket.id}:${n}:${s.from.win ? 'win' : 'lose'}`, s.id);
+    }
+  }
+  for (const { bracket, week, game } of allGames(brackets)) {
+    const { a, b } = game;
+    if (week > through || !a.id || !b.id) continue;
+    const winner = advanced.get(`${bracket.id}:${game.n}:win`);
+    const loser = advanced.get(`${bracket.id}:${game.n}:lose`);
+    if (winner === a.id || loser === b.id) game.won = 'a';
+    else if (winner === b.id || loser === a.id) game.won = 'b';
+    else if (a.pts != null && b.pts != null && a.pts !== b.pts) game.won = a.pts > b.pts ? 'a' : 'b';
+  }
+  return brackets;
+}
+
+// TYPE=schedule's regular season. A score counts only once its week is over:
+// mid-week ones are partial.
+export function parseMflSchedule(data, lastWeek, through) {
+  const games = [];
+  for (const w of asList(data?.schedule?.weeklySchedule)) {
+    const week = Number(w.week);
+    if (!(week <= lastWeek)) continue;
+    for (const m of asList(w.matchup)) {
+      const [x, y] = asList(m.franchise);
+      if (!x?.id || !y?.id) continue;
+      const score = (f) => (week <= through ? numOrNull(f.score) : null);
+      games.push({ week, a: x.id, b: y.id, as: score(x), bs: score(y) });
+    }
+  }
+  return games;
+}
+
+// league: the config entry. leagueData: its TYPE=league response. `get(type,
+// params, year)` is one MFL export read.
+async function mflPlayoffs(league, { leagueData, through, get }) {
+  const info = leagueData?.league || {};
+  const lastWeek = Number(info.lastRegularSeasonWeek);
+  if (!lastWeek) return null;
+  const listFor = async (year) => parseMflBracketList(await get('playoffBrackets', '', year));
+  const roundsFor = async (b, year) => parseMflBracket((await get('playoffBracket', `&BRACKET_ID=${b.id}`, year))?.playoffBracket);
+
+  const list = await listFor();
+  const main = mainMflBracket(list);
+  const mainRounds = main ? await roundsFor(main) : [];
+  const seeded = mainRounds.flatMap((r) => r.games).flatMap((g) => [g.a, g.b]).filter((s) => s.seed != null);
+  if (through >= lastWeek && seeded.length > 0 && seeded.every((s) => s.id)) {
+    const brackets = [{ id: main.id, name: main.name, rounds: mainRounds }];
+    for (const b of list) if (b.id !== main.id) brackets.push({ id: b.id, name: b.name, rounds: await roundsFor(b) });
+    return { phase: 'bracket', spots: seeded.length, startWeek: mainRounds[0].week, brackets: markMflWinners(brackets, through) };
+  }
+
+  // The format, from this season's bracket if the commissioner has set it up,
+  // else last season's. Never from its team ids, which mean nothing yet.
+  let rounds = mainRounds;
+  let format = main;
+  let formatFrom;
+  if (seeded.length === 0) {
+    const lastYear = String(Number(league.season) - 1);
+    format = mainMflBracket(await listFor(lastYear));
+    rounds = format ? await roundsFor(format, lastYear) : [];
+    formatFrom = lastYear;
+  }
+  const spots = rounds.flatMap((r) => r.games).flatMap((g) => [g.a, g.b]).filter((s) => s.seed != null).length;
+  if (spots === 0) return null;
+
+  const franchises = asList(info.franchises?.franchise);
+  const divById = new Map(franchises.map((f) => [f.id, f.division === '' ? null : f.division]));
+  const games = parseMflSchedule(await get('schedule', ''), lastWeek, through);
+  const teams = tallyGames(franchises.map((f) => f.id), divById, games);
+  const options = { spots, sort: info.standingsSort || '', pointsSpot: !!league.playoffPointsSpot };
+  const odds = playoffOdds(teams, games, options);
+  const { order, seeds, divWinners } = seedTeams(teams, options);
+  const settled = games.length > 0 && games.every((g) => g.as != null && g.bs != null);
+  return {
+    phase: 'projected',
+    spots,
+    startWeek: rounds[0].week,
+    ...(options.pointsSpot ? { pointsSpot: true } : {}),
+    ...(formatFrom ? { formatFrom } : {}),
+    oddsFrom: odds ? 'sim' : null,
+    teams: odds ? order.map((id, i) => side({
+      id, seed: i + 1, odds: odds.get(id), clinch: settled ? (i < spots ? 'in' : 'out') : null, div: divWinners.has(id) || null,
+    })) : [],
+    brackets: [{ id: format.id, name: format.name, rounds: projectRounds(rounds, odds ? seeds : []) }],
+  };
+}
+
+// ---- ESPN --------------------------------------------------------------------
+
+const ESPN_SIDE_LADDERS = [
+  ['WINNERS_CONSOLATION_LADDER', 'Winners’ Consolation'],
+  ['LOSERS_CONSOLATION_LADDER', 'Consolation Ladder'],
+];
+
+// data: view=mTeam&view=mSettings&view=mMatchupScore.
+export function espnPlayoffs(data, through) {
+  const sched = data?.settings?.scheduleSettings || {};
+  const spots = Number(sched.playoffTeamCount);
+  const lastPeriod = Number(sched.matchupPeriodCount);
+  const teams = data?.teams || [];
+  if (!(spots > 1) || !lastPeriod || teams.length === 0) return null;
+  // A matchup period can span several NFL weeks; it is over when its last is.
+  const weekOf = (period) => Math.max(...(sched.matchupPeriods?.[period]?.length ? sched.matchupPeriods[period] : [period]));
+  const seedOf = new Map(teams.map((t) => [String(t.id), t.playoffSeed || null]));
+  const idBySeed = [...seedOf].sort((a, b) => (a[1] ?? 99) - (b[1] ?? 99)).map(([id]) => id);
+  const skeleton = standardRounds(spots, lastPeriod + 1).map((r) => ({ ...r, week: weekOf(r.week), period: r.week }));
+
+  const tierRounds = (tier) => {
+    const byPeriod = new Map();
+    for (const m of data.schedule || []) {
+      // A side without a team is a bye, or a pairing not made yet.
+      if (m.playoffTierType !== tier || m.home?.teamId == null || m.away?.teamId == null) continue;
+      if (!byPeriod.has(m.matchupPeriodId)) byPeriod.set(m.matchupPeriodId, []);
+      byPeriod.get(m.matchupPeriodId).push(m);
+    }
+    return [...byPeriod].sort((a, b) => a[0] - b[0]).map(([period, matchups]) => ({
+      period,
+      week: weekOf(period),
+      games: matchups.sort((a, b) => a.id - b.id).map((m) => {
+        const over = weekOf(period) <= through;
+        const put = (s) => side({ id: String(s.teamId), seed: seedOf.get(String(s.teamId)), pts: over ? round2(Number(s.totalPoints) || 0) : null });
+        return { n: String(m.id), a: put(m.home), b: put(m.away), won: over && m.winner === 'HOME' ? 'a' : over && m.winner === 'AWAY' ? 'b' : null };
+      }),
+    }));
+  };
+
+  const real = tierRounds('WINNERS_BRACKET');
+  if (through >= weekOf(lastPeriod) && real.length > 0) {
+    // Rounds ESPN hasn't paired yet come from the skeleton. Its game numbers
+    // are its own, so the real games are matched to it: round one by top seed
+    // (their listed order isn't fixed), later rounds by position.
+    const rounds = [];
+    const realNumber = new Map();
+    for (const [i, sk] of skeleton.entries()) {
+      const found = real.find((r) => r.period === sk.period);
+      if (found && found.games.length >= sk.games.length) {
+        const top = (g) => Math.min(g.a.seed ?? 99, g.b.seed ?? 99);
+        sk.games.forEach((g, j) => {
+          const match = i === 0 ? found.games.find((x) => top(x) === top(g)) : found.games[j];
+          if (match) realNumber.set(g.n, match.n);
+        });
+        rounds.push(found);
+      } else {
+        const put = (s) => (s.seed != null
+          ? side({ id: idBySeed[s.seed - 1], seed: s.seed })
+          : { from: { win: realNumber.get(s.from.win) || s.from.win } });
+        rounds.push({ week: sk.week, games: sk.games.map((g) => ({ n: g.n, a: put(g.a), b: put(g.b), won: null })) });
+      }
+    }
+    const strip = (list) => list.map(({ week, games }) => ({ week, games }));
+    const brackets = [{ id: 'main', name: 'Championship', rounds: strip(rounds) }];
+    for (const [tier, name] of ESPN_SIDE_LADDERS) {
+      const ladder = tierRounds(tier);
+      if (ladder.length) brackets.push({ id: tier.toLowerCase(), name, rounds: strip(ladder) });
+    }
+    return { phase: 'bracket', spots, startWeek: skeleton[0].week, brackets };
+  }
+
+  const played = teams.some((t) => (t.record?.overall?.wins || 0) + (t.record?.overall?.losses || 0) + (t.record?.overall?.ties || 0) > 0);
+  const divs = new Map();
+  for (const id of idBySeed) {
+    const div = teams.find((t) => String(t.id) === id).divisionId;
+    if (!divs.has(div)) divs.set(div, id);
+  }
+  const leaders = new Set(divs.size > 1 ? divs.values() : []);
+  const rows = !played ? [] : idBySeed.map((id, i) => {
+    const sim = teams.find((t) => String(t.id) === id).currentSimulationResults;
+    const pct = numOrNull(sim?.playoffPct);
+    const clinch = sim?.playoffClinchType;
+    return side({
+      id, seed: i + 1, odds: pct == null ? null : round1(pct * 100), div: leaders.has(id) || null,
+      clinch: clinch === 'ELIMINATED' ? 'out' : ['PLAYOFFS', 'DIVISION', 'TOP_SEED'].includes(clinch) ? 'in' : null,
+    });
+  });
+  return {
+    phase: 'projected',
+    spots,
+    startWeek: skeleton[0].week,
+    oddsFrom: rows.some((t) => t.odds != null) ? 'espn' : null,
+    teams: rows,
+    brackets: [{ id: 'main', name: 'Championship', rounds: projectRounds(skeleton, played ? idBySeed : []) }],
+  };
+}
+
+// ---- When to read, and the read itself ----------------------------------------
+
+export const PLAYOFFS_MAX_AGE_MS = 20 * HOUR_MS;
+const SETTLED_AFTER_MS = 4 * DAY_MS;
+
+const isDecided = (p) => p.phase === 'bracket' && allGames(p.brackets).every(({ game }) => game.won);
+
+// Whether the previous answer still stands, so an MFL league costs no request.
+// Nothing here moves between one finished week and the next, so a read is good
+// for a day (availabilityIsFresh's 20 hours, for its reason) unless a week has
+// ended since, or a game that should be decided isn't: MFL can post a week's
+// scores hours after the calendar says it is over. Once every game has been
+// decided for four days, past the stat corrections, it is never read again.
+export function playoffsAreFresh(prev, season, through, now) {
+  if (!prev?.at || String(prev.season) !== String(season)) return false;
+  if (prev.doneAt && now.getTime() - Date.parse(prev.doneAt) > SETTLED_AFTER_MS) return true;
+  const age = now.getTime() - Date.parse(prev.at);
+  if (!(age >= 0 && age < PLAYOFFS_MAX_AGE_MS) || prev.through !== through) return false;
+  if (prev.phase === 'projected') return true;
+  return allGames(prev.brackets).every(({ week, game }) => week > through || game.won);
+}
+
+// reads: { mfl(type, params, year), espn() }. Returns the stored shape, or null
+// for a league with nothing to show: draft-only (no head-to-head), Sleeper
+// (never probed; no Sleeper league is configured), or no bracket on record.
+export async function fetchLeaguePlayoffs(league, { through, now, prev, leagueData, reads }) {
+  if (league.type === 'draftonly' || league.provider === 'sleeper') return null;
+  const built = league.provider === 'espn'
+    ? espnPlayoffs(await reads.espn(), through)
+    : await mflPlayoffs(league, { leagueData, through, get: reads.mfl });
+  if (!built) return null;
+  const out = { season: String(league.season), at: now.toISOString(), through, ...built };
+  if (isDecided(out)) out.doneAt = (String(prev?.season) === out.season && prev?.doneAt) || out.at;
+  return out;
 }

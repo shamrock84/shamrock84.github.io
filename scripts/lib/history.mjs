@@ -155,7 +155,7 @@ function groupBracketsByFamily(brackets) {
 // every naming convention seen so far, since a secondary bracket (however
 // named) always covers a strict subset of the main bracket's own
 // participants and so is smaller. Ties keep whichever sorts first.
-function pickMainBracket(familyBrackets) {
+export function pickMainBracket(familyBrackets) {
   let best = null;
   for (const b of familyBrackets) {
     if (!best || (Number(b.teamsInvolved) || 0) > (Number(best.teamsInvolved) || 0)) best = b;
