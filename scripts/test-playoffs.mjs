@@ -223,41 +223,70 @@ const standings = [['0001', 'Aces', true], ['0002', 'Bears', false], ['0003', 'C
 const onPage = (playoffs, more = {}) => ({ id: '1', name: 'L', season: '2026', type: 'dynasty', standings, playoffs, ...more });
 {
   const scoring = { week: 3, teams: standings.map((s) => ({ franchiseId: s.franchiseId, score: 42 })) };
-  const p = run('renderPlayoffBracket(__v, __v.playoffs.brackets[0])', onPage(projected, { scoring }));
+  const p = run('renderPlayoffBracket(__v, playoffBracketsShown(__v.playoffs)[0])', onPage(projected, { scoring }));
   assert.deepEqual(texts(p, 'playoff-pts'), [], 'a projected game never shows a live score');
   assert.deepEqual(texts(p, 'playoff-name').slice(-2), ['1/4 winner', '2/3 winner']);
-  assert.deepEqual(texts(p, 'playoff-round-label'), ['Semifinals · Week 3', 'Final · Week 4']);
+  assert.deepEqual(texts(p, 'playoff-round-label'), ['Semifinals · Week 3', 'Fantasy Bowl · Week 4']);
 
-  const b = run('renderPlayoffBracket(__v, __v.playoffs.brackets[0])', onPage(bracket, { scoring: { ...scoring, week: 4 } }));
+  const b = run('renderPlayoffBracket(__v, playoffBracketsShown(__v.playoffs)[0])', onPage(bracket, { scoring: { ...scoring, week: 4 } }));
   assert.deepEqual(texts(b, 'playoff-pts'), ['99.00', '50.00', '60.00', '70.00', '42.00', '42.00']);
   assert.equal(texts(b, 'playoff-live').length, 2);
   assert.equal(texts(b, 'playoff-won').length, 2);
 
   const status = (l) => run('playoffStatusText(__v)', l);
-  assert.equal(status(onPage(bracket)), 'My team plays Cubs in the final, Week 4');
+  assert.equal(status(onPage(bracket)), 'My team plays Cubs in the Fantasy Bowl, Week 4');
   const as = (id) => onPage(bracket, { standings: standings.map((s) => ({ ...s, isMe: s.franchiseId === id })) });
-  assert.equal(status(as('0004')), 'My team went out in Week 3');
+  assert.equal(status(as('0004')), 'My team lost in the Fantasy Bowl semifinals');
   assert.equal(status(onPage(bracket, { standings: standings.map((s) => ({ ...s, isMe: false })) })), null);
   assert.match(status(onPage(projected)), /^My team is the 1 seed today, /);
 
-  // The summary card's few words, championship race only.
+  // The summary card's few words.
   const short = (l) => { const x = run('playoffShortStatus(__v)', l); return x && `${x.state}: ${x.text}`; };
-  assert.equal(short(onPage(bracket)), 'in: Final vs Cubs');
-  assert.equal(short(as('0004')), 'out: Lost in semifinals');
+  assert.equal(short(onPage(bracket)), 'in: Fantasy Bowl vs Cubs');
+  assert.equal(short(as('0004')), 'out: Lost in Fantasy Bowl semifinals');
   assert.equal(short(as('0009')), null, 'no team of mine in the league');
   assert.match(short(onPage(projected)), /^in: 1 seed, /);
   const won = structuredClone(bracket);
   won.brackets[0].rounds[1].games[0].won = 'a';
-  assert.equal(short(onPage(won)), 'won: Champion');
-  assert.equal(short(onPage(won, { standings: as('0003').standings })), 'out: Lost in final');
+  assert.equal(short(onPage(won)), 'won: Won Fantasy Bowl');
+  assert.equal(short(onPage(won, { standings: as('0003').standings })), 'out: Lost Fantasy Bowl');
   const missed = structuredClone(bracket);
   missed.brackets[0].rounds[0].games[0].b.id = '0008';
-  assert.equal(short(onPage(missed, { standings: as('0004').standings })), 'out: Missed playoffs');
+  assert.equal(short(onPage(missed, { standings: as('0004').standings })), 'out: Missed the playoffs');
   assert.equal(short(onPage({ ...projected, teams: [{ id: '0001', seed: 6, odds: 41 }] })), 'out: 2 back, 41%');
   const card = run('renderPlayoffSummaryCard(__v)', [onPage(bracket), as('0004'), onPage(null)]);
-  assert.equal(texts(card, 'team')[0], '1 still alive \u00b7 1 out');
+  assert.equal(texts(card, 'team')[0], 'Playing for Fantasy Bowl (1)');
   assert.equal(texts(card, 'playoff-summary-row').length, 2);
   assert.equal(run('renderPlayoffSummaryCard(__v)', [onPage({ ...projected, teams: [] })]), null, 'nothing before week 1');
+
+  // The 3rd Place Game and the Toilet Bowl, by whoever plays in them.
+  const g = (n, a, b, won = null) => ({ n, a, b, won });
+  const third = (game) => { const b = structuredClone(bracket); b.brackets.push({ id: '2', name: 'Some Consolation', rounds: [{ week: 4, games: [game] }] }); return b; };
+  const thirdGame = (won) => g('1', { id: '0002', from: { lose: '2', bracket: '1' } }, { id: '0004', from: { lose: '1', bracket: '1' } }, won);
+  const dogs = as('0004').standings;
+  assert.equal(short(onPage(third(thirdGame()), { standings: dogs })), 'in: 3rd Place Game vs Bears');
+  assert.equal(status(onPage(third(thirdGame()), { standings: dogs })), 'My team plays Bears in the 3rd Place Game, Week 4');
+  assert.equal(short(onPage(third(thirdGame('b')), { standings: dogs })), 'won: Won 3rd Place Game');
+  assert.equal(status(onPage(third(thirdGame('a')), { standings: dogs })), 'My team lost the 3rd Place Game');
+  const early = structuredClone(bracket);
+  early.brackets[0].rounds.unshift({ week: 2, games: [g('0', { id: '0005' }, { id: '0006' }, 'a')] });
+  assert.equal(status(onPage(early, { standings: [{ franchiseId: '0006', teamName: 'Me', isMe: true }] })), 'My team lost in round 1 of the Fantasy Bowl');
+  const names = (p) => run('playoffBracketsShown(__v)', p).map((b) => b.name);
+  // ESPN gives no feeder games and lists it beside other pairings.
+  const espn = structuredClone(bracket);
+  espn.brackets.push({ id: 'winners_consolation_ladder', name: 'Winners\u2019 Consolation', rounds: [{ week: 4, games: [g('8', { id: '0002' }, { id: '0004' }), g('9', { id: '0005' }, { id: '0006' })] }] });
+  espn.brackets.push({ id: 'losers_consolation_ladder', name: 'Consolation Ladder', rounds: [
+    { week: 3, games: [g('10', { id: '0007' }, { id: '0008' }, 'a'), g('11', { id: '0009' }, { id: '0010' }, 'a')] },
+    { week: 4, games: [g('12', { id: '0007' }, { id: '0009' }), g('13', { id: '0008' }, { id: '0010' })] }] });
+  assert.deepEqual([...names(espn)], ['Fantasy Bowl', '3rd Place Game', 'Toilet Bowl', 'Winners\u2019 Consolation']);
+  const inEspn = (id) => short(onPage(espn, { standings: [...standings.map((s) => ({ ...s, isMe: false })), { franchiseId: id, teamName: 'Me', isMe: true }] }));
+  assert.equal(inEspn('0007'), 'toilet: Toilet Bowl in Week 4');
+  assert.equal(inEspn('0008'), 'out: Lost in Toilet Bowl', 'off the winning line of a ladder');
+  const toilet = structuredClone(bracket);
+  toilet.brackets.push(
+    { id: '4', name: 'Toilet Bowl Consolation', rounds: [{ week: 4, games: [g('1', { id: '0005', from: { lose: '1', bracket: '3' } }, { from: { lose: '2', bracket: '3' } })] }] },
+    { id: '3', name: 'Toilet Bowl', rounds: [{ week: 3, games: [g('1', { id: '0005' }, { id: '0006' }, 'b'), g('2', { id: '0007' }, { id: '0008' }, 'a')] }, { week: 4, games: [g('3', { id: '0006' }, { id: '0007' })] }] });
+  assert.deepEqual([...names(toilet)], ['Fantasy Bowl', 'Toilet Bowl', 'Toilet Bowl 3rd Place Game']);
 
   const odds = (t) => run('playoffOddsText(__v)', t);
   assert.equal(odds({ odds: 100 }), '>99%', 'a simulated 100% is not a clinch');
