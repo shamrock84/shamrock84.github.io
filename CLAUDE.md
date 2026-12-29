@@ -70,6 +70,7 @@ The invariants live in `.claude/rules/`, one file per subsystem. Claude Code loa
 | Provider quirks, XML shapes, rate limits | `scripts/lib/providers.mjs` |
 | Rankings, projections, power, sleepers | `scripts/lib/fantasypros.mjs` |
 | Brackets, placements | `scripts/lib/history.mjs` (and `scripts/probe-league-history.mjs`) |
+| Playoff seeding, odds, current brackets | `scripts/lib/playoffs.mjs` |
 | Orchestration, budgets, backfills, seasons | `scripts/fetch-rosters.mjs` |
 | Config schema / validation | `config/leagues.json` `_readme` / `api/save-leagues.js` |
 | What a provider actually returns | the matching `scripts/probe-*.mjs` header |
@@ -78,7 +79,7 @@ The invariants live in `.claude/rules/`, one file per subsystem. Claude Code loa
 
 ## Verifying changes
 
-**`myfantasyleague.com` and `api.sleeper.app` are unreachable from a cloud sandbox** (`api.github.com` works), so verify against real providers by dispatching a workflow (`sync-fantasy-rosters.yml`, `test-login-endpoint.yml`, a probe).
+**`myfantasyleague.com` and `api.sleeper.app` are unreachable from a cloud sandbox** (`api.github.com` works), so verify against real providers by dispatching a workflow (`test-login-endpoint.yml`, a probe). **Never dispatch `sync-fantasy-rosters.yml` from a branch: it pushes that branch to `main`.** Use `probe-league-history.yml` with `probe=sync-dry-run`.
 
 ```bash
 node --check scripts/fetch-rosters.mjs
