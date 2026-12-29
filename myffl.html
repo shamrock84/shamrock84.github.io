@@ -9122,11 +9122,72 @@
 			return { state: 'out', text: `Lost in ${lost.name}${lost.round ? ` ${lost.round.toLowerCase()}` : ''}` };
 		}
 
-		// Every league's line on one card, first on the tab. It ignores the
+		// Where my team finishes, or looks like finishing, as a place (1 is
+		// best; the middle of the range while it is open). Only for ordering
+		// the summary card, never shown.
+		//
+		// In season: my seed, blended by the odds with the nearest place on the
+		// other side of the cut. In the playoffs: the places a team knocked out
+		// in that round shares, the Toilet Bowl's starting right below the
+		// playoff field (as scripts/lib/history.mjs ranks a season), then each
+		// placement game after it takes the better or worse half.
+		function playoffFinish(league) {
+			const p = league.playoffs;
+			const me = (league.standings || []).find((r) => r.isMe);
+			if (!p || !me) return null;
+			if (p.phase === 'projected') {
+				const t = p.teams.find((x) => x.id === me.franchiseId);
+				if (!t) return null;
+				const odds = t.clinch ? (t.clinch === 'in' ? 1 : 0) : t.odds == null ? (t.seed <= p.spots ? 1 : 0) : t.odds / 100;
+				return odds * Math.min(t.seed, p.spots) + (1 - odds) * Math.max(t.seed, p.spots + 1);
+			}
+			const shown = playoffBracketsShown(p);
+			const mine = (b) => b.rounds.flatMap((round, i) => round.games.map((g, j) => ({ g, i, j, week: round.week })))
+				.filter(({ g }) => g.a.id === me.franchiseId || g.b.id === me.franchiseId)
+				.map((x) => ({ ...x, won: !!x.g.won && x.g[x.g.won].id === me.franchiseId }));
+			const half = ([lo, hi], won) => {
+				const mid = Math.floor((lo + hi) / 2);
+				return lo === hi ? [lo, hi] : won ? [lo, mid] : [mid + 1, hi];
+			};
+			const home = shown.find((b) => (b.kind === 'bowl' || b.kind === 'toilet') && mine(b).length);
+			let range = [p.spots + 1, Math.max(p.spots + 1, league.standings.length)];
+			let since = 0;
+			if (home) {
+				const base = home.kind === 'toilet' ? p.spots : 0;
+				const end = home.rounds.length - 1;
+				const games = mine(home);
+				const last = games[games.length - 1];
+				if (home.rounds[end].games.length > 1) {
+					// An ESPN ladder: its last week's pairings are for places in order.
+					range = [base + 1, base + home.rounds[0].games.length * 2];
+					for (const x of games) {
+						if (x.i === end) range = [base + x.j * 2 + 1, base + x.j * 2 + 2];
+						if (x.g.won) range = half(range, x.won);
+					}
+				} else {
+					// Every game knocks one team out, so the teams left before a
+					// round are one more than the games still to come.
+					const left = (i) => 1 + home.rounds.slice(i).reduce((n, round) => n + round.games.length, 0);
+					if (!last.g.won) range = [base + 1, base + left(last.i)];
+					else if (last.won) range = [base + 1, base + left(last.i + 1)];
+					else range = [base + left(last.i + 1) + 1, base + left(last.i)];
+				}
+				since = last.week;
+			}
+			const after = shown.filter((b) => b !== home).flatMap(mine).filter((x) => x.week > since && x.g.won).sort((x, y) => x.week - y.week);
+			for (const x of after) range = half(range, x.won);
+			return (range[0] + range[1]) / 2;
+		}
+
+		// Every league's line on one card, first on the tab, best finish first;
+		// the same place in a bigger league counts as the better one. It ignores the
 		// type pills on purpose (no data-league-type): it is the overview.
 		// Null when no league has anything to say, as before Week 1.
 		function renderPlayoffSummaryCard(leagues) {
-			const rows = leagues.filter(hasPlayoffsCard).map((league) => ({ league, status: playoffShortStatus(league) })).filter((r) => r.status);
+			const rows = leagues.filter(hasPlayoffsCard)
+				.map((league) => ({ league, status: playoffShortStatus(league), finish: playoffFinish(league) }))
+				.filter((r) => r.status)
+				.sort((x, y) => x.finish - y.finish || y.league.standings.length - x.league.standings.length);
 			if (rows.length === 0) return null;
 			const card = el('div', { class: 'card playoff-summary-card', 'data-view': 'playoffs', 'data-league-type': '' });
 			const heading = el('h2', { class: 'card-heading', text: 'My Playoffs' });

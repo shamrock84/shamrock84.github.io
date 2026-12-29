@@ -288,6 +288,26 @@ const onPage = (playoffs, more = {}) => ({ id: '1', name: 'L', season: '2026', t
     { id: '3', name: 'Toilet Bowl', rounds: [{ week: 3, games: [g('1', { id: '0005' }, { id: '0006' }, 'b'), g('2', { id: '0007' }, { id: '0008' }, 'a')] }, { week: 4, games: [g('3', { id: '0006' }, { id: '0007' })] }] });
   assert.deepEqual([...names(toilet)], ['Fantasy Bowl', 'Toilet Bowl', 'Toilet Bowl 3rd Place Game']);
 
+  // Best finish first.
+  const finish = (l) => run('playoffFinish(__v)', l);
+  assert.equal(finish(onPage(bracket)), 1.5, 'in the Fantasy Bowl');
+  assert.equal(finish(onPage(won)), 1);
+  assert.equal(finish(onPage(won, { standings: as('0003').standings })), 2);
+  assert.equal(finish(as('0004')), 3.5, 'lost a semifinal');
+  assert.equal(finish(onPage(third(thirdGame('b')), { standings: dogs })), 3);
+  assert.equal(finish(onPage(third(thirdGame('a')), { standings: dogs })), 4);
+  const meIs = (p, id) => finish(onPage(p, { standings: [{ franchiseId: id, teamName: 'Me', isMe: true }] }));
+  assert.equal(meIs(toilet, '0006'), 5.5, 'the Toilet Bowl starts below the playoff field');
+  assert.equal(meIs(toilet, '0005'), 7.5);
+  assert.equal(meIs(espn, '0007'), 5.5, 'top of an ESPN ladder');
+  assert.equal(meIs(espn, '0008'), 7.5);
+  const seeded = (seed, odds, more) => finish(onPage({ ...projected, teams: [{ id: '0001', seed, odds, ...more }] }));
+  assert.ok(seeded(1, 99) < seeded(3, 98) && seeded(3, 98) < seeded(5, 60) && seeded(5, 60) < seeded(5, 20));
+  assert.equal(seeded(6, 0, { clinch: 'out' }), 6);
+  const order = run('renderPlayoffSummaryCard(__v)', [as('0004'), onPage(won, { standings: as('0003').standings }), onPage(bracket)]);
+  assert.deepEqual(flat(order).filter((n) => /^playoff-summary-(in|won|toilet|out)$/.test(n.className)).map((n) => n.textContent),
+    ['Fantasy Bowl vs Cubs', 'Lost Fantasy Bowl', 'Lost in Fantasy Bowl semifinals']);
+
   const odds = (t) => run('playoffOddsText(__v)', t);
   assert.equal(odds({ odds: 100 }), '>99%', 'a simulated 100% is not a clinch');
   assert.equal(odds({ odds: 0 }), '<1%');
