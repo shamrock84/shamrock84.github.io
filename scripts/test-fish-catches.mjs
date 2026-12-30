@@ -36,6 +36,11 @@ const trip = (o = {}) => ({
 });
 const fish = (id, o = {}) => ({ id: `c00000000${id}`, name: 'Gary', day: 0, kept: false, at: 1000 + id, ...o });
 
+await check('a trip past the saved limits is not shown them as current', () => {
+  const on = (date) => Logic.limitsCover(trip({ date }), '2027-04-14'); // a two-day trip
+  assert.deepEqual([on('2027-01-15'), on('2027-04-13'), on('2027-04-14'), on('2028-01-15')], [true, true, false, false]);
+});
+
 // ---- Rules -----------------------------------------------------------------------
 await check('fish are accepted only around a dated trip', () => {
   const at = (d) => Date.parse(`${d}T18:00:00Z`);
@@ -52,12 +57,12 @@ await check('one bad fish is refused alone; names are stored as the trip spells 
 });
 
 // ---- The page's counting ---------------------------------------------------------
-await check('My Catch finds the trip a week either side, and today\'s day', () => {
+await check('My Catch finds the trip 2 days either side, and today\'s day', () => {
   const t = trip();
-  assert.equal(Logic.catchTrip([trip({ id: 'x', date: null }), t], '2026-12-24').id, 't1');
-  assert.equal(Logic.catchTrip([t], '2026-12-19'), null);
-  assert.equal(Logic.catchTrip([t], '2027-01-04').id, 't1');
-  assert.equal(Logic.catchTrip([t], '2027-01-05'), null);
+  assert.equal(Logic.catchTrip([trip({ id: 'x', date: null }), t], '2026-12-25').id, 't1');
+  assert.equal(Logic.catchTrip([t], '2026-12-24'), null);
+  assert.equal(Logic.catchTrip([t], '2026-12-30').id, 't1');
+  assert.equal(Logic.catchTrip([t], '2026-12-31'), null);
   assert.equal(Logic.dayIndex(t, '2026-12-26'), -1);
   assert.equal(Logic.dayIndex(t, '2026-12-28'), 1);
 });
@@ -197,6 +202,7 @@ await check('fish-sw.js stays inside /fish and only answers for the page\'s own 
   assert.ok(html.includes("register('/fish-sw.js', { scope: '/fish' })"));
   const files = fs.readFileSync(new URL('../fish-sw.js', import.meta.url), 'utf8').match(/const FILES = \[PAGE, (.*?)\]/)[1].match(/'([^']+)'/g).map((f) => f.slice(1, -1));
   for (const f of files) assert.ok(fs.existsSync(new URL(`..${f}`, import.meta.url)), f); // a missing one fails the whole install
+  assert.ok(files.includes(html.match(/FISH_ID_IMG = '([^']+)'/)[1]), 'the walleye or sauger picture opens offline');
 });
 
 if (failures) { console.log(`\n${failures} failed`); process.exit(1); }

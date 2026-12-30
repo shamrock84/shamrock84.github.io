@@ -313,6 +313,13 @@
 		.catch-undo { margin: 0.6rem 0; min-height: 2.6rem; width: 100%; touch-action: manipulation; }
 		.catch-warn { margin: 0 0 0.6rem; padding: 0.4rem 0.6rem; border-radius: 6px; background: var(--gold-chip-bg); color: var(--gold-chip-text); font-size: 0.85rem; }
 		.catch-error { margin: 0.6rem 0 0; color: var(--ir-text); font-size: 0.85rem; }
+		.catch-limits { margin-top: 0.9rem; padding-top: 0.7rem; border-top: 1px solid var(--border); font-size: 0.88rem; }
+		/* A finger-sized target: it is opened on the ice. */
+		.catch-id { display: block; padding: 0.6rem 0; font: inherit; font-size: 0.88rem; font-weight: 600; text-decoration: underline; touch-action: manipulation; }
+		.photo-viewer.fish-id { padding: 0.4rem; }
+		.fish-id img { background: #fff; border-radius: 8px; }
+		.catch-limits a { color: var(--accent); }
+		.catch-limits ul { margin: 0.35rem 0 0; padding-left: 1.1rem; display: flex; flex-direction: column; gap: 0.2rem; }
 		.species-check { margin-top: 0.4rem; font-size: 0.8rem; color: var(--muted); }
 		.species-check.off { color: var(--ir-text); }
 		/* Trips editor */
@@ -425,8 +432,8 @@
 		// the answer never came back) counts once.
 		const FishLogic = (() => {
 			const DAY_MS = 86400000;
-			const SHOW_BEFORE_DAYS = 7; // time to set phones up while there is a signal
-			const SHOW_AFTER_DAYS = 7;
+			const SHOW_BEFORE_DAYS = 2; // time to set phones up while there is a signal
+			const SHOW_AFTER_DAYS = 2; // for late entries; unsent fish still go out after it
 			const utc = (ymd) => Date.parse(`${ymd}T00:00:00Z`);
 			const key = (name) => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
@@ -487,7 +494,10 @@
 				const done = new Set(sent.map(opKey).filter((k) => !refused.has(k)));
 				return pending.filter((e) => !done.has(opKey(e)));
 			}
-			return { key, dayIndex, catchTrip, joined, liveCell, mergeCell, mergeLive, isFinal, speciesCheck, settle };
+			// The limits on My Catch come from one year's DNR booklet; a trip whose last
+			// day is past its season must not be shown them as current.
+			const limitsCover = (t, through) => utc(t.date) + (t.days.length - 1) * DAY_MS <= utc(through);
+			return { limitsCover, key, dayIndex, catchTrip, joined, liveCell, mergeCell, mergeLive, isFinal, speciesCheck, settle };
 		})();
 	</script>
 	<script>
@@ -1550,8 +1560,8 @@
 		}
 
 		// ---- My Catch ----------------------------------------------------------
-		// Each fisherman logs their own fish, one tap a fish, from a week before the
-		// trip's first day (setting up) to a week after its last (late entries). First
+		// Each fisherman logs their own fish, one tap a fish, from 2 days before the
+		// trip's first day (setting up) to 2 days after its last (late entries). First
 		// fish, biggest fish and species stay in the Trips card, behind the login.
 		//
 		// Built for no signal: a tap goes into a queue in localStorage and shows at
@@ -1698,13 +1708,65 @@
 			tripCards().forEach((c) => view.appendChild(c));
 		}
 
+		// Minnesota's walleye and sauger rules for Lake of the Woods, Four Mile Bay and the
+		// Rainy River: pages 67-69 of the DNR's 2026 booklet (LIMITS_URL always serves the
+		// newest one). Each spring, check the new booklet, then update the list and
+		// LIMITS_THROUGH together; past that date the card only links to the booklet.
+		const LIMITS_URL = 'https://files.dnr.state.mn.us/rlp/regulations/fishing/fishing_regs.pdf';
+		const LIMITS_THROUGH = '2027-04-14';
+		const LIMITS = [
+			['6 walleye and sauger combined', ', no more than 4 of them walleye. Per person, per day, and the most you can have at once, freezer included.'],
+			['Walleye 19½ to 28 inches', ' go back right away.'],
+			['Walleye over 28 inches', ': keep only 1.'],
+			['Sauger', ': any size. Filleted, they count as walleye; keep the head and tail on.'],
+			['March 1 to April 14', ': catch and release only on Four Mile Bay and the Rainy River.'],
+		];
+		// The DNR booklet's drawing (page 84), its artists' credits left in. The file is
+		// in fish-sw.js's FILES, so it also opens with no signal.
+		const FISH_ID_IMG = '/images/walleye-vs-sauger.png';
+		function openFishId(opener) {
+			const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); opener.focus(); };
+			const onKey = (e) => {
+				if (e.key === 'Escape') close();
+				else if (e.key === 'Tab') e.preventDefault(); // the close button is the only stop
+			};
+			const closeBtn = el('button', { type: 'button', class: 'photo-viewer-close', 'aria-label': 'Close', text: '×' });
+			const caption = el('div', { class: 'photo-viewer-caption', text: 'Minnesota DNR, 2026 fishing regulations, page 84' });
+			const img = el('img', { src: FISH_ID_IMG, alt: 'Walleye: no spots on the front dorsal fin, a dark area at its base, and a white spot on the bottom of the tail. Sauger: spots on the front dorsal fin and no dark area at its base.' });
+			const overlay = el('div', { class: 'photo-viewer fish-id', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Walleye or sauger?' }, [closeBtn, img, caption]);
+			overlay.addEventListener('click', close);
+			document.addEventListener('keydown', onKey);
+			document.body.appendChild(overlay);
+			closeBtn.focus();
+		}
+		function buildLimits() {
+			const box = el('div', { class: 'catch-limits' });
+			let shown = null;
+			return { box, update(t) {
+				const covered = FishLogic.limitsCover(t, LIMITS_THROUGH);
+				if (covered === shown) return;
+				shown = covered;
+				box.textContent = '';
+				box.appendChild(el('b', { text: 'Limits: Lake of the Woods, Minnesota side' }));
+				if (covered) box.appendChild(el('ul', {}, LIMITS.map(([b, rest]) => el('li', {}, [el('b', { text: b }), document.createTextNode(rest)]))));
+				const idBtn = el('button', { type: 'button', class: 'login-toggle catch-id', 'aria-haspopup': 'dialog', text: 'Walleye or sauger? See the difference' });
+				idBtn.addEventListener('click', () => openFishId(idBtn));
+				box.appendChild(idBtn);
+				box.appendChild(el('div', { class: 'fish-note' }, [
+					document.createTextNode(covered ? 'Good through April 14, 2027. ' : 'The limits saved here ended April 14, 2027. Check the current ones: '),
+					el('a', { href: LIMITS_URL, target: '_blank', rel: 'noopener', text: 'DNR fishing regulations' }),
+				]));
+			} };
+		}
+
 		function buildCatchCard() {
 			catchUi = null;
 			fishDrawn = JSON.stringify(shownTrips());
 			if (!FishLogic.catchTrip(trips, localToday())) return null;
 			const head = el('h2', { class: 'card-heading', text: 'My Catch' });
 			const body = el('div');
-			const card = el('div', { class: 'card' }, [head, body]);
+			const limits = buildLimits();
+			const card = el('div', { class: 'card' }, [head, body, limits.box]);
 			makeCollapsible(card, head, 'myCatch');
 			let shown = null; // { mode, tripId, update }
 			const current = () => FishLogic.catchTrip(trips, localToday());
@@ -1717,6 +1779,7 @@
 			function update() {
 				const t = current();
 				if (!t) return;
+				limits.update(t);
 				const mode = me() && canLogAs(me()) ? 'log' : 'setup';
 				const shape = `${mode}:${t.id}:${t.days.length}:${t.anglers.map((a) => a.name).join('|')}`;
 				if (!shown || shown.shape !== shape) {
@@ -1860,10 +1923,12 @@
 				undo.disabled = !last || final;
 				undo.textContent = last ? `Undo last: ${last.kept ? 'kept' : 'threw back'}, ${clockText(last.at)}` : 'Nothing to undo';
 
-				const rows = tripTotals(shown).anglers.map((a) => ({ ...a, day: a.days[j] })).sort((a, b) => (b.day.caught ?? 0) - (a.day.caught ?? 0) || (b.caught ?? 0) - (a.caught ?? 0));
+				const tot = tripTotals(shown);
+				const rows = tot.anglers.map((a) => ({ ...a, day: a.days[j] })).sort((a, b) => (b.day.caught ?? 0) - (a.day.caught ?? 0) || (b.caught ?? 0) - (a.caught ?? 0));
 				board.replaceChildren(
 					el('thead', {}, [el('tr', {}, ['Leaderboard', `Day ${j + 1}`, 'Kept', 'Trip', 'Kept'].map((text) => el('th', { text })))]),
 					el('tbody', {}, rows.map((a) => el('tr', {}, [el('td', { text: a.name }), el('td', { class: 'fish-total', text: fmt(a.day.caught) }), el('td', { text: fmt(a.day.kept) }), el('td', { class: 'fish-total', text: fmt(a.caught) }), el('td', { text: fmt(a.kept) })]))),
+					el('tfoot', {}, [el('tr', {}, ['Total', fmt(tot.days[j].caught), fmt(tot.days[j].kept), fmt(tot.caught), fmt(tot.kept)].map((text) => el('td', { text })))]),
 				);
 
 				const waiting = readQueue().length;

@@ -5,6 +5,8 @@
 //    and nobody notices, because the page's own h1 stays);
 //  - a page's own logo differing from the SITES entry, so the neighbour's
 //    thumbnail on the other pages shows a different image than the page itself;
+//  - a shell that stops telling its frame it is a Home Screen app, which would
+//    bring the switcher back there;
 //  - every site's page loading the script, since the slide transition needs
 //    both the page being left and the one entered to carry its CSS rule.
 // There is no DOM: the script is evaluated in a vm (it returns early without
@@ -21,7 +23,7 @@ const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const source = fs.readFileSync(path.join(root, 'site-switcher.js'), 'utf8');
 const context = vm.createContext({ console });
 vm.runInContext(source, context);
-const { SITES, neighbours, badgeFor } = context.SiteSwitcher;
+const { SITES, neighbours, badgeFor, webApp } = context.SiteSwitcher;
 
 // The cycle.
 const keys = [...SITES].map((s) => s.key);
@@ -79,6 +81,39 @@ assert.deepEqual(Object.keys(BADGE_TASK_KEYS).sort(), [...keys].sort());
 assert.equal(new Set(Object.values(BADGE_TASK_KEYS)).size, keys.length);
 for (const [key, file] of Object.entries(pages)) {
 	assert.ok(fs.readFileSync(path.join(root, file), 'utf8').includes('window.SiteSwitcher.report({'), `${key} reports its count`);
+}
+
+// Home Screen web app: the switcher is hidden there, and only there.
+const win = ({ mode = false, ios, framed = false, search = '' } = {}) => {
+	const w = { matchMedia: () => ({ matches: mode }), navigator: { standalone: ios }, location: { search } };
+	w.self = w;
+	w.top = framed ? {} : w;
+	return w;
+};
+assert.equal(webApp(win()), false, 'a browser tab');
+assert.equal(webApp(win({ ios: false, framed: true })), false, 'a shell in a browser tab');
+assert.equal(webApp(win({ mode: true })), true, 'display-mode standalone');
+assert.equal(webApp(win({ ios: true })), true, 'the iOS flag');
+assert.equal(webApp(win({ framed: true, search: '?webapp=1' })), true, 'the shell says so');
+assert.equal(webApp(win({ framed: true, search: '?a=b&webapp=1' })), true);
+assert.equal(webApp(win({ framed: true, search: '?webapp=10' })), false);
+assert.equal(webApp(win({ search: '?webapp=1' })), false, 'a copied link in a tab keeps the switcher');
+
+// Every shell passes the marker as an app, and only then.
+for (const [key, page] of Object.entries(pages)) {
+	const html = fs.readFileSync(path.join(root, `shells/${key}.html`), 'utf8');
+	const script = html.slice(html.lastIndexOf('<script>') + 8, html.lastIndexOf('</script>'));
+	const src = (opts, search) => {
+		const frame = {};
+		const w = { ...win(opts), addEventListener() {} };
+		vm.runInContext(script, vm.createContext({ window: w, document: { getElementById: () => frame }, location: { search, hash: '#tab' } }));
+		return frame.src;
+	};
+	const at = `https://melbostads.com/${page}`;
+	assert.equal(src({}, ''), `${at}#tab`, `shells/${key}.html in a browser tab`);
+	assert.equal(src({}, '?a=b'), `${at}?a=b#tab`);
+	assert.equal(src({ ios: true }, ''), `${at}?webapp=1#tab`, `shells/${key}.html as an iOS app`);
+	assert.equal(src({ mode: true }, '?a=b'), `${at}?a=b&webapp=1#tab`, `shells/${key}.html as an app, keeping the query`);
 }
 
 console.log('site switcher ok');

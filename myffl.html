@@ -3066,6 +3066,220 @@
 		.league-standings-division .roster-group-chevron {
 			margin-right: 0.3rem;
 		}
+		/* Playoffs tab (renderPlayoffsCard): rounds side by side, stacked on a
+		   phone rather than scrolled sideways. */
+		.playoff-summary-card {
+			grid-column: 1 / -1;
+		}
+		.playoff-summary-list {
+			display: grid;
+			grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+			column-gap: 2rem;
+			margin-top: 0.4rem;
+		}
+		.playoff-summary-row {
+			display: flex;
+			justify-content: space-between;
+			gap: 0.75rem;
+			padding: 0.3rem 0;
+			border-bottom: 1px solid var(--border);
+			font-size: 0.9rem;
+		}
+		.playoff-summary-row span:last-child {
+			text-align: right;
+		}
+		.playoff-summary-in {
+			color: var(--accent);
+			font-weight: 700;
+		}
+		.playoff-summary-won {
+			color: var(--gold-chip-text);
+			font-weight: 700;
+		}
+		.playoff-summary-toilet {
+			font-weight: 700;
+		}
+		.playoff-summary-out {
+			color: var(--muted);
+		}
+		.playoff-status {
+			font-weight: 700;
+			margin-top: 0.4rem;
+		}
+		.playoff-note {
+			color: var(--muted);
+			font-size: 0.8rem;
+			margin: 0.35rem 0 0.6rem;
+		}
+		.playoff-champion {
+			margin-top: 0.4rem;
+			color: var(--gold-chip-text);
+			font-weight: 700;
+		}
+		.playoff-bracket-name {
+			margin: 0.6rem 0 0.4rem;
+			font-weight: 700;
+			font-size: 0.85rem;
+		}
+		.playoff-rounds {
+			display: flex;
+			gap: 0.4rem;
+			margin-bottom: 0.6rem;
+		}
+		.playoff-round {
+			flex: 1 1 0;
+			min-width: 0;
+			display: flex;
+			flex-direction: column;
+			justify-content: space-around;
+			gap: 0.5rem;
+		}
+		/* A knockout bracket as a tree (playoffTree). A game is centred on the
+		   rows of the games that feed it, and each line runs from a game's
+		   middle to the edge it shares with its pair, so everything meets
+		   however tall a wrapped name makes a box. Rows carry no gap, which
+		   would break the lines; the games have margins instead. */
+		.playoff-bracket {
+			container-type: inline-size;
+			margin-bottom: 0.6rem;
+		}
+		.playoff-tree {
+			--playoff-gap: 0.9rem;
+			display: grid;
+		}
+		.playoff-tree .playoff-game {
+			align-self: center;
+			margin: 0.25rem 0;
+		}
+		.playoff-line {
+			position: relative;
+		}
+		.playoff-line::before {
+			content: '';
+			position: absolute;
+			left: 0;
+			right: calc(var(--playoff-gap) / 2);
+			border: 0 solid var(--muted);
+		}
+		.playoff-line-level::before {
+			right: 0;
+			top: 50%;
+			border-top-width: 1px;
+		}
+		.playoff-line-down::before {
+			top: 50%;
+			bottom: 0;
+			border-width: 1px 1px 0 0;
+		}
+		.playoff-line-up::before {
+			top: 0;
+			bottom: 50%;
+			border-width: 0 1px 1px 0;
+		}
+		.playoff-line-in::before {
+			left: calc(var(--playoff-gap) / 2 - 1px);
+			right: 0;
+			top: 50%;
+			border-top-width: 1px;
+		}
+		/* Three rounds or more in one card's width: the score goes under the
+		   name, which otherwise gets too little room to keep a word whole. */
+		@container (max-width: 560px) {
+			.playoff-tree-tight {
+				--playoff-gap: 0.7rem;
+			}
+			.playoff-tree-tight .playoff-side {
+				flex-wrap: wrap;
+				padding: 0.25rem;
+			}
+			.playoff-tree-tight .playoff-name {
+				flex-basis: calc(100% - 1rem);
+			}
+			.playoff-tree-tight .playoff-pts {
+				margin-left: 0.85rem;
+			}
+		}
+		.playoff-round-label {
+			color: var(--muted);
+			font-size: 0.7rem;
+			margin-bottom: auto;
+		}
+		.playoff-round .playoff-game:last-child {
+			margin-bottom: auto;
+		}
+		.playoff-game {
+			border: 1px solid var(--border);
+			border-radius: 8px;
+			overflow: hidden;
+			font-size: 0.72rem;
+		}
+		/* Names wrap rather than truncate: three rounds across a card leave a
+		   scored side about 60px of name, three letters and an ellipsis. */
+		.playoff-side {
+			display: flex;
+			gap: 0.2rem;
+			align-items: baseline;
+			padding: 0.3rem;
+			line-height: 1.2;
+		}
+		.playoff-side + .playoff-side {
+			border-top: 1px solid var(--border);
+		}
+		.playoff-seed {
+			color: var(--muted);
+			font-size: 0.7rem;
+			min-width: 0.65rem;
+		}
+		.playoff-name {
+			flex: 1;
+			min-width: 0;
+			overflow-wrap: anywhere;
+		}
+		.playoff-pts {
+			font-size: 0.68rem;
+			font-variant-numeric: tabular-nums;
+		}
+		.playoff-live {
+			font-style: italic;
+		}
+		.playoff-won {
+			font-weight: 700;
+		}
+		.playoff-lost,
+		.playoff-open {
+			color: var(--muted);
+		}
+		.playoff-me {
+			background: var(--chip-bg);
+			color: var(--accent);
+		}
+		.standings.playoff-table th:nth-child(2),
+		.standings.playoff-table td:nth-child(2) {
+			text-align: left;
+		}
+		.playoff-table tr.playoff-cut td {
+			border-bottom: 2px solid var(--accent);
+		}
+		.playoff-tag {
+			margin-left: 0.4rem;
+			color: var(--muted);
+			font-size: 0.7rem;
+		}
+		.playoff-in {
+			color: var(--gain-text);
+		}
+		.playoff-out {
+			color: var(--muted);
+		}
+		@media (max-width: 640px) {
+			.playoff-rounds {
+				flex-direction: column;
+			}
+			.playoff-round .playoff-game,
+			.playoff-round .playoff-pts {
+				font-size: 0.8rem;
+			}
+		}
 		.scoring-matchup-row {
 			display: flex;
 			justify-content: space-between;
@@ -4575,8 +4789,8 @@
 		// deterrent: a pending claim is private strategy the league's own site
 		// shows nobody else, so its data never touches the public snapshot at
 		// all — see renderWaiversCard.
-		const VIEW_LABELS = { rosters: 'Rosters', scoring: 'Scores', waivers: 'Waivers', standings: 'Standings', analytics: 'Analytics', nfl: 'NFL', history: 'History', admin: 'Admin' };
-		const VIEW_ORDER = ['rosters', 'scoring', 'waivers', 'standings', 'analytics', 'nfl', 'history', 'admin'];
+		const VIEW_LABELS = { rosters: 'Rosters', scoring: 'Scores', waivers: 'Waivers', standings: 'Standings', playoffs: 'Playoffs', analytics: 'Analytics', nfl: 'NFL', history: 'History', admin: 'Admin' };
+		const VIEW_ORDER = ['rosters', 'scoring', 'waivers', 'standings', 'playoffs', 'analytics', 'nfl', 'history', 'admin'];
 		// Per-league type — still what individual Rosters cards badge
 		// themselves with (a Salary Cap league's card says "Salary", not
 		// "Dynasty/Salary Cap"), just no longer what any sub-tab is named
@@ -8759,6 +8973,480 @@
 				wrap.appendChild(box);
 			}
 			return wrap;
+		}
+
+		// ---- Playoffs tab ---------------------------------------------------
+		//
+		// One card per head-to-head league, off `league.playoffs` (the shape is
+		// documented in scripts/lib/playoffs.mjs, which also holds the seeding
+		// rules and where the odds come from). Two phases: 'projected', the
+		// bracket if the season ended today plus each team's odds; and
+		// 'bracket', the league's own brackets once they are seeded. Ungated,
+		// like Standings: a league mate can see all of it on the league's site.
+		//
+		// Draft Only leagues have no playoffs and never get a card. A league the
+		// sync found no bracket for keeps a card saying so, rather than going
+		// missing from the tab unexplained.
+		function hasPlayoffsCard(league) {
+			return league.type !== 'draftonly' && league.playoffs !== undefined;
+		}
+
+		// Picks up whatever the last live poll scored, which only rebuilds the
+		// Scoring cards. Cheap, so it runs on every switch to the tab.
+		function rerenderPlayoffCards() {
+			const gridEl = document.getElementById('grid');
+			gridEl.querySelectorAll('.card[data-view="playoffs"]').forEach((c) => c.remove());
+			const summary = renderPlayoffSummaryCard(pageData.leagues);
+			if (summary) gridEl.appendChild(summary);
+			for (const league of pageData.leagues) {
+				if (hasPlayoffsCard(league)) gridEl.appendChild(renderPlayoffsCard(league));
+			}
+		}
+
+		// A seed only appears where a team enters an MFL bracket, so it is
+		// looked up across the whole league to show beside the name in every
+		// round. The first one found wins: the main bracket comes first.
+		function playoffSeeds(bracket) {
+			const seeds = new Map();
+			for (const round of bracket.rounds) {
+				for (const g of round.games) {
+					for (const s of [g.a, g.b]) if (s.id && s.seed != null && !seeds.has(s.id)) seeds.set(s.id, s.seed);
+				}
+			}
+			return seeds;
+		}
+
+		// "4/5 winner": who an undecided slot is waiting on, by seed when both
+		// are known, else TBD. Consolation games are fed from another bracket.
+		function playoffSlotLabel(playoffs, bracket, from) {
+			if (!from) return 'TBD';
+			const n = from.win ?? from.lose;
+			const source = from.bracket ? playoffs.brackets.find((b) => b.id === from.bracket) : bracket;
+			const game = source?.rounds.flatMap((r) => r.games).find((g) => g.n === n);
+			const seeds = source ? playoffSeeds(source) : new Map();
+			const pair = game ? [game.a, game.b].map((s) => s.seed ?? seeds.get(s.id)).filter((x) => x != null) : [];
+			const who = from.win ? 'winner' : 'loser';
+			return pair.length === 2 ? `${pair.join('/')} ${who}` : 'TBD';
+		}
+
+		// The brackets under the manager's own three names, whatever a league
+		// calls them: the Fantasy Bowl (the main bracket: "Championship",
+		// "Sole Survivor"), the 3rd Place Game (whoever lost the Fantasy Bowl
+		// semifinals, named "Fantasy Bowl Consolation" on some sites) and the
+		// Toilet Bowl, which for ESPN is its consolation ladder for teams that
+		// missed the playoffs. `kind` marks those three; anything else keeps
+		// its own name. The 3rd Place Game is found by who plays in it, never
+		// by name, and is lifted out when ESPN lists it among other games.
+		const PLAYOFF_KIND_ORDER = ['bowl', 'third', 'toilet'];
+		function playoffBracketsShown(playoffs) {
+			const [first, ...rest] = playoffs.brackets;
+			if (!first) return [];
+			// Whether both sides of a game are losers of a bracket's semifinals.
+			const forThird = (main, g) => {
+				const rounds = main.rounds;
+				if (rounds.length < 2 || rounds[rounds.length - 1].games.length !== 1) return false;
+				const semis = rounds[rounds.length - 2].games;
+				const lost = semis.filter((x) => x.won).map((x) => x[x.won === 'a' ? 'b' : 'a'].id);
+				return [g.a, g.b].every((x) => (x.from?.lose ? x.from.bracket === main.id && semis.some((q) => q.n === x.from.lose) : x.id && lost.includes(x.id)));
+			};
+			const bowl = { ...first, name: 'Fantasy Bowl', kind: 'bowl' };
+			const shown = [bowl];
+			const isToilet = (b) => b.id === 'losers_consolation_ladder' || (/toilet/i.test(b.name) && !/consolation/i.test(b.name));
+			const toilet = rest.find(isToilet);
+			for (const b of rest) {
+				if (b === toilet) { shown.push({ ...b, name: 'Toilet Bowl', kind: 'toilet' }); continue; }
+				const pick = (test) => b.rounds.map((r) => ({ week: r.week, games: r.games.filter(test) })).filter((r) => r.games.length);
+				const third = pick((g) => forThird(first, g));
+				const others = pick((g) => !forThird(first, g));
+				if (third.length) shown.push({ id: `${b.id}:third`, name: '3rd Place Game', kind: 'third', rounds: third });
+				if (!others.length) continue;
+				const toiletThird = toilet && others.every((r) => r.games.every((g) => forThird(toilet, g)));
+				shown.push({ ...b, name: toiletThird ? 'Toilet Bowl 3rd Place Game' : b.name, rounds: others });
+			}
+			const at = (b) => (b.kind ? PLAYOFF_KIND_ORDER.indexOf(b.kind) : 9);
+			return shown.sort((x, y) => at(x) - at(y));
+		}
+
+		// Counted from the end, since brackets of different sizes share a final.
+		// A consolation ladder has no final, only weeks.
+		function playoffRoundLabel(bracket, index) {
+			const rounds = bracket.rounds;
+			if (rounds[rounds.length - 1].games.length !== 1 || rounds.length === 1) return '';
+			const left = rounds.length - 1 - index;
+			if (left === 0) return bracket.kind ? bracket.name : 'Final';
+			if (left === 1 && rounds[index].games.length === 2) return 'Semifinals';
+			if (left === 2 && rounds[index].games.length === 4) return 'Quarterfinals';
+			return `Round ${index + 1}`;
+		}
+
+		// This week's running score for a game the sync hasn't got a result
+		// for, off the same scoring block the Scores tab shows. Null before
+		// anyone in the game has scored, and for a projected bracket, whose
+		// games aren't being played.
+		function playoffLiveScores(league, week, game) {
+			const scoring = league.scoring;
+			if (league.playoffs.phase !== 'bracket' || game.won || !scoring || Number(scoring.week) !== week || week <= league.playoffs.through) return null;
+			const of = (s) => scoring.teams?.find((t) => t.franchiseId === s.id);
+			const [a, b] = [of(game.a), of(game.b)];
+			if (!a || !b || (!Number(a.score) && !Number(b.score))) return null;
+			return { a: Number(a.score), b: Number(b.score) };
+		}
+
+		// Lays a knockout bracket out as a tree: each game with its round (its
+		// column) and the rows it spans, one row per game nothing feeds, plus
+		// the games that feed it. Read back from the final, so feeders sit next
+		// to each other whatever order the provider lists them in and no line
+		// crosses. A feeder is the game a side is waiting on, or (ESPN names
+		// none once a round is paired) the previous game its team won.
+		//
+		// The half holding the best seed is always the upper one, and so is
+		// that side of each game (`sides`), so the 1 seed runs along the top.
+		//
+		// Null when there is no tree to draw: one round, no single final (an
+		// ESPN ladder), or a game the final doesn't lead back to.
+		function playoffTree(bracket) {
+			const rounds = bracket.rounds;
+			const end = rounds.length - 1;
+			if (end < 1 || rounds[end].games.length !== 1) return null;
+			const seeds = playoffSeeds(bracket);
+			const feederOf = (side, col) => {
+				const own = side.from?.win && (!side.from.bracket || side.from.bracket === bracket.id);
+				for (let i = col - 1; i >= 0; i--) {
+					const game = rounds[i].games.find((g) => (own ? g.n === side.from.win : side.id && g.won && g[g.won].id === side.id));
+					if (game) return { game, col: i };
+				}
+				return null;
+			};
+			// The best seed that can come out of, or did enter, a side.
+			const best = (side, col) => {
+				const from = feederOf(side, col);
+				return from ? Math.min(best(from.game.a, from.col), best(from.game.b, from.col)) : (side.seed ?? seeds.get(side.id) ?? 99);
+			};
+			const nodes = [];
+			let row = 0;
+			const place = (game, col) => {
+				const first = row;
+				const sides = best(game.b, col) < best(game.a, col) ? ['b', 'a'] : ['a', 'b'];
+				const feeders = sides.map((key) => feederOf(game[key], col)).filter(Boolean).map((f) => place(f.game, f.col));
+				if (feeders.length === 0) row++;
+				const node = { game, col, first, last: row - 1, feeders, sides };
+				nodes.push(node);
+				return node;
+			};
+			place(rounds[end].games[0], end);
+			return nodes.length === rounds.reduce((n, r) => n + r.games.length, 0) ? { nodes, rows: row } : null;
+		}
+
+		function renderPlayoffBracket(league, bracket) {
+			const playoffs = league.playoffs;
+			const rows = new Map((league.standings || []).map((r) => [r.franchiseId, r]));
+			const seeds = playoffSeeds(bracket);
+			const labelEl = (round, i) => {
+				const label = playoffRoundLabel(bracket, i);
+				return el('div', { class: 'playoff-round-label', text: `${label ? `${label} \u00b7 ` : ''}Week\u00a0${round.week}` });
+			};
+			const gameEl = (round, game, sides = ['a', 'b']) => {
+				const live = playoffLiveScores(league, round.week, game);
+				const box = el('div', { class: 'playoff-game' });
+				for (const key of sides) {
+					const s = game[key];
+					const row = rows.get(s.id);
+					const state = game.won ? (game.won === key ? ' playoff-won' : ' playoff-lost') : '';
+					const line = el('div', { class: `playoff-side${state}${row?.isMe ? ' playoff-me' : ''}${s.id ? '' : ' playoff-open'}` });
+					const seed = s.seed ?? seeds.get(s.id);
+					line.appendChild(el('span', { class: 'playoff-seed', text: seed == null ? '' : String(seed) }));
+					const name = s.id ? (row ? row.teamName : s.id) : playoffSlotLabel(playoffs, bracket, s.from);
+					line.appendChild(el('span', { class: 'playoff-name', text: name, title: row ? teamNameWithOwner(row) : name }));
+					const pts = live ? live[key] : (game.won || round.week <= playoffs.through ? s.pts : null);
+					if (pts != null) line.appendChild(el('span', { class: `playoff-pts${live ? ' playoff-live' : ''}`, text: pts.toFixed(2), title: live ? 'Score so far' : '' }));
+					box.appendChild(line);
+				}
+				return box;
+			};
+
+			const tree = playoffTree(bracket);
+			if (!tree) {
+				const wrap = el('div', { class: 'playoff-rounds' });
+				bracket.rounds.forEach((round, i) => {
+					wrap.appendChild(el('div', { class: 'playoff-round' }, [labelEl(round, i), ...round.games.map((g) => gameEl(round, g))]));
+				});
+				return wrap;
+			}
+
+			// Rounds are the odd grid columns, the lines between them the even
+			// ones; grid row 1 is the labels.
+			const grid = el('div', { class: `playoff-tree${bracket.rounds.length > 2 ? ' playoff-tree-tight' : ''}` });
+			grid.style.gridTemplateColumns = bracket.rounds.map(() => 'minmax(0, 1fr)').join(' var(--playoff-gap) ');
+			const at = (node, col, from) => {
+				node.style.gridColumn = String(col);
+				node.style.gridRow = from ? `${from.first + 2} / ${from.last + 3}` : '1';
+				grid.appendChild(node);
+			};
+			bracket.rounds.forEach((round, i) => at(labelEl(round, i), i * 2 + 1));
+			for (const x of [...tree.nodes].sort((a, b) => a.col - b.col || a.first - b.first)) {
+				at(gameEl(bracket.rounds[x.col], x.game, x.sides), x.col * 2 + 1, x);
+				x.feeders.forEach((f, i) => {
+					const way = x.feeders.length === 1 ? 'level' : i === 0 ? 'down' : 'up';
+					// To the column before the next game's, past any round between.
+					at(el('div', { class: `playoff-line playoff-line-${way}` }), `${f.col * 2 + 2} / ${x.col * 2 + 1}`, f);
+				});
+				if (x.feeders.length > 1) at(el('div', { class: 'playoff-line playoff-line-in' }), x.col * 2, x);
+			}
+			return el('div', { class: 'playoff-bracket' }, [grid]);
+		}
+
+		// A simulated 100% or 0% isn't a clinch, just nothing seen in 2,000
+		// tries, so only a real one (`clinch`) is stated flatly.
+		function playoffOddsText(t) {
+			if (t.clinch) return t.clinch === 'in' ? 'In' : 'Out';
+			if (t.odds == null) return '\u2014';
+			if (t.odds >= 99.5) return '>99%';
+			if (t.odds < 0.5) return '<1%';
+			return `${Math.round(t.odds)}%`;
+		}
+
+		// Every bracket game a team is in, Fantasy Bowl first. `ladder` is an
+		// ESPN bracket nobody is knocked out of, where only the last week's
+		// first pairing is between the teams that kept winning (`top`).
+		function playoffGamesOf(playoffs, id) {
+			return playoffBracketsShown(playoffs).flatMap((b) => {
+				const end = b.rounds.length - 1;
+				return b.rounds.flatMap((r, ri) => r.games
+					.filter((g) => g.a.id === id || g.b.id === id)
+					.map((g) => ({
+						g, week: r.week, kind: b.kind, name: b.name, round: playoffRoundLabel(b, ri), last: ri === end,
+						ladder: b.rounds[end].games.length > 1, top: r.games[0] === g, won: g.won && g[g.won].id === id,
+					})));
+			});
+		}
+
+		// The summary card's few words for one league. `state` is how the line
+		// is coloured: 'in' (playing on, or in as of today), 'won', 'toilet'
+		// (the same two, for the Toilet Bowl) or 'out'. Once the playoffs start
+		// three things are worth a mention, best first: the Fantasy Bowl, the
+		// 3rd Place Game and the Toilet Bowl, as `kind`. Any other consolation
+		// game is only on the league's own card. Null with nothing to say yet.
+		function playoffShortStatus(league) {
+			const p = league.playoffs;
+			const me = (league.standings || []).find((r) => r.isMe);
+			if (!p || !me) return null;
+			if (p.phase === 'projected') {
+				const t = p.teams.find((x) => x.id === me.franchiseId);
+				if (!t) return null;
+				if (t.clinch === 'out') return { state: 'out', text: 'Out' };
+				if (t.clinch === 'in') return { state: 'in', text: `In, ${t.seed} seed` };
+				const state = t.seed <= p.spots ? 'in' : 'out';
+				const spot = state === 'in' ? `${t.seed} seed` : `${t.seed - p.spots} back`;
+				return { state, text: t.odds == null ? spot : `${spot}, ${playoffOddsText(t)}` };
+			}
+			const games = playoffGamesOf(p, me.franchiseId).filter((x) => x.kind);
+			// Off a ladder's winning line is as good as knocked out.
+			const beaten = (x) => x.ladder && games.some((y) => y.kind === x.kind && y.week < x.week && y.g.won && !y.won);
+			const next = games.find((x) => !x.g.won && !beaten(x) && !(x.ladder && x.last && !x.top));
+			if (next) {
+				const opp = next.g.a.id === me.franchiseId ? next.g.b : next.g.a;
+				const row = (league.standings || []).find((r) => r.franchiseId === opp.id);
+				const round = next.last || !next.round ? '' : ` ${next.round.toLowerCase().replace(/finals$/, 'final')}`;
+				return { state: next.kind === 'toilet' ? 'toilet' : 'in', kind: next.kind, text: `${next.name}${round} ${row ? `vs ${row.teamName}` : `in Week ${next.week}`}` };
+			}
+			const title = games.find((x) => x.last && x.won && !beaten(x) && (!x.ladder || x.top));
+			if (title) return { state: title.kind === 'toilet' ? 'toilet' : 'won', kind: title.kind, won: true, text: `Won ${title.name}` };
+			// The 3rd Place Game says more than the semifinal lost to get there.
+			const lost = games.find((x) => x.kind === 'third') || games.find((x) => x.g.won && !x.won);
+			if (!lost) return { state: 'out', text: 'Missed the playoffs' };
+			if (lost.last && !lost.ladder) return { state: 'out', text: `Lost ${lost.name}` };
+			return { state: 'out', text: `Lost in ${lost.name}${lost.round ? ` ${lost.round.toLowerCase()}` : ''}` };
+		}
+
+		// Where my team finishes, or looks like finishing, as a place (1 is
+		// best; the middle of the range while it is open). Only for ordering
+		// the summary card, never shown.
+		//
+		// In season: my seed, blended by the odds with the nearest place on the
+		// other side of the cut. In the playoffs: the places a team knocked out
+		// in that round shares, the Toilet Bowl's starting right below the
+		// playoff field (as scripts/lib/history.mjs ranks a season), then each
+		// placement game after it takes the better or worse half.
+		function playoffFinish(league) {
+			const p = league.playoffs;
+			const me = (league.standings || []).find((r) => r.isMe);
+			if (!p || !me) return null;
+			if (p.phase === 'projected') {
+				const t = p.teams.find((x) => x.id === me.franchiseId);
+				if (!t) return null;
+				const odds = t.clinch ? (t.clinch === 'in' ? 1 : 0) : t.odds == null ? (t.seed <= p.spots ? 1 : 0) : t.odds / 100;
+				return odds * Math.min(t.seed, p.spots) + (1 - odds) * Math.max(t.seed, p.spots + 1);
+			}
+			const shown = playoffBracketsShown(p);
+			const mine = (b) => b.rounds.flatMap((round, i) => round.games.map((g, j) => ({ g, i, j, week: round.week })))
+				.filter(({ g }) => g.a.id === me.franchiseId || g.b.id === me.franchiseId)
+				.map((x) => ({ ...x, won: !!x.g.won && x.g[x.g.won].id === me.franchiseId }));
+			const half = ([lo, hi], won) => {
+				const mid = Math.floor((lo + hi) / 2);
+				return lo === hi ? [lo, hi] : won ? [lo, mid] : [mid + 1, hi];
+			};
+			const home = shown.find((b) => (b.kind === 'bowl' || b.kind === 'toilet') && mine(b).length);
+			let range = [p.spots + 1, Math.max(p.spots + 1, league.standings.length)];
+			let since = 0;
+			if (home) {
+				const base = home.kind === 'toilet' ? p.spots : 0;
+				const end = home.rounds.length - 1;
+				const games = mine(home);
+				const last = games[games.length - 1];
+				if (home.rounds[end].games.length > 1) {
+					// An ESPN ladder: its last week's pairings are for places in order.
+					range = [base + 1, base + home.rounds[0].games.length * 2];
+					for (const x of games) {
+						if (x.i === end) range = [base + x.j * 2 + 1, base + x.j * 2 + 2];
+						if (x.g.won) range = half(range, x.won);
+					}
+				} else {
+					// Every game knocks one team out, so the teams left before a
+					// round are one more than the games still to come.
+					const left = (i) => 1 + home.rounds.slice(i).reduce((n, round) => n + round.games.length, 0);
+					if (!last.g.won) range = [base + 1, base + left(last.i)];
+					else if (last.won) range = [base + 1, base + left(last.i + 1)];
+					else range = [base + left(last.i + 1) + 1, base + left(last.i)];
+				}
+				since = last.week;
+			}
+			const after = shown.filter((b) => b !== home).flatMap(mine).filter((x) => x.week > since && x.g.won).sort((x, y) => x.week - y.week);
+			for (const x of after) range = half(range, x.won);
+			return (range[0] + range[1]) / 2;
+		}
+
+		// Every league's line on one card, first on the tab, best finish first;
+		// the same place in a bigger league counts as the better one. It ignores the
+		// type pills on purpose (no data-league-type): it is the overview.
+		// Null when no league has anything to say, as before Week 1.
+		function renderPlayoffSummaryCard(leagues) {
+			const rows = leagues.filter(hasPlayoffsCard)
+				.map((league) => ({ league, status: playoffShortStatus(league), finish: playoffFinish(league) }))
+				.filter((r) => r.status)
+				.sort((x, y) => x.finish - y.finish || y.league.standings.length - x.league.standings.length);
+			if (rows.length === 0) return null;
+			const card = el('div', { class: 'card playoff-summary-card', 'data-view': 'playoffs', 'data-league-type': '' });
+			const heading = el('h2', { class: 'card-heading', text: 'My Playoffs' });
+			card.appendChild(heading);
+			makeCollapsible(card, heading, 'playoffs-summary');
+			const count = (test) => rows.filter((r) => test(r.status)).length;
+			const tallyOf = (won) => [['bowl', 'Fantasy Bowl'], ['third', '3rd place'], ['toilet', 'Toilet Bowl']]
+				.map(([kind, name]) => [name, count((x) => x.kind === kind && !!x.won === won)])
+				.filter(([, n]) => n).map(([name, n]) => `${name} (${n})`).join(', ');
+			const seasonIn = count((x) => x.state === 'in' && !x.kind);
+			const tally = (rows.every((r) => r.league.playoffs.phase === 'projected')
+				? [`${seasonIn} in today`, `${count((x) => x.state === 'out')} out`]
+				: [seasonIn && `${seasonIn} in today`, tallyOf(false) && `Playing for ${tallyOf(false)}`, tallyOf(true) && `Won ${tallyOf(true)}`]
+			).filter(Boolean).join(' \u00b7 ') || 'Season over';
+			card.appendChild(el('div', { class: 'team card-collapse-visible', text: tally }));
+			const list = el('div', { class: 'playoff-summary-list' });
+			for (const { league, status } of rows) {
+				list.appendChild(el('div', { class: 'playoff-summary-row' }, [
+					el('span', { text: quickLinkLabelForLeague(league) }),
+					el('span', { class: `playoff-summary-${status.state}`, text: status.text }),
+				]));
+			}
+			card.appendChild(list);
+			return card;
+		}
+
+		// The manager's own one-liner, the part that stays on a collapsed card.
+		// Null when their team isn't in the standings the page has.
+		function playoffStatusText(league) {
+			const p = league.playoffs;
+			const me = (league.standings || []).find((r) => r.isMe);
+			if (!me) return null;
+			if (p.phase === 'projected') {
+				const t = p.teams.find((x) => x.id === me.franchiseId);
+				if (!t) return null;
+				if (t.clinch) return t.clinch === 'in' ? `My team is in, currently the ${t.seed} seed` : 'My team is out of the playoffs';
+				const spot = t.seed <= p.spots ? `My team is the ${t.seed} seed today` : `My team is ${t.seed - p.spots} spot${t.seed - p.spots === 1 ? '' : 's'} out today`;
+				return t.odds == null ? spot : `${spot}, ${playoffOddsText(t)} to make it`;
+			}
+			const nameOf = (id) => (league.standings || []).find((r) => r.franchiseId === id)?.teamName || id;
+			const mine = playoffGamesOf(p, me.franchiseId);
+			const roundOne = /the (Fantasy Bowl|Toilet Bowl) round (\d)/;
+			const next = mine.filter((x) => !x.g.won).sort((x, y) => x.week - y.week)[0];
+			if (next) {
+				const opp = next.g.a.id === me.franchiseId ? next.g.b : next.g.a;
+				const what = `in ${/^the /i.test(next.name) ? '' : 'the '}${next.name}${next.kind && !next.last && next.round ? ` ${next.round.toLowerCase()}` : ''}`;
+				return `My team plays ${opp.id ? nameOf(opp.id) : 'an opponent to be decided'} ${what}, Week ${next.week}`.replace(roundOne, 'round $2 of the $1');
+			}
+			// Nothing left to play: the summary card's words, as a sentence.
+			const done = playoffShortStatus(league).text;
+			return `My team ${done[0].toLowerCase()}${done.slice(1)}`.replace(/ (won|lost|lost in) (?=Fantasy|3rd|Toilet)/, ' $1 the ').replace(roundOne, 'round $2 of the $1');
+		}
+
+		function renderPlayoffTable(league) {
+			const p = league.playoffs;
+			const rows = new Map((league.standings || []).map((r) => [r.franchiseId, r]));
+			const table = el('table', { class: 'standings playoff-table' });
+			const head = el('tr');
+			for (const h of ['#', 'Team', 'W-L', 'Odds']) head.appendChild(el('th', { text: h }));
+			table.appendChild(head);
+			for (const t of p.teams) {
+				const r = rows.get(t.id);
+				const tr = el('tr', { class: `${r?.isMe ? 'me-row' : ''}${t.seed === p.spots ? ' playoff-cut' : ''}` });
+				tr.appendChild(el('td', { text: String(t.seed) }));
+				const name = el('td', { text: r ? teamNameWithOwner(r) : t.id });
+				if (t.div) name.appendChild(el('span', { class: 'playoff-tag', text: 'Division', title: 'Leads its division' }));
+				if (p.pointsSpot && t.seed === p.spots) name.appendChild(el('span', { class: 'playoff-tag', text: 'Points', title: 'This league gives its last spot to the highest scorer not already in' }));
+				tr.appendChild(name);
+				tr.appendChild(el('td', { class: 'standings-record', text: r ? `${r.wins}-${r.losses}` : '' }));
+				tr.appendChild(el('td', { class: t.clinch === 'in' ? 'playoff-in' : t.clinch === 'out' ? 'playoff-out' : '', text: playoffOddsText(t) }));
+				table.appendChild(tr);
+			}
+			return table;
+		}
+
+		function renderPlayoffsCard(league) {
+			const card = el('div', { class: 'card', 'data-view': 'playoffs', 'data-league-type': subtabType(league) || '', 'data-league-id': league.id });
+			card.appendChild(buildCardHead(card, league, formatBadgeLabels(league)));
+			const p = league.playoffs;
+			if (!p) {
+				card.appendChild(el('div', { class: 'error-box', text: 'No playoff bracket found for this league yet.' }));
+				return card;
+			}
+			const status = playoffStatusText(league);
+			if (status) card.appendChild(el('div', { class: 'playoff-status card-collapse-visible', text: status }));
+
+			const shown = playoffBracketsShown(p);
+			const main = shown[0];
+			if (p.phase === 'projected') {
+				const facts = `Top ${p.spots} make it, starting Week ${p.startWeek}`;
+				card.appendChild(el('div', { class: 'playoff-note', text: p.teams.length ? `If the season ended after Week ${p.through}. ${facts}.` : `${facts}. The picture starts once Week 1 is in.` }));
+				card.appendChild(renderPlayoffBracket(league, main));
+				if (p.teams.length) card.appendChild(renderPlayoffTable(league));
+				const notes = [];
+				if (p.oddsFrom === 'sim') notes.push('Odds play out the remaining schedule 2,000 times on scoring averages. They don\u2019t know about injuries, trades or byes.');
+				if (p.oddsFrom === 'espn') notes.push('Odds are ESPN\u2019s.');
+				if (p.formatFrom) notes.push(`This year\u2019s bracket isn\u2019t set up yet, so the format is ${p.formatFrom}\u2019s.`);
+				if (notes.length) card.appendChild(el('div', { class: 'playoff-note', text: notes.join(' ') }));
+				return card;
+			}
+
+			const last = main.rounds[main.rounds.length - 1].games;
+			if (last.length === 1 && last[0].won) {
+				const id = last[0][last[0].won].id;
+				const champ = (league.standings || []).find((r) => r.franchiseId === id);
+				card.appendChild(el('div', { class: 'playoff-champion card-collapse-visible', text: `Fantasy Bowl champion: ${champ ? teamNameWithOwner(champ) : id}` }));
+			}
+			card.appendChild(el('div', { class: 'playoff-bracket-name', text: main.name }));
+			card.appendChild(renderPlayoffBracket(league, main));
+			// The rest start folded unless the manager is playing in one.
+			const me = (league.standings || []).find((r) => r.isMe)?.franchiseId;
+			for (const b of shown.slice(1)) {
+				const hasMe = b.rounds.some((r) => r.games.some((g) => g.a.id === me || g.b.id === me));
+				const group = el('div', { class: 'roster-group' });
+				const label = el('div', { class: 'group-label', text: b.name });
+				group.appendChild(label);
+				const body = renderPlayoffBracket(league, b);
+				body.classList.add('roster-group-content');
+				group.appendChild(body);
+				makeGroupCollapsible(group, label, `playoffs:${league.id}:${b.id}`, !hasMe);
+				card.appendChild(group);
+			}
+			return card;
 		}
 
 		function renderScoringCard(league) {
@@ -18194,6 +18882,7 @@
 			// GoatCounter event per tab (no-op when the script isn't loaded, e.g. blocked by an ad blocker).
 			if (window.goatcounter && window.goatcounter.count) window.goatcounter.count({ path: 'myffl/tab/' + view, title: 'myFFL tab: ' + view, event: true });
 			document.getElementById('tabs').querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+			if (view === 'playoffs') rerenderPlayoffCards();
 			renderSubTabs();
 			updateSearchVisibility();
 			updateVisibility();
@@ -20310,11 +20999,15 @@
 					gridEl.appendChild(powerCard);
 				}
 			}
+			// Before the league loop, so it comes first on the Playoffs tab.
+			const playoffSummary = renderPlayoffSummaryCard(data.leagues);
+			if (playoffSummary) gridEl.appendChild(playoffSummary);
 			for (const league of data.leagues) {
 				gridEl.appendChild(renderCard(league));
 				if (league.standings !== undefined || league.standingsError) {
 					gridEl.appendChild(renderStandingsCard(league));
 				}
+				if (hasPlayoffsCard(league)) gridEl.appendChild(renderPlayoffsCard(league));
 				// draftonly excluded — see rerenderScoringCards' own comment.
 				if (league.type !== 'draftonly' && (league.scoring !== undefined || league.scoringError)) {
 					gridEl.appendChild(renderScoringCard(league));

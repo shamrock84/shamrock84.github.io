@@ -6,13 +6,13 @@
 // Registered by fish.html with scope /fish, so no other page is affected. The
 // network always goes first and the kept copy is only a fallback (or when one
 // bar of signal hangs past TIMEOUT_MS), so a deploy is never held back by it.
-// Only the page and the scripts and logo it needs are handled; API calls go to
+// Only the page and the scripts and images it needs are handled; API calls go to
 // Vercel, another origin, and pass straight through. In the fish.melbostads.com
 // shell the outer page isn't covered, so offline use means melbostads.com/fish.
 
 const CACHE = 'myfish-1';
 const PAGE = '/fish.html';
-const FILES = [PAGE, '/site-switcher.js', '/shell-auth.js', '/images/fishlogo.png'];
+const FILES = [PAGE, '/site-switcher.js', '/shell-auth.js', '/images/fishlogo.png', '/images/walleye-vs-sauger.png'];
 const TIMEOUT_MS = 5000;
 
 self.addEventListener('install', (e) => {
