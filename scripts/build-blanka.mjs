@@ -148,7 +148,7 @@ function series(project, up) {
 function tile(project, up, eager, small) {
   const t = project.tile;
   const art = t.cover
-    ? img(picture(project.slug, t.cover), '', up, small ? '(max-width: 640px) 45vw, 16vw' : '(max-width: 640px) 100vw, 50vw', eager)
+    ? img(picture(project.slug, t.cover), '', up, small ? '(max-width: 640px) 45vw, 15vw' : '(max-width: 640px) 100vw, 50vw', eager)
     : t.spread.map((n) => img(picture(project.slug, n), '', up, small ? '(max-width: 640px) 20vw, 7vw' : '(max-width: 640px) 40vw, 22vw', eager)).join('');
   const bg = t.bg ? ` style="background:${t.bg}"` : t.at ? ` style="--at:${t.at}"` : '';
   const href = up === '../' ? `${project.slug}/` : `../${project.slug}/`;
@@ -199,8 +199,8 @@ export function build() {
   });
   projects.forEach((p, i) => {
     const up = '../../';
-    // The six projects that follow this one, wrapping round to the start.
-    const others = [1, 2, 3, 4, 5, 6].map((n) => projects[(i + n) % projects.length]);
+    // Every other project, starting with the next one. site.js adds the arrows.
+    const others = [...projects.slice(i + 1), ...projects.slice(0, i)];
     const main = p.body
       ? readFileSync(new URL(`scripts/blanka/${p.body}`, root), 'utf8')
           .replace(/\{\{img:([\w-]+)\|([^}]*)\}\}/g, (_, n, alt) => zoom(picture(p.slug, n), alt, up, '(max-width: 640px) 100vw, 60vw'))

@@ -52,7 +52,16 @@ figcaption { padding-top: 10px; font-size: 14px; color: #5c5c58; }
 .more { padding: 28px var(--pad) 32px; border-top: 1px solid #dcdad3; background: #fff; font-size: 14px; }
 .more .head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; margin-bottom: 16px; }
 .more h2 { margin: 0; font: 700 20px/1.2 'Libre Bodoni', Didot, serif; }
-.more .strip { display: grid; grid-template-columns: repeat(6, 1fr); gap: 16px; }
+.more .slider { position: relative; }
+.more .strip { --n: 6; display: grid; grid-auto-flow: column; grid-auto-columns: calc((100% - (var(--n) - 1) * 16px) / var(--n)); gap: 16px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.more .strip::-webkit-scrollbar { display: none; }
+.more .tile { scroll-snap-align: start; }
+.more .arrow { position: absolute; z-index: 2; top: calc(50% - 38px); width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: #1d1d1b; color: #fff; cursor: pointer; box-shadow: 0 2px 10px rgb(0 0 0 / .3); }
+.more .arrow:hover { background: #4a4945; }
+.more .arrow[hidden] { display: none; }
+.more .arrow svg { display: block; width: 22px; margin: auto; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.more .prev { left: -14px; }
+.more .next { right: -14px; }
 .more .cap { padding-top: 8px; }
 .more .name { font: 400 14px/1.35 Montserrat, sans-serif; }
 
@@ -159,7 +168,9 @@ figcaption { padding-top: 10px; font-size: 14px; color: #5c5c58; }
 @media (max-width: 640px) {
   .grid, .intro { grid-template-columns: 1fr; }
   .cap { display: block; }
-  .more .strip { grid-template-columns: 1fr 1fr; }
+  .more .strip { --n: 2; }
+  .more .prev { left: -8px; }
+  .more .next { right: -8px; }
   .cap .cat { display: block; }
   /* Wide pictures take the full width; pages sit two across. */
   .row { flex-wrap: wrap; max-width: none !important; }
