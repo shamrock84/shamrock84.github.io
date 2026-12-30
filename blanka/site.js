@@ -31,3 +31,35 @@
     if (e.key === 'ArrowRight') show(at + 1);
   });
 })();
+
+// "More projects": one row that slides a full set at a time. Without this
+// script the row still scrolls sideways. An arrow hides when there is no more.
+for (const strip of document.querySelectorAll('.more .strip')) {
+  const box = document.createElement('div');
+  box.className = 'slider';
+  strip.replaceWith(box);
+  box.append(strip);
+  const arrow = (cls, label, path, dir) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `arrow ${cls}`;
+    b.setAttribute('aria-label', label);
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+    b.onclick = () => {
+      const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      // One full set: the visible width plus the gap to the next picture.
+      strip.scrollBy({ left: dir * (strip.clientWidth + 16), behavior: calm ? 'auto' : 'smooth' });
+    };
+    box.append(b);
+    return b;
+  };
+  const prev = arrow('prev', 'Previous projects', 'M15 5l-7 7 7 7', -1);
+  const next = arrow('next', 'More projects', 'M9 5l7 7-7 7', 1);
+  const update = () => {
+    prev.hidden = strip.scrollLeft < 8;
+    next.hidden = strip.scrollLeft > strip.scrollWidth - strip.clientWidth - 8;
+  };
+  strip.addEventListener('scroll', update, { passive: true });
+  addEventListener('resize', update);
+  update();
+}
