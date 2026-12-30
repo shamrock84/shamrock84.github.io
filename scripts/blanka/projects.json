@@ -24,7 +24,7 @@
     "services": ["Audience research", "Tagline", "Logo design", "Monogram", "Logo versions", "Seal", "Color palette", "Social media graphics"],
     "facts": [
       ["Client", "Rochester Opera, formerly Hometown Opera Co., is an opera company in Rochester, Minnesota."],
-      ["Brief", "Hometown Opera Co. wanted to become Rochester Opera to build credibility and attract top talent, while still feeling homegrown and accessible. Research showed why that matters: many people assume opera is elitist, expensive and sung in a language they won’t understand. The new logo had to feel welcoming without the word “Hometown” to say it."],
+      ["Brief", "Hometown Opera Co. wanted to become Rochester Opera to grow its reputation and attract top talent, while still feeling homegrown and accessible. The new logo had to feel welcoming without the word “Hometown” to say it."],
       ["Solution", "The new identity carries the spirit of Hometown Opera Co. forward. Classic capitals give the name presence, and the city’s name keeps the company rooted at home. The R and O link together as a sign of connection, familiar purple carries over, and a new tagline makes the welcome clear: “For Artists. For Community.”"]
     ],
     "style": "blocks",
@@ -32,7 +32,7 @@
       {
         "label": "Rebrand",
         "title": "A new name, the same welcome",
-        "text": "At the heart of the brand are the company’s homegrown roots and its commitment to community. The new identity carries those values with greater presence, so the first impression matches the caliber of the performances.",
+        "text": "At the heart of the brand are the company’s homegrown roots and its commitment to community. The new identity carries both forward, with a presence to match the caliber of the performances.",
         "bg": "#1D0F29",
         "fit": "4/3",
         "images": [
@@ -40,9 +40,11 @@
         ]
       },
       {
+        "label": "From Hometown to Rochester",
+        "text": "Blanka Melbostad designed both logos. The first gave Hometown Opera Co. its warm, personal character. The second builds on it for the company’s next chapter.",
         "images": [
-          ["before", "The Hometown Opera Co. logo in purple and black script", "Before"],
-          ["after-large", "The Rochester Opera logo in navy with the R and O monogram", "After"]
+          ["before", "The Hometown Opera Co. logo in purple and black script", "Hometown Opera Co."],
+          ["after-large", "The Rochester Opera logo in navy with the R and O monogram", "Rochester Opera"]
         ]
       },
       {
