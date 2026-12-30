@@ -219,9 +219,9 @@ ${p.sections ? series(p, up) : gallery(p, up)}
       url: `${SITE}${p.slug}/`, here: '../', css: '../',
       body: `${main}
 <nav class="more" aria-label="More projects">
-<div><p>Previous</p>${tile(prev, up)}</div>
-<div><p>Next</p>${tile(next, up)}</div>
+<a href="../${prev.slug}/" rel="prev"><b>← Previous project</b>${esc(prev.title.split(': ')[0])}</a>
 <a class="all" href="../">All projects</a>
+<a href="../${next.slug}/" rel="next"><b>Next project →</b>${esc(next.title.split(': ')[0])}</a>
 </nav>`,
     });
   });
