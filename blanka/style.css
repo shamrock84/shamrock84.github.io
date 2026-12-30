@@ -49,10 +49,13 @@ figcaption { padding-top: 10px; font-size: 14px; color: #5c5c58; }
 .project .see a { text-underline-offset: 4px; }
 .row img { width: 100%; outline: 1px solid rgb(0 0 0 / .08); outline-offset: -1px; }
 
-.more { display: grid; grid-template-columns: 1fr 1fr; gap: 32px var(--gap); padding: 48px var(--pad); background: #f3f2ee; }
-.more p { margin: 0 0 12px; }
-.more .all { grid-column: 1 / -1; justify-self: center; padding: 12px 28px; border: 1px solid; text-decoration: none; }
-.more .all:hover { background: #1d1d1b; color: #fff; }
+.more { display: grid; grid-template-columns: 1fr auto 1fr; gap: 24px; align-items: center; padding: 20px var(--pad); border-top: 1px solid #dcdad3; background: #fff; font-size: 14px; line-height: 1.4; }
+.more a { text-decoration: none; }
+.more a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.more { color: #63625d; }
+.more b { display: block; font-weight: 600; color: #1d1d1b; }
+.more .all { padding: 8px 16px; border: 1px solid #b9b6ad; color: #1d1d1b; }
+.more a:last-child { text-align: right; }
 
 .viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; padding: 0; border: 0; background: rgb(20 20 19 / .94); }
 .viewer img { position: absolute; inset: 0; margin: auto; max-width: calc(100% - 32px); max-height: calc(100% - 32px); }
@@ -157,6 +160,8 @@ figcaption { padding-top: 10px; font-size: 14px; color: #5c5c58; }
 @media (max-width: 640px) {
   .grid, .intro { grid-template-columns: 1fr; }
   .cap { display: block; }
+  .more { grid-template-columns: 1fr 1fr; gap: 16px; }
+  .more .all { grid-row: 2; grid-column: 1 / -1; justify-self: center; }
   .cap .cat { display: block; }
   /* Wide pictures take the full width; pages sit two across. */
   .row { flex-wrap: wrap; max-width: none !important; }
