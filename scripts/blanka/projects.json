@@ -32,7 +32,7 @@
       {
         "label": "Rebrand",
         "title": "A new name, the same welcome",
-        "text": "A clear, confident logo replaces the script and puts the city first. It gives the company a more established look and keeps the warmth people already know.",
+        "text": "At the heart of the brand are the company’s homegrown roots and its commitment to community. The new identity carries those values with greater presence, so the first impression matches the caliber of the performances.",
         "bg": "#1D0F29",
         "fit": "4/3",
         "images": [
@@ -49,7 +49,7 @@
         "label": "The idea",
         "title": "Two letters, linked",
         "lead": "The R reaches into the O, and the two hold together.",
-        "text": "Script gave way to classic serif capitals, which suit both the art form and the new name. The curves of the letters and the link between them keep the logo warm. The monogram also works alone when space is tight.",
+        "text": "Opera brings many art forms together, and the monogram does the same with two letters. The upright R gives it structure, the round O gives it flow, and each keeps its own character while they move as one. The result is confident enough to stand alone.",
         "bg": "#D6CDE5",
         "ink": "dark",
         "images": [
@@ -66,10 +66,18 @@
         ]
       },
       {
+        "label": "Typography",
+        "text": "A classic serif carries the name and nods to the tradition of opera. A bold, modern sans serif carries the tagline around the seal, direct and easy to read. The pairing holds heritage and openness together.",
+        "images": [
+          ["type-serif", "The word Opera in the serif capitals of the logo", "Classic serif, for the name"],
+          ["type-sans", "The tagline For Artists. For Community. curving in bold sans serif capitals", "Modern sans serif, for the seal"]
+        ]
+      },
+      {
         "label": "Seal",
-        "title": "For Artists. For Community.",
-        "lead": "The tagline says who the company is for.",
-        "text": "In the round version, the name and tagline circle the monogram, so the promise travels with the logo.",
+        "title": "The full signature",
+        "lead": "Name, monogram and tagline in one circle.",
+        "text": "The round shape gathers everything around the monogram, so the company’s promise travels with its logo.",
         "bg": "#6C579F",
         "fit": "4/3",
         "images": [
@@ -78,13 +86,23 @@
       },
       {
         "label": "Color",
-        "text": "Purple and navy carry over from the Hometown Opera Co. look, so the company still feels familiar under its new name.",
+        "text": "Purple, the company’s signature color, carries over as a link to its roots. Navy and dark purple add depth and a sense of occasion, while black and white keep the logo clear anywhere. Together they give the brand room to move from formal to festive.",
         "colors": [
           ["Purple", "#6C579F", 3],
           ["Navy", "#251F4A", 2],
           ["Dark purple", "#1D0F29", 2],
           ["Black", "#000000", 1],
           ["White", "#FFFFFF", 1]
+        ]
+      },
+      {
+        "label": "Tone of voice",
+        "title": "Welcoming. Accomplished. Homegrown.",
+        "text": "Three words set the tone for how the company speaks. Welcoming: plain language that never assumes people know opera. Accomplished: poised and precise, worthy of the voices on stage. Homegrown: warm, local and personal. The tagline brings all three together in four words.",
+        "bg": "#251F4A",
+        "fit": "4/3",
+        "images": [
+          ["tagline", "The tagline For Artists. For Community. in white on navy"]
         ]
       },
       {
