@@ -133,9 +133,13 @@ figcaption { padding-top: 10px; font-size: 14px; color: #5c5c58; }
 .blocks .hero figcaption { color: inherit; }
 .blocks .fit img { width: 100%; aspect-ratio: var(--fit); object-fit: cover; }
 .blocks h3 { margin: 0; font: 700 36px/1.2 'Libre Bodoni', Didot, serif; }
+.blocks h3 + p { margin-top: 14px; }
 .blocks .in > .pics:first-child { margin-top: 0; }
 .blocks .pics figure { flex: var(--ar) 1 calc(var(--ar) * 230px); }
-.blocks .pics.one figure { flex: 0 1 960px; }
+.blocks .pics.one figure { flex: 0 1 min(960px, calc(var(--ar) * 680px)); }
+.lc.blocks .screen.side { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.lc.blocks .in > p { max-width: 640px; }
+.lc.blocks .top .in > p { max-width: none; }
 .blocks .see { margin-top: 32px; }
 .blocks .see a { text-underline-offset: 4px; }
 .blocks .colors { display: flex; flex-wrap: wrap; margin-top: 32px; }
