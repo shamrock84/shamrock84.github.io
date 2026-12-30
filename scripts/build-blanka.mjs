@@ -144,14 +144,15 @@ function series(project, up) {
   }).join('\n');
 }
 
-function tile(project, up, eager) {
+// `small` is the strip of other projects at the foot of a project page.
+function tile(project, up, eager, small) {
   const t = project.tile;
   const art = t.cover
-    ? img(picture(project.slug, t.cover), '', up, '(max-width: 640px) 100vw, 50vw', eager)
-    : t.spread.map((n) => img(picture(project.slug, n), '', up, '(max-width: 640px) 40vw, 22vw', eager)).join('');
+    ? img(picture(project.slug, t.cover), '', up, small ? '(max-width: 640px) 45vw, 16vw' : '(max-width: 640px) 100vw, 50vw', eager)
+    : t.spread.map((n) => img(picture(project.slug, n), '', up, small ? '(max-width: 640px) 20vw, 7vw' : '(max-width: 640px) 40vw, 22vw', eager)).join('');
   const bg = t.bg ? ` style="background:${t.bg}"` : t.at ? ` style="--at:${t.at}"` : '';
   const href = up === '../' ? `${project.slug}/` : `../${project.slug}/`;
-  return `<a class="tile" href="${href}"><div class="art ${t.cover ? 'cover' : 'spread'}"${bg}>${art}</div><div class="cap"><span class="name">${esc(project.title)}</span><span class="cat">${esc(project.category)}</span></div></a>`;
+  return `<a class="tile" href="${href}"><div class="art ${t.cover ? 'cover' : 'spread'}"${bg}>${art}</div><div class="cap">${small ? `<span class="name">${esc(project.title.split(': ')[0])}</span>` : `<span class="name">${esc(project.title)}</span><span class="cat">${esc(project.category)}</span>`}</div></a>`;
 }
 
 function page({ title, description, url, here, css, body }) {
@@ -198,8 +199,8 @@ export function build() {
   });
   projects.forEach((p, i) => {
     const up = '../../';
-    const prev = projects[(i + projects.length - 1) % projects.length];
-    const next = projects[(i + 1) % projects.length];
+    // The six projects that follow this one, wrapping round to the start.
+    const others = [1, 2, 3, 4, 5, 6].map((n) => projects[(i + n) % projects.length]);
     const main = p.body
       ? readFileSync(new URL(`scripts/blanka/${p.body}`, root), 'utf8')
           .replace(/\{\{img:([\w-]+)\|([^}]*)\}\}/g, (_, n, alt) => zoom(picture(p.slug, n), alt, up, '(max-width: 640px) 100vw, 60vw'))
@@ -218,10 +219,9 @@ ${p.sections ? series(p, up) : gallery(p, up)}
       description: p.description || p.intro || `${p.title}: ${p.category} by ${NAME}.`,
       url: `${SITE}${p.slug}/`, here: '../', css: '../',
       body: `${main}
-<nav class="more" aria-label="More projects">
-<a href="../${prev.slug}/" rel="prev"><b>← Previous project</b>${esc(prev.title.split(': ')[0])}</a>
-<a class="all" href="../">All projects</a>
-<a href="../${next.slug}/" rel="next"><b>Next project →</b>${esc(next.title.split(': ')[0])}</a>
+<nav class="more" aria-labelledby="more">
+<div class="head"><h2 id="more">More projects</h2><a href="../">See all projects</a></div>
+<div class="strip">${others.map((o) => tile(o, up, false, true)).join('\n')}</div>
 </nav>`,
     });
   });
