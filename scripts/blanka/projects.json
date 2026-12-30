@@ -18,7 +18,7 @@
     "slug": "rochester-opera",
     "title": "Rochester Opera: Rebrand & Logo Design",
     "category": "Logo & Brand Identity",
-    "tile": {"cover": "logo"},
+    "tile": {"cover": "logo-dark"},
     "description": "Case study: the rebrand of Hometown Opera Co. as Rochester Opera, with a new monogram, logo set and seal.",
     "intro": "A new logo and brand identity for an opera company with a new name: a linked monogram, a set of logos for different spaces, and a seal that carries the tagline.",
     "style": "blocks",
@@ -28,10 +28,10 @@
         "title": "A new name, the same welcome",
         "lead": "Hometown Opera Co. is now Rochester Opera.",
         "text": "The company changed its name to become more relevant in the area it serves, and still wanted to feel welcoming. The new identity puts the city first and gives the company a logo that is simple, confident and easy to recognize.",
-        "bg": "#6C579F",
+        "bg": "#1D0F29",
         "fit": "4/3",
         "images": [
-          ["logo", "Rochester Opera logo in white on purple, with the R and O monogram above the name"]
+          ["logo-dark", "Rochester Opera logo in white on dark purple, with the R and O monogram above the name"]
         ]
       },
       {
@@ -65,10 +65,10 @@
         "title": "For Artists. For Community.",
         "lead": "The tagline says who the company is for.",
         "text": "In the round version, the name and tagline circle the monogram, so the promise travels with the logo.",
-        "bg": "#1D0F29",
+        "bg": "#6C579F",
         "fit": "4/3",
         "images": [
-          ["seal", "Round Rochester Opera seal in white on dark purple, with the name and tagline around the monogram"]
+          ["seal-purple", "Round Rochester Opera seal in white on purple, with the name and tagline around the monogram"]
         ]
       },
       {
