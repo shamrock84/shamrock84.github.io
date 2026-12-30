@@ -19,15 +19,20 @@
     "title": "Rochester Opera: Rebrand & Logo Design",
     "category": "Logo & Brand Identity",
     "tile": {"cover": "logo-large"},
-    "description": "Case study: the rebrand of Hometown Opera Co. as Rochester Opera, with a new monogram, logo set and seal.",
-    "intro": "A new logo and brand identity for an opera company with a new name: a linked monogram, a set of logos for different spaces, and a seal that carries the tagline.",
+    "description": "Case study: the rebrand of Hometown Opera Co. as Rochester Opera, a clear and welcoming identity for a company that wants opera to be for everyone.",
+    "services": ["Audience research", "Brand identity", "Tagline", "Logo design", "Monogram", "Logo versions", "Seal", "Color palette", "Social media graphics"],
+    "facts": [
+      ["Client", "Rochester Opera, formerly Hometown Opera Co., is an opera company in Rochester, Minnesota."],
+      ["Brief", "Rochester Opera was taking a new name to become more relevant in the area, and wanted opera to feel open to everyone. Research into how people see opera showed what stood in the way: many assume it is elitist, expensive and sung in a language they won’t understand. The new identity had to help break down those barriers."],
+      ["Solution", "The new identity says plainly who the company is and who it is for. The city’s name leads, in clear capitals that are easy to read. The R and O link together as a sign of connection, and a new tagline makes the invitation clear: “For Artists. For Community.”"]
+    ],
     "style": "blocks",
     "sections": [
       {
         "label": "Rebrand",
         "title": "A new name, the same welcome",
         "lead": "Hometown Opera Co. is now Rochester Opera.",
-        "text": "The company changed its name to become more relevant in the area it serves, and still wanted to feel welcoming. The new identity puts the city first and gives the company a logo that is simple, confident and easy to recognize.",
+        "text": "The new identity puts the city first. A clear, confident logo replaces the script, while the familiar purple keeps a link to where the company started.",
         "bg": "#1D0F29",
         "fit": "4/3",
         "images": [
@@ -80,6 +85,14 @@
           ["Dark purple", "#1D0F29", 2],
           ["Black", "#000000", 1],
           ["White", "#FFFFFF", 1]
+        ]
+      },
+      {
+        "label": "Imagined in use",
+        "text": "Mockups show how the logo, monogram and seal could greet people before a performance.",
+        "images": [
+          ["mock-cups", "Mockup of two paper cups, one dark purple with the full logo and one lilac with the monogram", "Cup mockup"],
+          ["mock-bags", "Mockup of two paper bags, one purple with the full logo and one white with the seal", "Bag mockup"]
         ]
       }
     ]
