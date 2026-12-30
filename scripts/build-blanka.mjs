@@ -30,6 +30,7 @@
 //                         (else stacked), cropped to `fit` when given. Sections
 //                         without a title sit below it: label, text, images and
 //                         colors ([name, hex, relative width])
+//                         `titleLogo` shows a client's logo as the title.
 //                         The top can carry `services` (a list) and `facts`
 //                         ([heading, text]) in place of the intro.
 //   body                  a hand-written page body in scripts/blanka/, used in
@@ -205,7 +206,7 @@ export function build() {
           .trim()
       : p.style === 'blocks'
       ? `<main class="lc blocks">
-<section class="top"><div class="in"><div><h1>${esc(p.title)}</h1><p class="cat">${esc(p.category)}</p>${p.services ? `<ul class="services">${p.services.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>${p.facts ? `<div class="facts">${p.facts.map(([h, t]) => `<h2>${esc(h)}</h2><p>${esc(t)}</p>`).join('')}</div>` : `<p>${esc(p.intro)}</p>`}</div></section>
+<section class="top"><div class="in"><div><h1${p.titleLogo ? ' class="logo"' : ''}>${p.titleLogo ? img(picture(p.slug, p.titleLogo), p.title, up, '(max-width: 640px) 100vw, 540px', true) : esc(p.title)}</h1><p class="cat">${esc(p.category)}</p>${p.services ? `<ul class="services">${p.services.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>${p.facts ? `<div class="facts">${p.facts.map(([h, t]) => `<h2>${esc(h)}</h2><p>${esc(t)}</p>`).join('')}</div>` : `<p>${esc(p.intro)}</p>`}</div></section>
 ${blocks(p, up)}
 </main>`
       : `<main class="project">
