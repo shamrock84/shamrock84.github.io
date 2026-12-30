@@ -18,7 +18,7 @@
     "slug": "rochester-opera",
     "title": "Rochester Opera: Rebrand & Logo Design",
     "category": "Logo & Brand Identity",
-    "tile": {"cover": "logo-dark"},
+    "tile": {"cover": "logo-large"},
     "description": "Case study: the rebrand of Hometown Opera Co. as Rochester Opera, with a new monogram, logo set and seal.",
     "intro": "A new logo and brand identity for an opera company with a new name: a linked monogram, a set of logos for different spaces, and a seal that carries the tagline.",
     "style": "blocks",
@@ -31,13 +31,13 @@
         "bg": "#1D0F29",
         "fit": "4/3",
         "images": [
-          ["logo-dark", "Rochester Opera logo in white on dark purple, with the R and O monogram above the name"]
+          ["logo-large", "Rochester Opera logo in white on dark purple, with the R and O monogram above the name"]
         ]
       },
       {
         "images": [
           ["before", "The Hometown Opera Co. logo in purple and black script", "Before"],
-          ["after", "The Rochester Opera logo in navy with the R and O monogram", "After"]
+          ["after-large", "The Rochester Opera logo in navy with the R and O monogram", "After"]
         ]
       },
       {
