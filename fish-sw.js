@@ -12,7 +12,7 @@
 
 const CACHE = 'myfish-1';
 const PAGE = '/fish.html';
-const FILES = [PAGE, '/site-switcher.js', '/shell-auth.js', '/images/fishlogo.png', '/images/walleye-vs-sauger.png'];
+const FILES = [PAGE, '/site-switcher.js', '/shell-auth.js', '/task-attachments.js', '/images/fishlogo.png', '/images/walleye-vs-sauger.png'];
 const TIMEOUT_MS = 5000;
 
 self.addEventListener('install', (e) => {

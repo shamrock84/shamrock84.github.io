@@ -3,6 +3,8 @@ paths:
   - "myffl.html"
   - "site-switcher.js"
   - "shell-auth.js"
+  - "task-attachments.js"
+  - "api/_lib/taskfiles.mjs"
   - "shells/*.html"
   - "api/submit-lineup.js"
   - "api/game-time-check.js"
@@ -19,6 +21,7 @@ paths:
 - **The header site switcher is one shared `site-switcher.js`** loaded by all eight sites (`data-site`, `SITES` order; `test-site-switcher.mjs`). It only lifts the page's own h1, so a missing script leaves the page intact. Swipe is on the strip only (tables scroll sideways). A new site is one `SITES` entry plus the tag. Framed by a host shell (`shells/`), it navigates the top window (`framed()`), since a cross-origin `Location` takes `href`, not `assign()`. As a Home Screen web app only the site's own logo and badge show (`webApp()`); every shell must pass `webapp=1` to its frame, or the switcher returns there.
 - **Its logo badges are open tasks plus, for myFFL, digest problems** (`resource=sitebadges` in `api/fam.js`; login-gated, counts only). Each page passes its own count to `SiteSwitcher.report` from `updateAdminTabBadge`; myFFL's problem count is posted by its page, so elsewhere it is as old as the last myFFL visit. A new site needs a `BADGE_TASK_KEYS` entry, or it never shows a badge.
 - **Framed by a host shell, the login and the rest of localStorage live in the shell too** (`shell-auth.js`, the shells' listener; `test-shell-auth.mjs`): iOS Safari did not keep the frame's own storage between visits. Every write or clear of `mflAuthToken`, on every site, is followed by `window.shellAuth.save(…)`, or that app's host loses the login or resurrects a logout. Other keys need nothing: every write is mirrored, and the copy is restored only into storage that started the visit empty.
+- **Task attachments are one shared `task-attachments.js`** on all eight Tasks cards; the bytes sit in Upstash behind `resource=taskfile` in `api/fam.js`, login-gated on read too (`api/_lib/taskfiles.mjs`, `test-task-attachments.mjs`). A task without a `files` key means "not mentioned", `[]` means none: send the key only when it changed, or a stale device deletes files. Every endpoint that writes tasks calls `releaseDroppedFiles` after saving, or the bytes stay forever.
 - **The header login control always renders** — it is also how the Admin tab is reached.
 - **The problems digest flags only what changes a decision; its failure mode is noise** (`computeLeagueProblems`, `test-problems-digest.mjs`). Nothing wrong means no strip. Never a flag on a legal lineup (`lineupValidityProblems`: necessary conditions only). Lineup rows wait for the rollover cutoff; roster-limit rows don't. Tests match `label`.
 - **Start/sit advice** (`startSitRecommendation`, `test-start-sit.mjs`): RB/WR/TE compare on `weeklyEcr`, QB/K/DST keep their own scale. A free agent can be the pick, but **a drop is never suggested**; a dismissal keys on week + who sits (`dismissKey`), never the wording.

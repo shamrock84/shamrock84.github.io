@@ -98,6 +98,7 @@ import { applyCors } from './_lib/cors.mjs';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { storeGet, storeSet, storeCounts, storeBump, storeRelease, storeHashSetNew, storeHashGetAll, storeHashSet, storeHashDelete } from './_lib/store.mjs';
 import { resolveStore } from './plans.js';
+import { releaseDroppedFiles } from './_lib/taskfiles.mjs';
 import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLinks } from './vikings.js';
 
 const OWNER = 'shamrock84';
@@ -614,6 +615,7 @@ async function handleStoreResource(req, res, resource) {
       return;
     }
     await storeSet(store, TASKS_KEY, nextTasks);
+    await releaseDroppedFiles(store, storedTasks, nextTasks);
     res.status(200).json({ tasks: nextTasks });
   } catch (err) {
     res.status(502).json({ error: `Store unavailable: ${err.message}` });

@@ -19,6 +19,13 @@
 // Usage:
 //   SITE_PASSWORD=... node scripts/fetch-tasks.mjs
 //   SITE_PASSWORD=... node scripts/fetch-tasks.mjs "Bug"
+//   TASK_FILES_DIR=dir SITE_PASSWORD=... node scripts/fetch-tasks.mjs
+// The last also downloads each listed task's attachments into dir. Only ever
+// locally: this repo is public, so fetch-tasks.yml must not save them as an
+// artifact.
+
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 
 const API_BASE = process.env.MYFFL_API_BASE || 'https://shamrock84-github-io.vercel.app';
 
@@ -86,6 +93,22 @@ async function main() {
 		const status = t.done ? 'done' : 'open';
 		const category = t.category ? ` (${t.category})` : '';
 		console.log(`[${status}]${category} ${t.text}`);
+		for (const f of t.files || []) {
+			let where = '';
+			if (process.env.TASK_FILES_DIR) {
+				const res = await fetch(`${API_BASE}/api/fam?resource=taskfile&id=${f.id}`, { headers: { Authorization: `Bearer ${loginBody.token}` } });
+				if (res.ok) {
+					// The id keeps two "image.jpg" apart; the name is cut to safe characters.
+					const file = path.join(process.env.TASK_FILES_DIR, `${f.id}-${f.name.replace(/[^\w.-]+/g, '_')}`);
+					mkdirSync(process.env.TASK_FILES_DIR, { recursive: true });
+					writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+					where = ` -> ${file}`;
+				} else {
+					where = ` (download failed: ${res.status})`;
+				}
+			}
+			console.log(`    attachment: ${f.name} (${f.type}, ${Math.ceil(f.size / 1024)} KB)${where}`);
+		}
 	}
 }
 
