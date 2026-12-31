@@ -1,0 +1,63 @@
+// What Hardcover can serve for myBooks' Discover card (mybooks.html,
+// api/_lib/booksdiscover.mjs): an Anticipated list (unreleased, most wanted)
+// and a Popular one (trending now), as myGames and myTV have. Read-only.
+// Run by probe-hardcover.yml with probe=discover.
+//
+// Input (env): HARDCOVER_TOKEN, never printed.
+//
+// The questions:
+//   1. Which root fields look like a chart (trending, popular…), and their args?
+//   2. What does books_trending return, over which windows, how fast?
+//   3. Does books(where release_date > today, order_by users_count) run on the
+//      Free tier within our 8s timeout, and is the list any good (placeholder
+//      dates, duplicates, box sets)?
+
+const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
+const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
+if (!token) { console.log('HARDCOVER_TOKEN not set; skipped.'); process.exit(0); }
+
+let last = 0;
+async function gql(label, query, variables = {}) {
+  const wait = last + 1500 - Date.now();
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  last = Date.now();
+  const t0 = Date.now();
+  try {
+    const res = await fetch(ENDPOINT, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'user-agent': 'personal-site-probe/1.0' }, body: JSON.stringify({ query, variables }) });
+    const text = await res.text();
+    let body; try { body = JSON.parse(text); } catch { body = { nonJson: text.slice(0, 300) }; }
+    console.log(`\n=== ${label}: HTTP ${res.status}, ${Date.now() - t0}ms${body.data ? '' : ` NO DATA ${JSON.stringify(body).slice(0, 500)}`}`);
+    return body.data || null;
+  } catch (err) { console.log(`\n=== ${label}: transport ${err.cause?.message || err.message}`); return null; }
+}
+const typeName = (t) => (t ? t.name || `${t.kind}(${typeName(t.ofType)})` : '?');
+const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+
+const root = await gql('root fields', '{ __schema { queryType { fields { name args { name type { name kind ofType { name kind } } } type { name kind ofType { name kind } } } } } }');
+for (const f of root?.__schema?.queryType?.fields || []) {
+  if (/trend|popul|recommend|anticip|upcoming|release|chart|discover|suggest/i.test(f.name)) console.log(`${f.name}(${f.args.map((a) => `${a.name}: ${typeName(a.type)}`).join(', ')}) → ${typeName(f.type)}`);
+}
+for (const n of ['TrendingBookType', 'books']) {
+  const t = await gql(`type ${n}`, 'query($n: String!) { __type(name: $n) { fields { name type { name kind ofType { name } } } } }', { n });
+  console.log((t?.__type?.fields || []).map((f) => `${f.name}:${typeName(f.type)}`).join(', ') || '(none)');
+}
+
+const FIELDS = 'id title slug release_date release_year users_count ratings_count activities_count compilation canonical_id book_category_id image { url } contributions { contribution author { name } }';
+const show = (rows) => rows.forEach((b, i) => console.log(`${String(i + 1).padStart(2)}. ${b.title} | ${(b.contributions || []).slice(0, 2).map((c) => `${c.author?.name}${c.contribution ? ` (${c.contribution})` : ''}`).join(', ')} | ${b.release_date} | users ${b.users_count} ratings ${b.ratings_count} act ${b.activities_count} | comp ${b.compilation} canon ${b.canonical_id} cat ${b.book_category_id} | cover ${b.image?.url ? 'y' : 'n'}`));
+
+for (const days of [7, 30, 90]) {
+  const t = await gql(`books_trending last ${days} days`, 'query($f: date!, $t: date!) { books_trending(from: $f, to: $t, limit: 50, offset: 0) { ids error } }', { f: day(-days), t: day(0) });
+  const ids = t?.books_trending?.ids || [];
+  console.log(`${ids.length} ids, error ${t?.books_trending?.error}: ${ids.join(',')}`);
+  if (ids.length) {
+    const b = await gql('  their books', `query($ids: [Int!]) { books(where: {id: {_in: $ids}}) { ${FIELDS} } }`, { ids });
+    const by = new Map((b?.books || []).map((x) => [x.id, x]));
+    show(ids.map((id) => by.get(id)).filter(Boolean).slice(0, days === 30 ? 50 : 15));
+  }
+}
+
+for (const [label, to] of [['no end date', null], ['within two years', day(730)]]) {
+  const where = `release_date: {_gt: $d${to ? ', _lte: $e' : ''}}`;
+  const a = await gql(`anticipated by users_count, ${label}`, `query($d: date!${to ? ', $e: date!' : ''}) { books(where: {${where}}, order_by: {users_count: desc}, limit: 60) { ${FIELDS} } }`, { d: day(0), ...(to ? { e: to } : {}) });
+  show(a?.books || []);
+}
