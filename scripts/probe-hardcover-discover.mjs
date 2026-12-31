@@ -11,6 +11,17 @@
 //   3. Does books(where release_date > today, order_by users_count) run on the
 //      Free tier within our 8s timeout, and is the list any good (placeholder
 //      dates, duplicates, box sets)?
+//
+// RUN 1 (2026-12-31): books_trending is the only chart; it returns ids and
+//   an error string. from/to are IGNORED: 7, 30 and 90 days gave the same 50
+//   ids. Unreleased by users_count answers in under 300ms and is good (A
+//   Court of Forgotten Melody, 723 shelved, down to ~30 at #60); past two
+//   years it is placeholders (Stormlight #10 in 2035, Saga 13 in 2100), and a
+//   few are just "Untitled". Coverless on about 1 in 6.
+// RUN 2 (2026-12-31): TrendingDuration is all, month, one_year, three_month,
+//   week, and each gives another list (week and month share 84 of 100).
+//   limit 100 works. All of them lean on old favourites (Dungeon Crawler
+//   Carl, Harry Potter); from/to's answer was the month list.
 
 const ENDPOINT = 'https://api.hardcover.app/v1/graphql';
 const token = (process.env.HARDCOVER_TOKEN || '').trim().replace(/^Bearer\s+/i, '');
@@ -62,6 +73,14 @@ for (const d of durations.slice(0, 6)) {
   }
 }
 for (const a of Object.keys(lists)) console.log(`${a}: shares ${Object.keys(lists).map((b) => `${lists[a].filter((x) => lists[b].includes(x)).length} with ${b}`).join(', ')}`);
+
+// The card's own code, end to end.
+const { buildBooksDiscover } = await import('../api/_lib/booksdiscover.mjs');
+await new Promise((r) => setTimeout(r, 1500));
+const t1 = Date.now();
+const doc = await buildBooksDiscover(token);
+console.log(`\n=== buildBooksDiscover: ${Date.now() - t1}ms, errors ${JSON.stringify(doc.errors)}, ${JSON.stringify(doc).length} bytes`);
+for (const k of ['anticipated', 'popular']) console.log(`${k}: ${doc[k]?.length} books, ${doc[k]?.filter((b) => b.cover).length} with covers; ${JSON.stringify(doc[k]?.slice(0, 3))}`);
 
 for (const [label, to] of [['within two years', day(730)]]) {
   const where = `release_date: {_gt: $d${to ? ', _lte: $e' : ''}}`;
