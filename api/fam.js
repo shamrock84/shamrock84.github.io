@@ -126,6 +126,9 @@
 //
 // `?resource=taskfile` holds the files attached to any site's tasks, login-gated
 // both ways (api/_lib/taskfiles.mjs).
+// `?resource=alltasks` (GET only) is every site's open tasks in one read, for
+// scripts/fetch-all-tasks.mjs. These two reads also take the read-only key
+// (tasksKeyOk in api/_lib/auth.mjs); nothing else does.
 //
 // A third resource, `?resource=photos`, is the Photos card's public iCloud
 // Shared Album (api/_lib/sharedalbum.mjs). It touches no store, needs no login
@@ -149,7 +152,7 @@
 // functions. This is the 12th, so the cap is now spent. A next endpoint means
 // folding two of these site endpoints together first. (Count api/*.js.)
 
-import { verifyToken, cronAuthorized } from './_lib/auth.mjs';
+import { verifyToken, cronAuthorized, tasksKeyOk } from './_lib/auth.mjs';
 import { applyCors } from './_lib/cors.mjs';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { storeGet, storeSet, storeClaim, storeRelease, storeHashGetAll, storeHashSet, storeHashSetNew, storeHashSetMany, storeHashAddAll, storeHashDelete, storeCounts, storeBump } from './_lib/store.mjs';
@@ -224,7 +227,8 @@ const MAX_PROBLEMS = 9999;
 export { BADGE_TASK_KEYS, FFL_PROBLEMS_KEY };
 
 // Same rule as every page's Admin tab count (updateAdminTabBadge).
-const openTasks = (tasks) => Object.values(tasks || {}).filter((t) => t && typeof t === 'object' && !t.done).length;
+const isOpenTask = (t) => !!t && typeof t === 'object' && !t.done;
+const openTasks = (tasks) => Object.values(tasks || {}).filter(isOpenTask).length;
 
 // Public, store-less feeds share one cached path (Calendar), and Photos has its
 // own below. Module-level: resets on a cold start, which is fine.
@@ -438,6 +442,15 @@ async function handleStoreResource(req, res, resource) {
       keys.forEach((k, i) => { counts[k] = { tasks: openTasks(k === 'ffl' ? docs[i] && docs[i].tasks : docs[i]) }; });
       counts.ffl.problems = (problems && problems.count) || 0;
       res.status(200).json({ counts });
+      return;
+    }
+    if (resource === 'alltasks') {
+      const keys = Object.keys(BADGE_TASK_KEYS);
+      const docs = await Promise.all(keys.map((k) => storeGet(store, BADGE_TASK_KEYS[k])));
+      const sites = {};
+      keys.forEach((k, i) => { sites[k] = Object.fromEntries(Object.entries((k === 'ffl' ? docs[i] && docs[i].tasks : docs[i]) || {}).filter(([, t]) => isOpenTask(t))); });
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({ sites });
       return;
     }
     if (resource === 'taskfile') {
@@ -1393,20 +1406,21 @@ export default async function handler(req, res, fetchFn = fetch) {
     return;
   }
   // Only the store resources exist here; anything else is a mistake.
-  const STORE_RESOURCES = [...Object.keys(TASK_RESOURCES), ...Object.keys(QUICKLINK_RESOURCES), 'fishtrips', 'fishlures', 'fishlurephoto', 'sitebadges', 'taskfile'];
-  if (!STORE_RESOURCES.includes(resource)) {
+  const STORE_RESOURCES = [...Object.keys(TASK_RESOURCES), ...Object.keys(QUICKLINK_RESOURCES), 'fishtrips', 'fishlures', 'fishlurephoto', 'sitebadges', 'taskfile', 'alltasks'];
+  if (!STORE_RESOURCES.includes(resource) || (resource === 'alltasks' && req.method !== 'GET')) {
     res.status(req.method === 'GET' ? 405 : 400).json({ error: `Unknown resource: use ${STORE_RESOURCES.map((r) => `"${r}"`).join(', ')} or (GET) "photos" / "fishphotos" / "calendar".` });
     return;
   }
 
   // Everything but the public quick-links, trip-log, lures and lure-picture reads needs a login.
-  if (req.method === 'POST' || resource === 'sitebadges' || resource === 'taskfile' || Object.hasOwn(TASK_RESOURCES, resource)) {
+  if (req.method === 'POST' || resource === 'sitebadges' || resource === 'taskfile' || resource === 'alltasks' || Object.hasOwn(TASK_RESOURCES, resource)) {
     const sessionSecret = process.env.SESSION_SECRET;
     if (!sessionSecret) {
       res.status(500).json({ error: 'SESSION_SECRET is not configured on this deployment.' });
       return;
     }
-    if (!bearerOk(req)) {
+    const keyed = req.method === 'GET' && (resource === 'taskfile' || resource === 'alltasks') && tasksKeyOk(req);
+    if (!keyed && !bearerOk(req)) {
       res.status(401).json({ error: 'Log in again — your session has expired or is invalid.' });
       return;
     }

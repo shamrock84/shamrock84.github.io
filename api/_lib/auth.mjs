@@ -59,6 +59,17 @@ export function secretMatches(given, secret) {
   return timingSafeEqual(a, b);
 }
 
+// The read-only key for the scheduled task sweep: TASKS_READ_KEY in Vercel, sent
+// as `X-Tasks-Key` (the cloud environment's network adds it, so the session
+// never holds it). It opens exactly two reads in api/fam.js, `alltasks` and
+// `taskfile`, and never a write; that is why it is not the login token. A key
+// too short to be random is treated as unset.
+const MIN_TASKS_KEY_LENGTH = 32;
+export function tasksKeyOk(req) {
+  const secret = (process.env.TASKS_READ_KEY || '').trim();
+  return secret.length >= MIN_TASKS_KEY_LENGTH && secretMatches(req.headers?.['x-tasks-key'], secret);
+}
+
 export function cronAuthorized(req, secret) {
   if (req.query?.key !== undefined) {
     console.warn('cron auth: ?key= in the URL is ignored and should be removed — send the secret as an Authorization: Bearer header');
