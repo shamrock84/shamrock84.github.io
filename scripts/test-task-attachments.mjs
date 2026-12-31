@@ -2,8 +2,8 @@
 // What can drift silently:
 //  - the reads: tasks are private, so an attachment served without a login would
 //    publish a screenshot of whatever the manager pasted;
-//  - a device holding an older copy of a task deleting its files by ticking it
-//    done (an absent `files` means "not mentioned", `[]` means none);
+//  - a device holding an older copy of a task deleting its files by moving or
+//    editing it (an absent `files` means "not mentioned", `[]` means none);
 //  - bytes left behind, or taken away while still referenced;
 //  - a page missing the script or a call, where the card just has no 📎.
 //
@@ -121,7 +121,7 @@ for (const [name, site] of Object.entries(SITES)) {
   await check(`${name}: files are kept by a save that doesn't mention them, and go with the reference`, async () => {
     const a = (await upload('one')).body.file, b = (await upload('two')).body.file;
     assert.equal((await site.save({ ...base, files: [a, b] })).code, 200);
-    await site.save({ ...base, done: true }); // a device that never saw them
+    await site.save({ ...base, order: 2 }); // a device that never saw them
     assert.deepEqual((await site.load()).t1.files, [a, b]);
     assert.equal((await read(a.id)).code, 200);
     await site.save({ ...base, files: [b] });
@@ -130,6 +130,11 @@ for (const [name, site] of Object.entries(SITES)) {
     await site.save({ ...base, files: [] });
     assert.ok(!('files' in (await site.load()).t1));
     assert.deepEqual(fileKeys(), []);
+    const d = (await upload('four')).body.file;
+    await site.save({ ...base, files: [d] });
+    await site.save({ ...base, done: true });
+    assert.ok(!('files' in (await site.load()).t1));
+    assert.deepEqual(fileKeys(), [], 'completing the task deletes its file');
     const c = (await upload('three')).body.file;
     await site.save({ ...base, files: [c] });
     await site.save(null);

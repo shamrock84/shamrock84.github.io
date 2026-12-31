@@ -267,7 +267,8 @@ function mergeTasks(stored, incoming) {
         completedAt: typeof task.completedAt === 'number' ? task.completedAt : null,
       };
       // Attachments (api/_lib/taskfiles.mjs); the key exists only when there are some.
-      const files = normalizeTaskFiles(task.files);
+      // A completed task keeps none: dropping them here is what deletes the bytes.
+      const files = task.done ? [] : normalizeTaskFiles(task.files);
       if (files.length) merged[id].files = files;
     }
     // A falsy/non-object value (null, the tombstone a deleted task's id

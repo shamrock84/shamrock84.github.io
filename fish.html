@@ -994,7 +994,7 @@
 		const taskFiles = window.TaskFiles;
 		taskFiles?.init({
 			token: () => authToken,
-			files: (id) => (tasks[id] ? tasks[id].files || [] : undefined),
+			files: (id) => (tasks[id] && !tasks[id].done ? tasks[id].files || [] : undefined),
 			update: (id, files) => patchTask(id, { files }),
 		});
 
@@ -1135,7 +1135,7 @@
 				}
 				const box = el('input', { type: 'checkbox', 'aria-label': 'Done' });
 				box.checked = t.done;
-				box.addEventListener('change', () => patchTask(id, { done: box.checked, completedAt: box.checked ? Date.now() : null }));
+				box.addEventListener('change', () => patchTask(id, { done: box.checked, completedAt: box.checked ? Date.now() : null, files: [] }));
 				row.appendChild(box);
 				// Done tasks lose their category's section, so the category rides along.
 				const label = t.done && t.category ? `${t.text} (${t.category})` : t.text;
@@ -1240,7 +1240,7 @@
 			saveBtn.addEventListener('click', save);
 			const cancelBtn = el('button', { type: 'button', class: 'task-icon-btn', title: 'Cancel', 'aria-label': 'Cancel', text: '✕' });
 			cancelBtn.addEventListener('click', cancel);
-			const picker = taskFiles?.picker(id, t.files || [], text);
+			const picker = t.done ? null : taskFiles?.picker(id, t.files || [], text);
 			row.append(text, attachTaskCharCounter(text), attachCategorySuggestions(category, () => categories), ...(picker ? [picker.button, saveBtn, cancelBtn, picker.list] : [saveBtn, cancelBtn]));
 			// Not when a rebuild already put the focus back where it was (keepTyping).
 			setTimeout(() => { if (document.activeElement && document.activeElement !== document.body) return; text.focus(); text.setSelectionRange(text.value.length, text.value.length); }, 0);
