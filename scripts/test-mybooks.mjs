@@ -357,6 +357,25 @@ const M = ctx.MyBooks;
   assert.ok(html.includes("fetch(TRIGGER_SYNC_URL + (quiet ? '&after=save' : '')"), "a save's sync asks for the 10-second floor, the button for the 2-minute cooldown");
 }
 
+// ---- The sync button stops at the books step, not the end of the run -----
+{
+  const step = (status, conclusion = null) => ({ name: 'Commit and push if changed', status, conclusion });
+  const job = (status, steps, conclusion = null) => [{ status, conclusion, started_at: 'T', steps }];
+  const plain = (x) => JSON.parse(JSON.stringify(x)); // out of the vm's realm
+  const at = (jobs) => plain(M.syncProgress(jobs));
+  assert.deepEqual(at([]), { state: 'waiting' }, 'no job yet');
+  assert.deepEqual(at(job('queued', [])), { state: 'waiting' });
+  assert.deepEqual(at(job('in_progress', [step('in_progress')])), { state: 'waiting' });
+  assert.deepEqual(at(job('in_progress', [step('completed', 'success')])), { state: 'done', since: 'T' }, 'done while Goodreads still runs');
+  assert.deepEqual(at(job('completed', [step('completed', 'success')], 'failure')), { state: 'done', since: 'T' }, 'a failed Goodreads replay is not a failed books sync');
+  assert.deepEqual(at(job('completed', [step('completed', 'skipped')], 'failure')), { state: 'failed', conclusion: 'failure' }, 'Hardcover unreadable');
+  assert.deepEqual(at(job('completed', [], 'cancelled')), { state: 'failed', conclusion: 'cancelled' });
+  const wf = readFileSync(new URL('../.github/workflows/sync-books.yml', import.meta.url), 'utf8');
+  const name = html.match(/BOOKS_STEP = '([^']+)'/)[1];
+  assert.ok(wf.includes(`- name: ${name}\n`), 'the page watches a step the workflow has');
+  assert.ok(wf.indexOf(name) < wf.indexOf('Replay changes to Goodreads'), 'which comes before the Goodreads replay');
+}
+
 // ---- Card names ----------------------------------------------------------------
 {
   for (const [id, name] of [['h-years', 'History'], ['h-reading', 'Reading'], ['h-finished', 'Finished']]) {

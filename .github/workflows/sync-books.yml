@@ -74,6 +74,8 @@ jobs:
           HARDCOVER_TOKEN: ${{ secrets.HARDCOVER_TOKEN }}
         run: node scripts/fetch-books.mjs
 
+      # mybooks.html watches for this step by name (syncProgress), so it need
+      # not wait for the Goodreads replay. Rename one, rename both.
       - name: Commit and push if changed
         env:
           SNAPSHOT_FILES: data/books.json

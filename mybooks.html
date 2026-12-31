@@ -994,6 +994,21 @@ var MyBooks = (function () {
 
 	// The viewer's own calendar day as YYYY-MM-DD (not UTC's, which is a day
 	// ahead on a US evening): the Finished add's default and latest date.
+	// Where a sync-books.yml run has got to, from GitHub's jobs list for it.
+	// The books are published once the "Commit and push if changed" step is
+	// done; the Goodreads replay after it (8s or more) changes nothing here,
+	// so the page doesn't wait for it, and its failure isn't the books'.
+	// `since` is GitHub's own clock, so it finds this run's commit only.
+	var BOOKS_STEP = 'Commit and push if changed';
+	function syncProgress(jobs) {
+		var job = (jobs || [])[0];
+		if (!job) return { state: 'waiting' };
+		var step = (job.steps || []).filter(function (s) { return s.name === BOOKS_STEP; })[0];
+		if (step && step.status === 'completed' && step.conclusion === 'success') return { state: 'done', since: job.started_at };
+		if (job.status === 'completed') return { state: 'failed', conclusion: job.conclusion };
+		return { state: 'waiting' };
+	}
+
 	function localDate(d) {
 		function two(n) { return (n < 10 ? '0' : '') + n; }
 		return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
@@ -1088,7 +1103,7 @@ var MyBooks = (function () {
 		editPayload: editPayload, mergeBook: mergeBook, insertBook: insertBook, searchMeta: searchMeta, matchBooks: matchBooks, discoverRows: discoverRows, releaseDay: releaseDay,
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated, sortFinished: sortFinished,
 		perYear: perYear, booksInYear: booksInYear, booksWithRating: booksWithRating, sortRecent: sortRecent, sortShelf: sortShelf, removeBook: removeBook, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
-		finishPayload: finishPayload, nextRating: nextRating, localDate: localDate,
+		finishPayload: finishPayload, nextRating: nextRating, localDate: localDate, syncProgress: syncProgress,
 		shortDate: shortDate, timeAgo: timeAgo, bookUrl: bookUrl, progressLine: progressLine, totalPages: totalPages,
 	};
 })();
@@ -2219,7 +2234,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	const LOGIN_URL = 'https://shamrock84-github-io.vercel.app/api/login';
 	const TRIGGER_SYNC_URL = 'https://shamrock84-github-io.vercel.app/api/trigger-sync?target=books';
 	// Public, unauthenticated reads (60 an hour per viewer's IP; a sync spends
-	// about a dozen): the run's outcome, and whether it committed a new file.
+	// about five): the run's progress, and whether it committed a new file.
 	const GH_API = 'https://api.github.com/repos/shamrock84/shamrock84.github.io';
 	// A file as committed at `sha`. Not API-rate-limited.
 	const repoFileUrl = (sha, path) => `https://raw.githubusercontent.com/shamrock84/shamrock84.github.io/${sha}/${path}`;
@@ -3017,17 +3032,18 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	// own 2-minute cooldown for the button, see `quiet` below for saves; login-gated, so the button is hidden when logged
 	// out). Unlike myFFL's button it can't just wait for the data file to
 	// change: the sync writes nothing when the library hasn't changed, so that
-	// wait would always time out. It watches the run instead, and once it has
-	// succeeded asks whether data/books.json got a commit since the click. If
+	// wait would always time out. It watches the run instead, and once its books
+	// step is done (M.syncProgress; not the Goodreads replay after it) asks whether data/books.json got a commit since the click. If
 	// so it reads the file pinned to that commit from raw.githubusercontent.com
 	// (public repo, CORS open, gzipped; a sha-pinned URL can't be served stale),
-	// so the new data shows about 20s after the click instead of after Pages'
+	// so the new data shows about 10-15s after the click instead of after Pages'
 	// 1.5-3 minute deploy. Only if that read fails does it wait for Pages.
 	// Page loads still read Pages: this route is only for the moment after a
 	// sync, so a GitHub outage or rate limit never touches an ordinary visit.
 	const syncBtn = document.getElementById('sync-btn');
 	const updatedEl = document.getElementById('subtitle');
 	let syncing = false;
+	let lastRunId = 0; // the run last watched, never matched again
 
 	async function ghJson(path) {
 		const r = await fetch(`${GH_API}${path}`, { cache: 'no-store', headers: { Accept: 'application/vnd.github+json' } });
@@ -3083,22 +3099,36 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 				return;
 			}
 			updatedEl.textContent = 'Syncing…';
-			// 1. The run: the newest dispatch created since the click (30s of
-			//    clock slack), until it completes. A run takes about 30-60s.
-			const since = new Date(startedAt - 30000).toISOString();
-			let run = null;
-			for (let i = 0; i < 24 && !(run && run.status === 'completed'); i++) {
-				await sleep(10000);
+			// 1. The run, until its books step is done (about 10s). The endpoint
+			//    names the run it started; if it couldn't, the newest dispatch
+			//    since the click (30s of clock slack) that isn't the last one
+			//    watched. Every 3s at first, then every 10s for a run stuck in
+			//    GitHub's queue, to stay inside the 60 reads an hour.
+			let runId = body.runId || null;
+			let progress = { state: 'waiting' };
+			for (let i = 0; i < 32 && progress.state === 'waiting'; i++) {
+				await sleep(i === 0 ? 7000 : i < 12 ? 3000 : 10000);
 				try {
-					const list = await ghJson(`/actions/workflows/sync-books.yml/runs?event=workflow_dispatch&per_page=5`);
-					run = (list.workflow_runs || []).find((r) => Date.parse(r.created_at) >= startedAt - 30000) || null;
+					if (!runId) {
+						const list = await ghJson('/actions/workflows/sync-books.yml/runs?event=workflow_dispatch&per_page=5');
+						const run = (list.workflow_runs || []).find((r) => r.id > lastRunId && Date.parse(r.created_at) >= startedAt - 30000);
+						if (!run) continue;
+						runId = run.id;
+					}
+					progress = MyBooks.syncProgress((await ghJson(`/actions/runs/${runId}/jobs`)).jobs);
 				} catch (e) { /* a hiccup: try again next tick */ }
 			}
-			if (!run || run.status !== 'completed') { finish('Slow — reload in a bit'); return; }
-			if (run.conclusion !== 'success') { finish('Sync failed', `The Hardcover sync run ended "${run.conclusion}". Its log is in GitHub Actions.`); return; }
+			if (runId) lastRunId = runId;
+			if (progress.state === 'waiting') { finish('Slow — reload in a bit'); return; }
+			if (progress.state === 'failed') { finish('Sync failed', `The Hardcover sync run ended "${progress.conclusion}". Its log is in GitHub Actions.`); return; }
 			// 2. Did it commit? No commit means nothing in the library changed.
+			//    Asked twice, as the push may be only a second old.
 			let commits = [];
-			try { commits = await ghJson(`/commits?path=data/books.json&since=${encodeURIComponent(since)}&per_page=1`); } catch (e) { /* treat as unknown below */ }
+			try {
+				const q = `/commits?path=data/books.json&since=${encodeURIComponent(progress.since)}&per_page=1`;
+				commits = await ghJson(q);
+				if (!commits.length) { await sleep(2000); commits = await ghJson(q); }
+			} catch (e) { commits = null; /* unknown: wait for Pages below */ }
 			if (Array.isArray(commits) && !commits.length) {
 				finish('Up to date — no changes');
 				setTimeout(() => { if (!syncing) updatedEl.textContent = restore; }, 6000);

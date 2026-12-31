@@ -169,14 +169,18 @@ export default async function handler(req, res) {
           'X-GitHub-Api-Version': '2022-11-28',
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ ref: REF }),
+        // return_run_details: GitHub answers with the run it started, so
+        // myBooks can watch that run instead of guessing it from a list.
+        body: JSON.stringify({ ref: REF, return_run_details: true }),
       }
     );
     if (!ghRes.ok) {
       const bodyText = await ghRes.text();
       throw new Error(`GitHub API returned ${ghRes.status}: ${bodyText.slice(0, 300)}`);
     }
-    res.status(200).json({ ok: true });
+    // The dispatch has happened, so an unreadable answer is not a failure.
+    const run = await ghRes.json().catch(() => null);
+    res.status(200).json({ ok: true, ...(run?.workflow_run_id ? { runId: run.workflow_run_id } : {}) });
   } catch (err) {
     await cooldown.release();
     res.status(502).json({ error: `Failed to trigger sync: ${err.message}` });
