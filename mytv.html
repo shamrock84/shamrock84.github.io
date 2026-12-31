@@ -445,8 +445,8 @@
 		/* The Admin tab's count of open tasks (updateAdminTabBadge). */
 		.tab-badge { display: inline-block; min-width: 1.15rem; margin-left: 0.35rem; padding: 0 0.3rem; border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.72rem; line-height: 1.15rem; text-align: center; box-sizing: border-box; }
 		.tab-btn.active .tab-badge { background: #fff; color: var(--accent); }
-		/* A two-view card's switch (Finished: Recent / Rating; Discover:
-		   Anticipated / Popular; Did not finish: Recent / Rating): small pills, the tabs' look, at the right of
+		/* A card's view switch (Finished: Recent / Rating; Discover:
+		   Anticipated / Popular / Newest; Did not finish: Recent / Rating): small pills, the tabs' look, at the right of
 		   the head with the count after it (setCardView). */
 		.view-toggle { display: inline-flex; gap: 0.3rem; margin-left: auto; }
 		.view-btn {
@@ -683,6 +683,7 @@
 					<div class="view-toggle" role="group" aria-label="Show in Discover">
 						<button type="button" class="view-btn active" data-card="discover" data-view="anticipated" aria-pressed="true">Anticipated</button>
 						<button type="button" class="view-btn" data-card="discover" data-view="popular" aria-pressed="false">Popular</button>
+						<button type="button" class="view-btn" data-card="discover" data-view="newest" aria-pressed="false">Newest</button>
 					</div>
 					<span class="card-note" id="discover-note"></span>
 				</div>
@@ -963,7 +964,7 @@ var MyTV = (function () {
 		}
 		return null;
 	}
-	// A Trakt chart (model.anticipated or model.popular), less every show
+	// A Trakt chart (model.anticipated, .popular or .newest), less every show
 	// already on another card (Watching, Caught up, Finished, Did not finish,
 	// Want to watch): the chart's new shows only.
 	function chartRows(model, key) {
@@ -2517,10 +2518,10 @@ var MyTV = (function () {
 		updateStrip(id);
 	}
 	const STRIPS = ['review', 'discover'];
-	// Three cards each show one of two views, switched by a toggle in the
+	// Three cards each show one of their views, switched by a toggle in the
 	// head (.view-btn, data-card/data-view): Finished (ids say `review`) sorts
 	// Recent or Rating (MyTV.byRating); Discover is Trakt's
-	// Anticipated or Popular chart; Did not finish is ordered by Recent (the
+	// Anticipated or Popular chart, or its Newest premieres; Did not finish is ordered by Recent (the
 	// server's order, last watched first) or Rating (MyTV.byRating). Each
 	// card's last view is kept in this browser (its `key`, like the tab);
 	// with nothing (or anything else) stored it opens on `start`, else its
@@ -2531,7 +2532,7 @@ var MyTV = (function () {
 	// `orders` naming each in the button's title); a new view starts unreversed.
 	const CARD_VIEWS = {
 		review: { key: 'tvReviewView', views: ['recent', 'rating'], orders: { recent: ['Last finished first', 'First finished first'], rating: ['Best first', 'Worst first'] } },
-		discover: { key: 'tvDiscoverView', views: ['anticipated', 'popular'] },
+		discover: { key: 'tvDiscoverView', views: ['anticipated', 'popular', 'newest'] },
 		dropped: { key: 'tvDroppedView', views: ['recent', 'rating'], start: 'rating', orders: { recent: ['Most recent first', 'Oldest first'], rating: ['Best first', 'Worst first'] } },
 	};
 	const cardView = {}, cardReverse = {};
@@ -2723,7 +2724,7 @@ var MyTV = (function () {
 	}
 
 	// ---- Discover's + and − ------------------------------------------------
-	// The same on Anticipated and Popular (both Discover views). + is search's "+ Want to watch"
+	// The same on every Discover view. + is search's "+ Want to watch"
 	// (addToWatchlist above); the show then sits on Want to watch, so it
 	// leaves both cards. − ignores it for good, on both cards (`action:
 	// 'anticipated-ignore'`, one list stored server-side, nothing sent to
@@ -2731,7 +2732,7 @@ var MyTV = (function () {
 	function chartActions(row) {
 		if (!isLoggedIn()) return null;
 		const add = el('button', { type: 'button', class: `tile-btn${watchBusy === `wl:${row.id}` ? ' busy' : ''}`, text: '+', title: 'Add to Want to watch', 'aria-label': `Add ${row.title} to Want to watch` });
-		const ignore = el('button', { type: 'button', class: `tile-btn ignore${watchBusy === `ignore:${row.id}` ? ' busy' : ''}`, text: '−', title: 'Not interested: hide it from Anticipated and Popular', 'aria-label': `Hide ${row.title}` });
+		const ignore = el('button', { type: 'button', class: `tile-btn ignore${watchBusy === `ignore:${row.id}` ? ' busy' : ''}`, text: '−', title: 'Not interested: hide it from Discover', 'aria-label': `Hide ${row.title}` });
 		add.disabled = ignore.disabled = watchBusy !== null;
 		add.addEventListener('click', () => addToWatchlist(row));
 		ignore.addEventListener('click', () => ignoreChartShow(row, true));
@@ -2748,7 +2749,7 @@ var MyTV = (function () {
 			shows = r.model;
 			watchBusy = null;
 			renderShows();
-			setStatus(ignore ? `Hid ${row.title} from Anticipated and Popular.` : `${row.title} is back.`, 'ok');
+			setStatus(ignore ? `Hid ${row.title} from Discover.` : `${row.title} is back.`, 'ok');
 			if (ignore) {
 				const undo = el('button', { type: 'button', class: 'undo-link', text: 'Undo' });
 				undo.addEventListener('click', () => ignoreChartShow(row, false));
@@ -2944,15 +2945,16 @@ var MyTV = (function () {
 		});
 		const reviewAll = reviewRows(shows), reviewShown = byPageQuery(reviewAll);
 		fillStrip('review', reviewShown, emptyText(reviewAll, reviewShown, 'No finished shows yet.'), null, reviewAll.length);
-		// Discover: Trakt's public Anticipated or Popular chart in its order
-		// (not yours; the model's `anticipated`/`popular`, null when the read
-		// failed), less the shows already on another card (MyTV.chartRows).
+		// Discover: Trakt's public Anticipated or Popular chart in its order, or
+		// Newest, the last 90 days' series premieres, latest first (not yours;
+		// the model's `anticipated`/`popular`/`newest`, null when the read
+		// failed, missing from a model built before the view existed), less the shows already on another card (MyTV.chartRows).
 		// Same tiles, with its network (manager prefers streaming originals to
 		// network TV), + (Want to watch, which also takes it off) and −
 		// (ignore) and its premiere date.
-		const chart = cardView.discover, chartName = chart === 'popular' ? 'Popular' : 'Anticipated';
+		const chart = cardView.discover, chartName = { anticipated: 'Anticipated', popular: 'Popular', newest: 'Newest' }[chart];
 		const chartAll = MyTV.chartRows(shows, chart), chartShown = byPageQuery(chartAll);
-		fillStrip('discover', chartShown, shows[chart] === null ? `Couldn't load Trakt's ${chartName} list. Try the refresh button.` : emptyText(chartAll, chartShown, `Nothing new on Trakt's ${chartName} list.`), (r) => [tileNet(r), chartActions(r), meta2(r.firstAired ? MyTV.ctDate(r.firstAired) : (r.year ? String(r.year) : ''))], chartAll.length);
+		fillStrip('discover', chartShown, !shows[chart] ? `Couldn't load Trakt's ${chartName} list. Try the refresh button.` : emptyText(chartAll, chartShown, `Nothing new on Trakt's ${chartName} list.`), (r) => [tileNet(r), chartActions(r), meta2(r.firstAired ? MyTV.ctDate(r.firstAired) : (r.year ? String(r.year) : ''))], chartAll.length);
 		renderRateBar();
 
 		// Want to watch: yet to premiere first, soonest first, then newest added

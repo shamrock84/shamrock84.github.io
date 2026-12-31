@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { publicShows, SHOWS_LAST_KEY, sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, unstartShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, MAX_PREMIERE_EPISODES, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE, UNKNOWN_DAY } from '../api/_lib/tvshows.mjs';
+import { newestPaths, publicShows, SHOWS_LAST_KEY, sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, unstartShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, MAX_PREMIERE_EPISODES, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE, UNKNOWN_DAY } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -421,6 +421,18 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.deepEqual(pop.map((r) => [r.id, r.title, r.firstAired]), [[80, 'Pitt', '2025-01-09T02:00:00.000Z']]);
   assert.equal(pop[0].listCount, undefined);
   assert.equal(buildShowsModel({ popular: null, now: NOW }).popular, null);
+  // Newest: calendar entries, latest premiere first, whatever order they came
+  // in; nothing yet to air, one tile a show, anime and ignored shows out.
+  const prem = (id, days, extra = {}) => ({ first_aired: daysAgo(days), episode: { season: 1, number: 1 }, show: { title: `N${id}`, ids: { trakt: id }, ...extra } });
+  const fresh = [prem(90, 40), prem(91, 2), prem(92, -1), prem(93, 5, { genres: ['anime'] }), prem(94, 3), prem(91, 2), prem(95, 1), { first_aired: daysAgo(1) }];
+  const nw = buildShowsModel({ newest: fresh, ignoredAnticipated: { 94: { at: NOW } }, now: NOW }).newest;
+  assert.deepEqual(nw.map((r) => r.id), [95, 91, 90]);
+  assert.equal(nw[0].firstAired, daysAgo(1));
+  assert.equal(nw[0].listCount, undefined);
+  assert.equal(buildShowsModel({ newest: null, now: NOW }).newest, null);
+  // Its reads: 30-day windows, back to back, the first ending today. One
+  // longer read is cut short by Trakt without an error.
+  assert.deepEqual(newestPaths(Date.parse('2026-12-31T12:00:00Z')).map((p) => p.match(/new\/(.+)\?extended=full,images$/)[1]), ['2026-12-02/30', '2026-11-02/30', '2026-10-03/30']);
   // An ignored show (the card's −) is left out.
   assert.deepEqual(buildShowsModel({ watched, anticipated, ignoredAnticipated: { 50: { at: NOW } }, index: indexFrom(watched), now: NOW }).anticipated.map((r) => r.id), [51]);
 }
@@ -431,16 +443,19 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   const chart = [{ list_count: 9, show: { title: 'Soon', ids: { trakt: 50 } } }, { list_count: 8, show: { title: 'Later', ids: { trakt: 51 } } }];
   const popChart = [{ title: 'Soon', ids: { trakt: 50 } }, { title: 'Hit', ids: { trakt: 52 } }];
   let popularPath = '';
+  let newestFails = '';
+  const newChart = [{ first_aired: new Date(NOW - 86400000).toISOString(), show: { title: 'Soon', ids: { trakt: 50 } } }, { first_aired: new Date(NOW - 2 * 86400000).toISOString(), show: { title: 'Fresh', ids: { trakt: 53 } } }];
   const answer = (body) => ({ status: 200, text: async () => JSON.stringify(body), headers: new Map() });
-  const fetchFn = async (url, init) => (url.includes('/shows/anticipated') ? answer(chart) : url.includes('/shows/popular') ? (popularPath = url, answer(popChart)) : t.ctx.fetchFn(url, init));
+  const fetchFn = async (url, init) => (url.includes('/shows/anticipated') ? answer(chart) : url.includes('/shows/popular') ? (popularPath = url, answer(popChart)) : url.includes('/calendars/all/shows/new/') ? (newestFails && url.includes(newestFails) ? { ...answer(null), status: 500 } : answer(newChart)) : t.ctx.fetchFn(url, init));
   const ctx = { ...t.ctx, fetchFn };
-  const charts = buildShowsModel({ anticipated: chart, popular: popChart, now: NOW });
-  await t.kv.set(SHOWS_CACHE_KEY, { ...t.model, anticipated: charts.anticipated, popular: charts.popular });
+  const charts = buildShowsModel({ anticipated: chart, popular: popChart, newest: newChart, now: NOW });
+  await t.kv.set(SHOWS_CACHE_KEY, { ...t.model, anticipated: charts.anticipated, popular: charts.popular, newest: charts.newest });
   await t.kv.set(ANTICIPATED_IGNORED_KEY, { 99: { at: 'x' } });
   const before = t.calls.length;
   const r = await ignoreAnticipated({ ...ctx, show: 50 });
   assert.deepEqual(r.model.anticipated.map((x) => x.id), [51]);
-  assert.deepEqual(r.model.popular.map((x) => x.id), [52], 'one − hides it from both cards');
+  assert.deepEqual(r.model.popular.map((x) => x.id), [52], 'one − hides it from every chart');
+  assert.deepEqual(r.model.newest.map((x) => x.id), [53]);
   assert.deepEqual(Object.keys(await t.kv.get(ANTICIPATED_IGNORED_KEY)).sort(), ['50', '99'], 'added; an earlier ignore kept (never pruned)');
   assert.equal((await t.kv.get(ANTICIPATED_IGNORED_KEY))[50].title, 'Soon');
   assert.equal(t.calls.length, before, 'no Trakt call at all: a cache patch');
@@ -449,6 +464,13 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   const rebuiltModel = await loadShows({ ...ctx, refresh: true });
   assert.deepEqual(rebuiltModel.anticipated.map((x) => x.id), [51]);
   assert.deepEqual(rebuiltModel.popular.map((x) => x.id), [52]);
+  assert.deepEqual(rebuiltModel.newest.map((x) => x.id), [53], 'the three windows, each show once');
+  // One window failing says so (null), never a list with a silent gap; the rest of the page loads.
+  newestFails = newestPaths(ctx.now)[1].split('?')[0];
+  const partial = await loadShows({ ...ctx, refresh: true });
+  assert.equal(partial.newest, null);
+  assert.deepEqual(partial.popular.map((x) => x.id), [52]);
+  newestFails = '';
   assert.ok(/\/shows\/popular\?extended=full,images&page=1&limit=100$/.test(popularPath), `Popular reads one page of 100: ${popularPath}`);
   // Undo: back on the card.
   const u = await ignoreAnticipated({ ...ctx, show: 50, ignore: false });
@@ -1323,9 +1345,9 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
   // first is the default), so a renamed view can't leave a dead button.
   const toggles = {};
   for (const m of html.matchAll(/data-card="(\w+)" data-view="(\w+)"/g)) (toggles[m[1]] ||= []).push(m[2]);
-  assert.deepEqual(toggles, { review: ['recent', 'rating'], dropped: ['recent', 'rating'], discover: ['anticipated', 'popular'] }, 'Finished: Recent, Rating; Did not finish: Recent, Rating; Discover: Anticipated, Popular');
+  assert.deepEqual(toggles, { review: ['recent', 'rating'], dropped: ['recent', 'rating'], discover: ['anticipated', 'popular', 'newest'] }, 'Finished: Recent, Rating; Did not finish: Recent, Rating; Discover: Anticipated, Popular, Newest');
   assert.ok(html.includes("review: { key: 'tvReviewView', views: ['recent', 'rating'], orders:"));
-  assert.ok(html.includes("discover: { key: 'tvDiscoverView', views: ['anticipated', 'popular'] },"));
+  assert.ok(html.includes("discover: { key: 'tvDiscoverView', views: ['anticipated', 'popular', 'newest'] },"));
   assert.ok(html.includes("const reviewRows = (m) => cardView.review === 'rating' ? MyTV.byRating(m.finished, cardReverse.review)"));
   assert.match(html, /review: reviewRows,/, 'the rating bar follows the view');
   assert.ok(!html.includes("setCardView('review'"), 'the totals leave the chosen sort alone');

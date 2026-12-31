@@ -44,6 +44,13 @@
 //     2018-06-25 (688), 2019-11-06 (228), 2020-08-28 (461). Cards: Watching 19,
 //     Stalled 22, Caught up 102, Finished 30 (before: 63 / 58 / 41 / 11, from
 //     episode counts of 0).
+//   RUN 5 (2026-12-31, for Discover's Newest): /calendars/all/shows/new/<start>/<days>
+//     lists every series premiere, already curated: 10 for December, 23 for
+//     November, 49 for October, 37 for September (much of it anime). No
+//     country or language filter is needed. Items are { first_aired, episode,
+//     show }, only roughly in date order. A long span is cut short with a 200
+//     and no paging headers: 180 days from 07-05 ended 08-17, 90 days from
+//     10-03 ended 11-14; 33 days came back whole. Ask for 30 at a time.
 //   Inputs since RUN 3: `paths` (space-separated, replaces the default list)
 //   and `shows` (summarises the Shows tab's model).
 
