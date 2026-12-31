@@ -12,10 +12,11 @@
 // a file with its token instead of pointing an <img> at it.
 //
 // A reference that leaves the task list takes its bytes with it
-// (releaseDroppedFiles, called after every task write in plans.js, vikings.js,
+// (deleted, or completed: mergeTasks in plans.js keeps no files on a done task;
+// releaseDroppedFiles, called after every task write in plans.js, vikings.js,
 // bangers.js and fam.js). An absent `files` means "not mentioned", never "none":
 // a device holding a copy of the task from before the file was attached would
-// otherwise delete it by ticking the task done. Removing the last one is an
+// otherwise delete it by moving the task. Removing the last one is an
 // explicit `[]` (keepUnmentionedFiles).
 
 import { randomBytes } from 'node:crypto';

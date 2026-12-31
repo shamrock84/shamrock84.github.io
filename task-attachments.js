@@ -119,7 +119,7 @@
 		}).then(function (body) {
 			dropUpload(taskId, item);
 			var files = opts.files(taskId);
-			// The task was deleted, or the chip dismissed, while this was on its way.
+			// The task was deleted or completed, or the chip dismissed, while this was on its way.
 			if (!files || item.dismissed) { post({ remove: body.file.id }).catch(function () {}); return; }
 			opts.update(taskId, files.concat(body.file));
 		}).catch(function (err) {
@@ -139,7 +139,9 @@
 	// ---- a row's attachments ---------------------------------------------------
 	function fillRow(box) {
 		var taskId = box.dataset.task;
-		var files = opts.files(taskId) || [];
+		var files = opts.files(taskId);
+		// Completed: a failed upload goes too; one still on its way is removed when it lands.
+		if (!files) { files = []; uploads[taskId] = []; }
 		var pending = uploads[taskId] || [];
 		box.textContent = '';
 		files.forEach(function (f) {
@@ -337,8 +339,8 @@
 	].join('\n');
 
 	window.TaskFiles = {
-		// { token(): string, files(taskId): list or undefined if there is no such
-		// task, update(taskId, files): save the new list }
+		// { token(): string, files(taskId): list, or undefined if there is no such
+		// open task (completing one deletes its attachments), update(taskId, files): save the new list }
 		init: function (o) {
 			opts = o;
 			document.head.appendChild(node('style', '', css));

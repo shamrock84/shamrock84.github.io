@@ -5482,7 +5482,7 @@
 		function setTaskDone(id, done) {
 			const tasks = loadTasks();
 			if (!tasks[id]) return;
-			tasks[id] = { ...tasks[id], done, completedAt: done ? Date.now() : null };
+			tasks[id] = { ...tasks[id], done, completedAt: done ? Date.now() : null, files: [] }; // completing a task deletes its attachments
 			writeTasksLocal(tasks);
 			recordTaskEdit(id, tasks[id]);
 			schedulePlanPush();
@@ -5514,7 +5514,7 @@
 			token: () => authToken,
 			files: (id) => {
 				const task = loadTasks()[id];
-				return task ? task.files || [] : undefined;
+				return task && !task.done ? task.files || [] : undefined;
 			},
 			update: (id, files) => editTask(id, { files }),
 		});
@@ -17876,7 +17876,7 @@
 						const cancelBtn = el('button', { type: 'button', class: 'planning-icon-btn', title: 'Cancel', text: '✕' });
 						cancelBtn.addEventListener('click', () => taskPopover.close());
 						// Read afresh: an upload may have landed since this row was drawn.
-						const editPicker = taskFiles?.picker(id, (loadTasks()[id] || t).files || [], editText);
+						const editPicker = t.done ? null : taskFiles?.picker(id, (loadTasks()[id] || t).files || [], editText);
 						if (editPicker) actions.appendChild(editPicker.button);
 						actions.appendChild(saveBtn);
 						actions.appendChild(cancelBtn);
