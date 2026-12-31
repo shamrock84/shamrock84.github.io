@@ -72,6 +72,7 @@ function makeFakeStore() {
 let store;
 let githubCalls = 0;
 let githubOk = true;
+let githubNoRun = false; // GitHub answering without the run it started
 let lastGithubUrl = '';
 globalThis.fetch = async (url, init = {}) => {
 	if (String(url).startsWith(STORE_URL)) return store.handle(String(url), init);
@@ -79,7 +80,7 @@ globalThis.fetch = async (url, init = {}) => {
 		githubCalls++;
 		lastGithubUrl = String(url);
 		return githubOk
-			? { ok: true, status: 204, text: async () => '' }
+			? { ok: true, status: 200, text: async () => '', json: async () => { if (githubNoRun) throw new Error('empty'); return { workflow_run_id: 4242 }; } }
 			: { ok: false, status: 500, text: async () => 'boom' };
 	}
 	throw new Error(`unexpected fetch ${url}`);
@@ -368,7 +369,9 @@ const sync = (handler) => call(handler, { token: createToken(process.env.SESSION
 
 	assert.equal((await call(handler, { url: '/api/trigger-sync?target=books&after=save' })).statusCode, 401, 'login-gated too');
 	assert.equal((await button()).statusCode, 200, 'a button sync');
-	assert.equal((await save()).statusCode, 200, 'does not block a save sync right after it');
+	const saved = await save();
+	assert.equal(saved.statusCode, 200, 'does not block a save sync right after it');
+	assert.equal(saved.body.runId, 4242, 'and names the run it started, for the page to watch');
 	assert.match(lastGithubUrl, /\/workflows\/sync-books\.yml\/dispatches$/, 'which goes to the books workflow');
 	const refused = await save();
 	assert.equal(refused.statusCode, 429, 'two save syncs inside the floor: the second is refused');
@@ -376,7 +379,11 @@ const sync = (handler) => call(handler, { token: createToken(process.env.SESSION
 	assert.match(refused.body.error, /few seconds/, 'and a message that says seconds, not minutes');
 	assert.ok(BOOKS_SAVE_COOLDOWN_MS <= 15 * 1000, 'the floor stays seconds: a minutes-long window is what refused the second save');
 	store.advance(BOOKS_SAVE_COOLDOWN_MS + 1);
-	assert.equal((await save()).statusCode, 200, 'a save a few seconds later dispatches again');
+	githubNoRun = true;
+	const unnamed = await save();
+	githubNoRun = false;
+	assert.equal(unnamed.statusCode, 200, 'a save a few seconds later dispatches again, even if GitHub names no run');
+	assert.ok(!('runId' in unnamed.body), 'and then the page looks the run up itself');
 	assert.equal((await button()).statusCode, 429, "save syncs never reset the button's 2-minute cooldown");
 	assert.ok(store.data.has('sync:books:save:cooldown') && store.data.has('sync:books:cooldown'), 'two separate keys');
 	assert.equal((await call(handler, { token, url: '/api/trigger-sync?after=save' })).statusCode, 200, 'after=save on rosters is a plain rosters sync');
