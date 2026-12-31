@@ -563,6 +563,25 @@
 		.ql-nick, .ql-group { flex: 1 1 7rem; }
 		.ql-style { flex: 0 0 auto; }
 		.ql-row .task-input { width: 100%; min-width: 0; box-sizing: border-box; }
+		/* iOS/iPadOS Safari draws a native date control that ignores the page's input
+		   sizing: taller than its neighbours, value centred, and wider than its flex
+		   cell, so it spills over the next field. Dropping the native appearance and
+		   pinning the width and height to a text input's puts it back in line; the
+		   picker still opens on tap. Copied from fish.html; keep in step. */
+		.task-input[type="date"] {
+			-webkit-appearance: none;
+			appearance: none;
+			display: block;
+			width: 100%;
+			max-width: 100%;
+			min-width: 0;
+			line-height: 1.25;
+			height: calc(1.25em + 0.7rem + 2px);
+			text-align: left;
+			color-scheme: light dark; /* the calendar icon follows the page's light/dark mode */
+		}
+		.task-input[type="date"]::-webkit-date-and-time-value { text-align: left; min-height: 1.25em; margin: 0; padding: 0; }
+		.task-input[type="date"]::-webkit-datetime-edit { padding: 0; }
 		.ql-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.8rem; }
 		.ql-errors { color: var(--ir-text); font-size: 0.85rem; margin: 0.5rem 0 0; padding-left: 1.1rem; }
 		.ql-note { color: var(--muted); font-size: 0.8rem; margin: 0.6rem 0 0; }

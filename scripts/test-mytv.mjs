@@ -73,7 +73,7 @@ const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
 // ---- The task scripts and workflows know TV_TASKS ---------------------------------
 {
-  for (const f of ['fetch-tasks', 'mark-tasks-done', 'rename-task-category']) {
+  for (const f of ['mark-tasks-done', 'rename-task-category']) {
     const src = readFileSync(new URL(`./${f}.mjs`, import.meta.url), 'utf8');
     assert.ok(src.includes("process.env.TV_TASKS === '1'") && src.includes('tvtasks'), `${f}.mjs handles TV_TASKS`);
     const wf = readFileSync(new URL(`../.github/workflows/${f}.yml`, import.meta.url), 'utf8');

@@ -373,7 +373,7 @@ const M = ctx.MyBooks;
   for (const r of ['bookstasks', 'booksquicklinks']) assert.ok(html.includes(`resource=${r}`) || html.includes(`resource: '${r}'`), `mybooks.html uses ${r}`);
   assert.ok(!/resource(=|: ')(tasks|quicklinks|fishtasks|fishquicklinks)\b/.test(html), "mybooks.html must not touch another site's resources");
   assert.ok(html.includes('<script src="/analytics.js" async></script>'), 'pages with a login load analytics.js');
-  for (const f of ['fetch-tasks', 'mark-tasks-done', 'rename-task-category']) {
+  for (const f of ['mark-tasks-done', 'rename-task-category']) {
     const src = readFileSync(new URL(`./${f}.mjs`, import.meta.url), 'utf8');
     assert.ok(src.includes("process.env.BOOKS_TASKS === '1'") && src.includes('bookstasks'), `${f}.mjs handles BOOKS_TASKS`);
     const wf = readFileSync(new URL(`../.github/workflows/${f}.yml`, import.meta.url), 'utf8');

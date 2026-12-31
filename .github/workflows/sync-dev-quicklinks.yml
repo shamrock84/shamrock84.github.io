@@ -5,7 +5,7 @@ name: Sync Dev Quick Links (manual)
 # group against myFFL's (config/leagues.json, the source of truth) and, for the
 # sites named in `apply`, rewrites just that group (see the script's header).
 # Reads need no login; writes use the same SITE_PASSWORD repo secret as
-# fetch-tasks.yml. Leave `apply` empty for a report only.
+# mark-tasks-done.yml. Leave `apply` empty for a report only.
 on:
   workflow_dispatch:
     inputs:

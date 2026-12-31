@@ -4,7 +4,7 @@ name: Add Tasks Card Items (manual)
 # Runs scripts/add-tasks.mjs, which WRITES to api/plans.js's shared store
 # using mode:'merge' with brand-new ids only, so it can add tasks but never
 # change or delete an existing one (see that script's header). Same
-# SITE_PASSWORD repo secret fetch-tasks.yml uses.
+# SITE_PASSWORD repo secret mark-tasks-done.yml uses.
 #
 # `tasks` is newline-separated task text, one task per line. Passed through as
 # env vars rather than shell arguments so a task's own quotes can't break the

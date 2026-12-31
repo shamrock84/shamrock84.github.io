@@ -1,4 +1,4 @@
-// Add counterpart to fetch-tasks.mjs and mark-tasks-done.mjs: appends new
+// Add counterpart to fetch-all-tasks.mjs and mark-tasks-done.mjs: appends new
 // Tasks-card entries to the shared store (api/plans.js -> Upstash), so Claude
 // can file follow-up work for the manager without anyone opening the page.
 //

@@ -5,7 +5,7 @@
 // writes nothing. Run by probe-hardcover-writes.yml with timing_test ticked,
 // next to phaseTiming, which times Hardcover directly from the runner.
 //
-// Input: SITE_PASSWORD (repository secret, as fetch-tasks.mjs).
+// Input: SITE_PASSWORD (repository secret, as mark-tasks-done.yml).
 // Output goes to the public Actions log: timings, statuses and hit counts,
 // never the token.
 const API_BASE = process.env.MYFFL_API_BASE || 'https://shamrock84-github-io.vercel.app';

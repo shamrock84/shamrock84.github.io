@@ -3,11 +3,12 @@ name: Mark Tasks Card Items Done (manual)
 # Deliberately workflow_dispatch ONLY — never add a schedule trigger here.
 # Runs scripts/mark-tasks-done.mjs, which WRITES to api/plans.js's shared
 # store (see that script's own header for the mode:'replace' reasoning).
-# Same SITE_PASSWORD repo secret fetch-tasks.yml uses.
+# Needs the SITE_PASSWORD repo secret, the same value as in Vercel.
+# The run log is public and shows the text of the tasks it marks.
 #
 # The `tasks` input is newline-separated exact task text, one task per line,
 # matched against the Tasks card's own `text` field — copy it verbatim
-# (including punctuation) from a fetch-tasks.yml run. Passed through as an
+# (including punctuation) from scripts/fetch-all-tasks.mjs. Passed through as an
 # env var rather than a shell argument so a task's own apostrophe or quote
 # marks can't break the run step's quoting.
 on:

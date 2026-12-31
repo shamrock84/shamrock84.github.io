@@ -1,6 +1,6 @@
 // Read-only CLI: every site's open tasks in one read, with their attachments.
 // What the scheduled task sweep uses (CLAUDE.md, "Working through the Tasks
-// card"). fetch-tasks.mjs is the older one-site version behind fetch-tasks.yml.
+// card"). It replaced fetch-tasks.yml, whose log published every task.
 //
 // No password: the server takes a read-only key (TASKS_READ_KEY in Vercel,
 // tasksKeyOk in api/_lib/auth.mjs) in the X-Tasks-Key header. In the

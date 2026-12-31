@@ -4,7 +4,7 @@ name: Rename a myFish fisherman (manual)
 # Runs scripts/rename-fish-name.mjs: renames one fisherman across the saved
 # myFish trips (the trip log in Upstash, which a sandbox can't reach). Leave
 # `apply` off for a report only; turn it on to save. Writes use the same
-# SITE_PASSWORD repo secret as fetch-tasks.yml.
+# SITE_PASSWORD repo secret as mark-tasks-done.yml.
 on:
   workflow_dispatch:
     inputs:
