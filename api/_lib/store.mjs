@@ -59,6 +59,11 @@ export async function storeRelease(store, key) {
   await storePipeline(store, [['DEL', key]]);
 }
 
+// Removes many keys in one command; missing ones are ignored.
+export async function storeReleaseAll(store, keys) {
+  if (keys.length) await storePipeline(store, [['DEL', ...keys]]);
+}
+
 // Reads several counters at once; a missing key reads as 0.
 export async function storeCounts(store, keys) {
   const results = await storePipeline(store, keys.map((k) => ['GET', k]));

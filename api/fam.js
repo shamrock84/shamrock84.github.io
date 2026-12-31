@@ -124,6 +124,9 @@
 // from a Public Website link, https://www.icloud.com/sharedalbum/#<token>: the newer
 // photos.icloud.com/shared/album/055-… links 404 on this API. A change to it needs a deploy.)
 //
+// `?resource=taskfile` holds the files attached to any site's tasks, login-gated
+// both ways (api/_lib/taskfiles.mjs).
+//
 // A third resource, `?resource=photos`, is the Photos card's public iCloud
 // Shared Album (api/_lib/sharedalbum.mjs). It touches no store, needs no login
 // (the Family tab is public, and the album link is already shareable) and reads
@@ -157,6 +160,7 @@ import { validateTaskPatch, applyTaskPatch, validateQuickLinks, normalizeQuickLi
 import { TASKS_KEY as BANGERS_TASKS_KEY } from './bangers.js';
 import { validateTrips, normalizeTrips, SEED_TRIPS } from './_lib/fishtrips.mjs';
 import { catchesKey, validateCatchRequest, planCatches, tripsWithCatches, catchList, cleanName, cleanPasscode, validateCodes, CODES_KEY } from './_lib/fishcatches.mjs';
+import { handleTaskFile, releaseDroppedFiles } from './_lib/taskfiles.mjs';
 import { validateLures, normalizeLures, decodeLurePhoto, isLureId } from './_lib/fishlures.mjs';
 import { startLink, pollLink, linkStatus, unlink, traktGet, traktWrite } from './_lib/trakt.mjs';
 import { loadShows, publicShows, SHOWS_LAST_KEY, markWatched, unmarkWatched, searchShows, addToWatchlist, removeFromWatchlist, restoreShow, clearStartedFromWatchlist, rateShow, setHold, dropShow, startShow, unstartShow, restoreWatchedDropped, ignoreAnticipated, SHOWS_CACHE_KEY } from './_lib/tvshows.mjs';
@@ -436,6 +440,10 @@ async function handleStoreResource(req, res, resource) {
       res.status(200).json({ counts });
       return;
     }
+    if (resource === 'taskfile') {
+      await handleTaskFile(req, res, store);
+      return;
+    }
     if (resource === 'fishtrips') {
       if (req.method === 'GET') {
         const stored = await storeGet(store, FISH_TRIPS_KEY);
@@ -532,6 +540,7 @@ async function handleStoreResource(req, res, resource) {
       return;
     }
     await storeSet(store, tasksKey, nextTasks);
+    await releaseDroppedFiles(store, storedTasks, nextTasks);
     res.status(200).json({ tasks: nextTasks });
   } catch (err) {
     res.status(502).json({ error: `Store unavailable: ${err.message}` });
@@ -1384,14 +1393,14 @@ export default async function handler(req, res, fetchFn = fetch) {
     return;
   }
   // Only the store resources exist here; anything else is a mistake.
-  const STORE_RESOURCES = [...Object.keys(TASK_RESOURCES), ...Object.keys(QUICKLINK_RESOURCES), 'fishtrips', 'fishlures', 'fishlurephoto', 'sitebadges'];
+  const STORE_RESOURCES = [...Object.keys(TASK_RESOURCES), ...Object.keys(QUICKLINK_RESOURCES), 'fishtrips', 'fishlures', 'fishlurephoto', 'sitebadges', 'taskfile'];
   if (!STORE_RESOURCES.includes(resource)) {
     res.status(req.method === 'GET' ? 405 : 400).json({ error: `Unknown resource: use ${STORE_RESOURCES.map((r) => `"${r}"`).join(', ')} or (GET) "photos" / "fishphotos" / "calendar".` });
     return;
   }
 
   // Everything but the public quick-links, trip-log, lures and lure-picture reads needs a login.
-  if (req.method === 'POST' || resource === 'sitebadges' || Object.hasOwn(TASK_RESOURCES, resource)) {
+  if (req.method === 'POST' || resource === 'sitebadges' || resource === 'taskfile' || Object.hasOwn(TASK_RESOURCES, resource)) {
     const sessionSecret = process.env.SESSION_SECRET;
     if (!sessionSecret) {
       res.status(500).json({ error: 'SESSION_SECRET is not configured on this deployment.' });

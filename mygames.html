@@ -21,6 +21,7 @@
 	<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#140f1e">
 	<script src="/site-switcher.js" data-site="games"></script>
 	<script src="/shell-auth.js"></script>
+	<script src="/task-attachments.js"></script>
 	<!--
 		myGames: the video games the manager is playing, the way myTV
 		(mytv.html) does shows and myBooks (mybooks.html) does books.
@@ -1188,9 +1189,18 @@
 	}
 	function addTask(text, category) {
 		const now = Date.now();
-		commitTasks({ [makeTaskId()]: { text, category, done: false, order: now, createdAt: now, completedAt: null } });
+		const id = makeTaskId();
+		commitTasks({ [id]: { text, category, done: false, order: now, createdAt: now, completedAt: null } });
+		return id;
 	}
 	const patchTask = (id, updates) => { if (tasks[id]) commitTasks({ [id]: { ...tasks[id], ...updates } }); };
+	// Attachments (task-attachments.js, shared by every site's Tasks card).
+	const taskFiles = window.TaskFiles;
+	taskFiles?.init({
+		token: () => authToken,
+		files: (id) => (tasks[id] ? tasks[id].files || [] : undefined),
+		update: (id, files) => patchTask(id, { files }),
+	});
 
 	// A hand-rolled stand-in for <datalist>, which iOS handles badly.
 	function attachCategorySuggestions(input, getCategories) {
@@ -1264,7 +1274,9 @@
 		updateAdminTabBadge();
 		if (!tasksCardEl || !tasksCardEl.isConnected) return;
 		const next = buildTasksCard();
+		const refocus = taskFiles?.keepTyping(tasksCardEl, next);
 		tasksCardEl.replaceWith(next);
+		refocus?.();
 		tasksCardEl = next;
 	}
 
@@ -1300,11 +1312,15 @@
 			const text = textInput.value.trim();
 			const category = categoryInput.value.trim();
 			if (!text || !category) return;
-			addTask(text, category);
+			// Emptied first, or the rebuilt card would carry them over as typing.
+			textInput.value = '';
+			categoryInput.value = '';
+			taskFiles?.send('new', addTask(text, category));
 		};
 		addBtn.addEventListener('click', submit);
 		textInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
-		addRow.append(textInput, attachTaskCharCounter(textInput), attachCategorySuggestions(categoryInput, () => categories), addBtn);
+		const picker = taskFiles?.picker('new', [], textInput);
+		addRow.append(textInput, attachTaskCharCounter(textInput), attachCategorySuggestions(categoryInput, () => categories), ...(picker ? [picker.button, addBtn, picker.list] : [addBtn]));
 		card.appendChild(addRow);
 
 		if (!entries.length) {
@@ -1328,7 +1344,7 @@
 			// Done tasks lose their category's section, so the category rides along.
 			const label = t.done && t.category ? `${t.text} (${t.category})` : t.text;
 			const textSpan = el('span', { class: 'task-text', text: label, role: 'button', tabindex: '0', title: 'Click to edit' });
-			const edit = () => { editingTaskId = id; refreshTasksCard(); };
+			const edit = () => { taskFiles?.clear(id); editingTaskId = id; refreshTasksCard(); };
 			textSpan.addEventListener('click', edit);
 			textSpan.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); edit(); } });
 			row.appendChild(textSpan);
@@ -1345,6 +1361,7 @@
 			const remove = el('button', { type: 'button', class: 'task-icon-btn', title: 'Delete task', 'aria-label': 'Delete task', text: '✕' });
 			remove.addEventListener('click', () => commitTasks({ [id]: null }));
 			row.appendChild(remove);
+			taskFiles?.attach(row, id);
 
 			if (group) {
 				const after = (e) => { const r = row.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; };
@@ -1406,7 +1423,7 @@
 	// change any other way. Moving category sends the task to the end of the
 	// new one, since an index from the old category means nothing there.
 	function buildEditRow(id, t, categories) {
-		const row = el('div', { class: 'task-row editing' });
+		const row = el('div', { class: 'task-row editing', 'data-task': id });
 		const text = el('input', { type: 'text', class: 'task-input', value: t.text, autocomplete: 'off', maxlength: String(MAX_TASK_TEXT_LENGTH), 'aria-label': 'Task' });
 		const category = el('input', { type: 'text', class: 'task-input', value: t.category || '', placeholder: 'Category', autocomplete: 'off', 'aria-label': 'Category' });
 		const save = () => {
@@ -1414,9 +1431,10 @@
 			const nextCategory = category.value.trim();
 			if (!nextText || !nextCategory) return;
 			editingTaskId = null;
-			const updates = { text: nextText, category: nextCategory };
+			const updates = { text: nextText, category: nextCategory, ...taskFiles?.removals(id) };
 			if (nextCategory !== (t.category || '')) updates.order = Date.now();
 			patchTask(id, updates);
+			taskFiles?.send(id, id);
 		};
 		const cancel = () => { editingTaskId = null; refreshTasksCard(); };
 		const keydown = (e) => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') cancel(); };
@@ -1426,8 +1444,10 @@
 		saveBtn.addEventListener('click', save);
 		const cancelBtn = el('button', { type: 'button', class: 'task-icon-btn', title: 'Cancel', 'aria-label': 'Cancel', text: '✕' });
 		cancelBtn.addEventListener('click', cancel);
-		row.append(text, attachTaskCharCounter(text), attachCategorySuggestions(category, () => categories), saveBtn, cancelBtn);
-		setTimeout(() => { text.focus(); text.setSelectionRange(text.value.length, text.value.length); }, 0);
+		const picker = taskFiles?.picker(id, t.files || [], text);
+		row.append(text, attachTaskCharCounter(text), attachCategorySuggestions(category, () => categories), ...(picker ? [picker.button, saveBtn, cancelBtn, picker.list] : [saveBtn, cancelBtn]));
+		// Not when a rebuild already put the focus back where it was (keepTyping).
+		setTimeout(() => { if (document.activeElement && document.activeElement !== document.body) return; text.focus(); text.setSelectionRange(text.value.length, text.value.length); }, 0);
 		return row;
 	}
 

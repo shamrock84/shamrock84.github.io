@@ -53,6 +53,7 @@
 import { verifyToken } from './_lib/auth.mjs';
 import { applyCors } from './_lib/cors.mjs';
 import { storeGet, storeSet } from './_lib/store.mjs';
+import { keepUnmentionedFiles, releaseDroppedFiles } from './_lib/taskfiles.mjs';
 import { resolveStore, validateTasks, mergeTasks } from './plans.js';
 
 const VIKINGS_KEY = 'vikings:tickets';
@@ -200,7 +201,7 @@ function validateTaskPatch(patch) {
 // stored task is replaced by the patched one rather than winning.
 function applyTaskPatch(stored, patch) {
   const tasks = { ...(stored || {}) };
-  for (const [id, task] of Object.entries(patch.tasks)) {
+  for (const [id, task] of Object.entries(keepUnmentionedFiles(stored, patch.tasks))) {
     if (task === null) delete tasks[id];
     else tasks[id] = mergeTasks({}, { [id]: task })[id];
   }
@@ -361,6 +362,7 @@ export default async function handler(req, res) {
         return;
       }
       await storeSet(store, TASKS_KEY, nextTasks);
+      await releaseDroppedFiles(store, storedTasks, nextTasks);
       res.status(200).json({ tasks: nextTasks });
       return;
     }

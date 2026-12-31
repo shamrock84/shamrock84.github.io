@@ -33,6 +33,7 @@
 
 import { verifyToken } from './_lib/auth.mjs';
 import { applyCors } from './_lib/cors.mjs';
+import { validateTaskFiles, normalizeTaskFiles, keepUnmentionedFiles, releaseDroppedFiles } from './_lib/taskfiles.mjs';
 
 const PLANS_KEY = 'myffl:plans';
 
@@ -227,6 +228,7 @@ function validateTasks(tasks) {
     if (task.order !== undefined && typeof task.order !== 'number') {
       errors.push(`tasks.${id}.order must be a number`);
     }
+    errors.push(...validateTaskFiles(task.files, `tasks.${id}.files`));
   }
   return errors;
 }
@@ -264,6 +266,9 @@ function mergeTasks(stored, incoming) {
         createdAt,
         completedAt: typeof task.completedAt === 'number' ? task.completedAt : null,
       };
+      // Attachments (api/_lib/taskfiles.mjs); the key exists only when there are some.
+      const files = normalizeTaskFiles(task.files);
+      if (files.length) merged[id].files = files;
     }
     // A falsy/non-object value (null, the tombstone a deleted task's id
     // would carry if it somehow reached here) is dropped rather than
@@ -400,10 +405,11 @@ export default async function handler(req, res) {
     // normalising and empty-league pruning happen on exactly one path.
     const next = mode === 'merge'
       ? mergePlans(stored, incoming)
-      : mergePlans(emptyDocument(), incoming);
+      : mergePlans(emptyDocument(), { ...incoming, tasks: keepUnmentionedFiles(stored.tasks, incoming && incoming.tasks) });
     next.updatedAt = Date.now();
 
     await kvSet(kvUrl, kvToken, next);
+    await releaseDroppedFiles(store, stored.tasks, next.tasks);
     res.status(200).json({ plans: next });
   } catch (err) {
     // The page keeps a local copy and carries on when this fails, so a store

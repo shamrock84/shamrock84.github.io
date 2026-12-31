@@ -6,6 +6,7 @@
 	<title>myFFL</title>
 	<script src="/site-switcher.js" data-site="ffl"></script>
 	<script src="/shell-auth.js"></script>
+	<script src="/task-attachments.js"></script>
 	<meta property="og:title" content="Fantasy Football Leagues"/>
 	<meta property="og:image" content="https://melbostads.com/fflicons/apple-touch-icon.png?v=3"/>
 	<link rel="apple-touch-icon" href="/fflicons/apple-touch-icon.png?v=3">
@@ -5476,6 +5477,7 @@
 			writeTasksLocal(tasks);
 			recordTaskEdit(id, task);
 			schedulePlanPush();
+			return id;
 		}
 		function setTaskDone(id, done) {
 			const tasks = loadTasks();
@@ -5505,6 +5507,17 @@
 			recordTaskEdit(id, null);
 			schedulePlanPush();
 		}
+		// Attachments (task-attachments.js, shared by every site's Tasks card).
+		// An upload that lands redraws only its own row's chips, so no renderGrid.
+		const taskFiles = window.TaskFiles;
+		taskFiles?.init({
+			token: () => authToken,
+			files: (id) => {
+				const task = loadTasks()[id];
+				return task ? task.files || [] : undefined;
+			},
+			update: (id, files) => editTask(id, { files }),
+		});
 
 		// --- Favorites -------------------------------------------------------
 		// The manager's favorite NFL teams, picked on the Admin tab's Favorites
@@ -17755,7 +17768,8 @@
 				const text = textInput.value.trim();
 				const category = categoryInput.value.trim();
 				if (!text || !category) return;
-				addTask(text, category);
+				const id = addTask(text, category);
+				taskFiles?.send('new', id);
 				renderGrid();
 			};
 			addBtn.addEventListener('click', submitTask);
@@ -17765,7 +17779,10 @@
 			addRow.appendChild(textInput);
 			addRow.appendChild(attachTaskCharCounter(textInput));
 			addRow.appendChild(categoryWrap);
+			const picker = taskFiles?.picker('new', [], textInput);
+			if (picker) addRow.appendChild(picker.button);
 			addRow.appendChild(addBtn);
+			if (picker) addRow.appendChild(picker.list);
 			card.appendChild(addRow);
 
 			const entries = Object.entries(tasks);
@@ -17815,6 +17832,7 @@
 				// still there since it's the only way to move a task between
 				// sections, it just no longer costs the row any width.
 				const openTaskEdit = () => {
+					taskFiles?.clear(id);
 					taskPopover.open(textSpan, 'Edit Task', (popoverEl) => {
 						const form = el('div', { class: 'planning-task-popover-form' });
 						// autocomplete off on both — see adminText's identical
@@ -17831,7 +17849,7 @@
 							const text = editText.value.trim();
 							const category = editCategory.value.trim();
 							if (!text || !category) return;
-							const updates = { text, category };
+							const updates = { text, category, ...taskFiles?.removals(id) };
 							// order is scoped per category (see the note above
 							// TASKS_STORAGE_KEY): a small drag-reorder index
 							// from this task's old category means nothing in
@@ -17842,6 +17860,7 @@
 							// `order: now`.
 							if (category !== (t.category || '')) updates.order = Date.now();
 							editTask(id, updates);
+							taskFiles?.send(id, id);
 							taskPopover.close();
 							renderGrid();
 						};
@@ -17856,11 +17875,15 @@
 						saveBtn.addEventListener('click', save);
 						const cancelBtn = el('button', { type: 'button', class: 'planning-icon-btn', title: 'Cancel', text: '✕' });
 						cancelBtn.addEventListener('click', () => taskPopover.close());
+						// Read afresh: an upload may have landed since this row was drawn.
+						const editPicker = taskFiles?.picker(id, (loadTasks()[id] || t).files || [], editText);
+						if (editPicker) actions.appendChild(editPicker.button);
 						actions.appendChild(saveBtn);
 						actions.appendChild(cancelBtn);
 						form.appendChild(editText);
 						form.appendChild(attachTaskCharCounter(editText));
 						form.appendChild(editCategoryWrap);
+						if (editPicker) form.appendChild(editPicker.list);
 						form.appendChild(actions);
 						popoverEl.appendChild(form);
 						// Deferred a tick: the popover is still `.hidden`
@@ -17914,6 +17937,7 @@
 					renderGrid();
 				});
 				row.appendChild(removeBtn);
+				taskFiles?.attach(row, id);
 
 				if (group) {
 					// Top half of a row means drop above it, bottom half below

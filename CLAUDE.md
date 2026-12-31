@@ -94,7 +94,7 @@ The committed snapshot is real, so the page renders offline. To see logged-in UI
 
 The manager files work for Claude in the Tasks card (`renderTasksCard`).
 
-- **Fetch it with `scripts/fetch-tasks.mjs`** (needs `SITE_PASSWORD`), or dispatch `fetch-tasks.yml` when the sandbox can't reach Vercel — don't ask the user to paste it.
+- **Fetch it with `scripts/fetch-tasks.mjs`** (needs `SITE_PASSWORD`), or dispatch `fetch-tasks.yml` when the sandbox can't reach Vercel — don't ask the user to paste it. Attachments are listed under their task; `TASK_FILES_DIR=dir` downloads them, only ever locally (this repo's workflow artifacts are public).
 - **Only act on `Bug` and `Site Enhancement`.** Other categories are the manager's own.
 - **File new tasks with `scripts/add-tasks.mjs` / `add-tasks.yml`** (default category `Site Enhancement`). It posts `mode: 'merge'` with brand-new ids only, so it can add but never alter a task, and skips any exact text already present.
 - **Once merged, mark done with `scripts/mark-tasks-done.mjs` / `mark-tasks-done.yml`**, matched by exact `text`. It must POST `mode: 'replace'` after re-fetching the whole document, because `merge` lets the stored copy win.
