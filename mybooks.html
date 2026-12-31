@@ -31,6 +31,10 @@
 		progress Hardcover takes a rating as "finished" (probe-hardcover-
 		writes.mjs RUN 3). The page patches its copy and starts a sync.
 
+		Discover (Anticipated / Popular) is Hardcover's lists, through api/fam.js
+		resource=booksdiscover (api/_lib/booksdiscover.mjs): read without a
+		login; ♥ and − need one.
+
 		Logo images/mybookslogo.png: black on transparent, like the other sites,
 		so the dark-mode invert works; it must match site-switcher.js's SITES
 		entry (test-site-switcher.mjs).
@@ -421,6 +425,12 @@
 		.rate-bar-title { font-size: 0.85rem; font-weight: 600; }
 		.tile-title { font-size: 0.85rem; font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 		.tile-link:hover .tile-title { color: var(--accent); text-decoration: underline; }
+		/* Discover's tiles: the author on one line, then ♥ and − (logged in). */
+		.tile-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.tile-actions { display: flex; gap: 0.3rem; }
+		/* Always two lines tall, so the lines under every title line up. */
+		#discover .tile-title { line-height: 1.25; min-height: 2.5em; }
+		.empty.error { color: var(--ir-text); }
 		/* Phones: Finished's tiles shrink by a third so more fit across. */
 		@media (max-width: 40rem) {
 			.strip-tiles { gap: 0.4rem; }
@@ -700,6 +710,25 @@
 				<div class="pager hidden" id="dnf-pager"></div>
 			</section>
 		</div>
+
+		<!-- Just above History, as on myTV. -->
+		<section class="card" aria-labelledby="h-discover">
+			<div class="card-head">
+				<h2 class="card-heading" id="h-discover">Discover</h2>
+				<span class="head-right">
+					<span class="view-toggle" role="group" aria-label="Show in Discover">
+						<button type="button" class="view-btn" data-discover="anticipated">Anticipated</button>
+						<button type="button" class="view-btn" data-discover="popular">Popular</button>
+					</span>
+					<span class="card-note" id="discover-note"></span>
+				</span>
+			</div>
+			<div class="strip-wrap">
+				<button type="button" class="strip-btn" data-strip="discover" data-dir="-1" aria-label="Earlier in the list" disabled>‹</button>
+				<div class="strip strip-tiles" id="discover"></div>
+				<button type="button" class="strip-btn" data-strip="discover" data-dir="1" aria-label="Later in the list" disabled>›</button>
+			</div>
+		</section>
 
 		<!-- Last, as on myTV and myGames. Full width: the chart on the left,
 		     the ratings on the right; they stack on a phone (.years-split). -->
@@ -1018,9 +1047,6 @@ var MyBooks = (function () {
 		return out;
 	}
 
-	// One search result's second line. The reader count is there to tell the
-	// real book from same-titled summaries, which Hardcover's search can rank
-	// first (probe-hardcover-writes.mjs RUN 6: Piranesi).
 	// The Search box's page filter: every word typed appears in the title or
 	// an author, ignoring case and accents. Nothing typed keeps every book.
 	function foldText(t) { return String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
@@ -1032,6 +1058,22 @@ var MyBooks = (function () {
 			return words.every(function (w) { return text.indexOf(w) !== -1; });
 		});
 	}
+	// Discover's rows: a list without the books in the library (any shelf) and
+	// the ones marked not interested (`hidden`: { bookId: true }).
+	function discoverRows(list, books, hidden) {
+		var have = {};
+		books.forEach(function (b) { have[b.bookId] = true; });
+		return (list || []).filter(function (b) { return !have[b.bookId] && !hidden[b.bookId]; });
+	}
+	// A Discover tile's date. Hardcover stores a year-only date as January 1
+	// (and some as December 31), so those read as the year.
+	function releaseDay(released) {
+		if (!released) return '';
+		return /-(01-01|12-31)$/.test(released) ? released.slice(0, 4) : shortDate(released);
+	}
+	// One search result's second line. The reader count is there to tell the
+	// real book from same-titled summaries, which Hardcover's search can rank
+	// first (probe-hardcover-writes.mjs RUN 6: Piranesi).
 	function searchMeta(hit) {
 		var parts = [];
 		if (hit.authors && hit.authors.length) parts.push(hit.authors.join(', '));
@@ -1042,7 +1084,7 @@ var MyBooks = (function () {
 	}
 
 	return {
-		editPayload: editPayload, mergeBook: mergeBook, insertBook: insertBook, searchMeta: searchMeta, matchBooks: matchBooks,
+		editPayload: editPayload, mergeBook: mergeBook, insertBook: insertBook, searchMeta: searchMeta, matchBooks: matchBooks, discoverRows: discoverRows, releaseDay: releaseDay,
 		STATUS_ORDER: STATUS_ORDER, byStatus: byStatus, sortNewest: sortNewest, sortTopRated: sortTopRated, sortFinished: sortFinished,
 		perYear: perYear, booksInYear: booksInYear, booksWithRating: booksWithRating, sortRecent: sortRecent, sortShelf: sortShelf, removeBook: removeBook, yearPage: yearPage, YEAR_WINDOW: YEAR_WINDOW, readSince: readSince, ratingBuckets: ratingBuckets, stars: stars, excerpt: excerpt,
 		finishPayload: finishPayload, nextRating: nextRating, localDate: localDate,
@@ -1450,6 +1492,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	function noMatch() { return 'No book here matches “' + pageQuery() + '”.'; }
 	function emptyText(all, text) { return all.length && pageQuery() ? noMatch() : text; }
 
+	var STRIPS = ['finished', 'reviews', 'discover'];
 	var currentData = null;
 	function render(data) {
 		currentData = data;
@@ -1492,6 +1535,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		renderFinished(shown.read, finishedState.mode);
 		renderReviews(pageFiltered(books));
 		renderWant(shown.want, g.want);
+		renderDiscover();
 		renderSearchControls();
 
 		$('dnf-note').textContent = countNote(shown.dnf.length, g.dnf.length);
@@ -1508,8 +1552,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		$('message').classList.add('hidden');
 		$('content').classList.remove('hidden');
 		// The rows were measured while hidden (zero wide); measure them now.
-		updateStrip('finished');
-		updateStrip('reviews');
+		STRIPS.forEach(updateStrip);
 	}
 
 	// The chart shows ten years (M.yearPage), the latest first; ‹ › in the
@@ -1760,7 +1803,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 		track.style.scrollBehavior = '';
 		updateStrip(id);
 	}
-	['finished', 'reviews'].forEach(function (id) {
+	STRIPS.forEach(function (id) {
 		var track = $(id);
 		track.addEventListener('scroll', function () { updateStrip(id); }, { passive: true });
 		document.querySelectorAll('.strip-btn[data-strip="' + id + '"]').forEach(function (btn) {
@@ -1769,7 +1812,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			});
 		});
 	});
-	window.addEventListener('resize', function () { updateStrip('finished'); updateStrip('reviews'); });
+	window.addEventListener('resize', function () { STRIPS.forEach(updateStrip); });
 	function cmp(a, b) { a = a || ''; b = b || ''; return a < b ? -1 : a > b ? 1 : 0; }
 
 	// Paused's and Did not finish's sort, myTV's and myGames' toggle: the chosen
@@ -1818,6 +1861,111 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 			]);
 		}, emptyText(all, 'Nothing on the list.'));
 	}
+
+	// ---- Discover (myGames' and myTV's card; keep in step) ----------------
+	// Hardcover's Anticipated and Popular lists (api/_lib/booksdiscover.mjs,
+	// cached there 6 hours), without the library's books or the ones marked
+	// not interested (−, kept on our server, never Hardcover's). ♥ is the
+	// Search card's + Want to read (bookadd).
+	var DISCOVER_NAMES = { anticipated: 'Anticipated', popular: 'Popular' };
+	var discover = { lists: null, error: '', view: 'anticipated', ignored: {}, added: {}, busy: {}, shown: '' };
+	try { if (DISCOVER_NAMES[localStorage.getItem('mybooks.discoverView')]) discover.view = localStorage.getItem('mybooks.discoverView'); } catch (e) { /* opens on the default */ }
+	function setIgnored(ids) {
+		discover.ignored = {};
+		(Array.isArray(ids) ? ids : []).forEach(function (id) { discover.ignored[id] = true; });
+	}
+	// Called by the last script block, which has the endpoint's address.
+	function loadDiscover(apiUrl) {
+		return fetch(apiUrl + '?resource=booksdiscover', { cache: 'no-store' })
+			.then(function (res) { return res.json().catch(function () { return {}; }).then(function (body) {
+				if (!res.ok) throw new Error(body.error || 'HTTP ' + res.status);
+				discover.lists = body;
+				setIgnored(body.ignored);
+			}); })
+			.catch(function (err) { discover.error = err.message || String(err); })
+			.then(renderDiscover);
+	}
+	// ♥ or −: the tile's buttons grey out until the answer.
+	function discoverSend(b, payload, busyText, done) {
+		var a = auth();
+		if (!a || !a.loggedIn() || discover.busy[b.bookId]) return;
+		discover.busy[b.bookId] = true;
+		renderDiscover();
+		a.status(busyText);
+		postHardcover(payload)
+			.then(function (body) { delete discover.busy[b.bookId]; done(body, a); })
+			.catch(function (err) {
+				delete discover.busy[b.bookId];
+				// 409: already in the library, which this page's copy doesn't show yet.
+				if (err.status === 409) discover.added[b.bookId] = true;
+				a.status(err.message, 'error');
+			})
+			.then(renderDiscover);
+	}
+	function wantDiscover(b) {
+		discoverSend(b, { resource: 'bookadd', bookId: b.bookId, shelf: 'want' }, 'Adding…', function (body, a) {
+			if (!body.book) throw new Error('Hardcover sent nothing back.');
+			// pending: added, but not readable yet (see addBook); the sync shows it.
+			if (body.book.pending) discover.added[b.bookId] = true;
+			else render(M.insertBook(currentData, body.book));
+			a.status(b.title + ': added to Want to read in Hardcover.' + (body.book.pending ? ' It will show here after the sync.' : ''), 'ok');
+			a.sync({ quiet: true });
+		});
+	}
+	function ignoreDiscover(b, ignore) {
+		discoverSend(b, { resource: 'booksdiscover', action: ignore ? 'ignore' : 'unignore', bookId: b.bookId }, ignore ? 'Hiding…' : 'Undoing…', function (body, a) {
+			setIgnored(body.ignored);
+			a.status(b.title + (ignore ? ': hidden from Discover.' : ': back on Discover.'), 'ok', ignore ? function () { ignoreDiscover(b, false); } : null);
+		});
+	}
+	function discoverTile(b) {
+		var url = M.bookUrl(b), actions = null;
+		if (loggedIn()) {
+			var want = iconButton('♥\uFE0E', 'Add ' + b.title + ' to Want to read', 'Add to Want to read');
+			var hide = iconButton('−', 'Hide ' + b.title + ' from Discover', 'Not interested: hide from Discover', ' ignore');
+			want.disabled = hide.disabled = !!discover.busy[b.bookId];
+			want.addEventListener('click', function () { wantDiscover(b); });
+			hide.addEventListener('click', function () { ignoreDiscover(b, true); });
+			actions = el('div', { class: 'tile-actions' }, [want, hide]);
+		}
+		return el('div', { class: 'tile' }, [
+			el(url ? 'a' : 'div', { class: 'tile-link', href: url, target: url ? '_blank' : null, rel: url ? 'noopener' : null, title: b.title + (authors(b) ? ' by ' + authors(b) : '') }, [
+				cover(b, ''),
+				el('span', { class: 'tile-title', text: b.title }),
+			]),
+			el('span', { class: 'book-meta tile-author', text: authors(b) }),
+			actions,
+			el('span', { class: 'book-meta', text: discover.view === 'anticipated' ? M.releaseDay(b.released) : (b.year ? String(b.year) : '') }),
+		]);
+	}
+	function renderDiscover() {
+		document.querySelectorAll('[data-discover]').forEach(function (btn) {
+			var on = btn.getAttribute('data-discover') === discover.view;
+			btn.classList.toggle('active', on);
+			btn.setAttribute('aria-pressed', String(on));
+		});
+		if (!currentData) return; // without the library it can't tell what to hide
+		var name = DISCOVER_NAMES[discover.view], lists = discover.lists, list = lists && lists[discover.view];
+		var hidden = Object.assign({}, discover.ignored, discover.added);
+		var all = M.discoverRows(list, currentData.books || [], hidden), shown = pageFiltered(all);
+		var error = discover.error ? "Couldn't load Discover: " + discover.error
+			: lists && !list ? "Couldn't load Hardcover's " + name + ' list' + (lists.errors && lists.errors[discover.view] ? ': ' + lists.errors[discover.view] : '.') : '';
+		// The row keeps its place through a ♥, a − or a sync; another list or
+		// another filter starts at the beginning.
+		var key = discover.view + '|' + pageQuery(), left = key === discover.shown ? $('discover').scrollLeft : 0;
+		discover.shown = key;
+		fill('discover', shown.map(discoverTile), error || (lists ? emptyText(all, 'Nothing new on Hardcover’s ' + name + ' list.') : 'Loading…'));
+		if (error) $('discover').firstChild.classList.add('error');
+		$('discover-note').textContent = list ? countNote(shown.length, all.length) : '';
+		placeStrip('discover', left);
+	}
+	document.querySelectorAll('[data-discover]').forEach(function (btn) {
+		btn.addEventListener('click', function () {
+			discover.view = btn.getAttribute('data-discover');
+			try { localStorage.setItem('mybooks.discoverView', discover.view); } catch (e) { /* the view still switches */ }
+			renderDiscover();
+		});
+	});
 
 	// ---- Adding a book (the Search card, logged in) ----------------------
 	// The card searches Hardcover through api/fam.js (resource=booksearch)
@@ -2048,6 +2196,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	// The sync button (the script below) re-renders with fresh data once a
 	// sync has published.
 	window.myBooksRender = render;
+	window.myBooksLoadDiscover = loadDiscover;
 	// Logging in or out adds or removes the Update buttons.
 	window.myBooksRerender = function () { if (currentData) render(currentData); };
 })();
@@ -2995,6 +3144,7 @@ if (typeof globalThis !== 'undefined') globalThis.MyBooks = MyBooks;
 	};
 
 	renderAll();
+	window.myBooksLoadDiscover(API_URL);
 	// Not awaited: the bar fills in when it arrives, and a failure just leaves it hidden.
 	// If the page opened on the Admin tab, its Quick Links card was drafted from the
 	// empty list before this arrived: redraft it (unless already edited), or a Save

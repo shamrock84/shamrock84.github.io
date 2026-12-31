@@ -24,6 +24,7 @@ paths:
   - "api/_lib/fishcatches.mjs"
   - "fish-sw.js"
   - "api/_lib/bookupdate.mjs"
+  - "api/_lib/booksdiscover.mjs"
   - "scripts/sync-goodreads.mjs"
   - "scripts/lib/goodreads.mjs"
   - "scripts/probe-goodreads.mjs"
@@ -80,7 +81,8 @@ paths:
 - **A move offers Undo in the status line** (`UNDO`, `undoMove`): the existing moves run backwards. None back to Want to read, or for a finish, rating or add.
 - **A row's moves are myGames' round buttons** (▶ ‖ ✓ ■, `MOVES`; keep in step; Reading's Update is a pencil). ✓ only opens the Update form at its rating, since a rating is what marks a book Read, so Paused has none.
 - **Re-rating (Finished and Reviews stars) sends only `rating`, on Read rows**; the server puts back a finish date Hardcover moves (never measured).
-- **The Search card (myTV's, keep in step) is the only way to add a book**: typing filters the cards by title or author (totals, History and ratings stay whole), and Search Hardcover (logged in) lists results with + Want to read and a More menu for the other lists.
+- **The Search card (myTV's, keep in step) adds books (so does Discover's ♥, to Want to read)**: typing filters the cards by title or author (totals, History and ratings stay whole), and Search Hardcover (logged in) lists results with + Want to read and a More menu for the other lists.
+- **Discover** (`resource=booksdiscover`, `_lib/booksdiscover.mjs`, `probe-hardcover-discover.mjs`; keep in step with myGames' and myTV's) is Hardcover's most-shelved unreleased books and `books_trending`, **whose `from`/`to` do nothing: use `duration`**. GET is public, so it reads Hardcover only when the 6-hour cache is stale; − is ours (`books:discover:ignored`).
 - **Its sync button POSTs `api/trigger-sync.js?target=books`** (own cooldown), then reads the commit's file from GitHub, not Pages.
 - **Goodreads write-back** (`sync-goodreads.mjs` after the books commit in `sync-books.yml`; `lib/goodreads.mjs`, `test-goodreads-sync.mjs`, `probe-goodreads.mjs` RUNs). **Replays only changes since its baseline** (`data/goodreads-sync.json`; first run writes nothing), shelf, rating and Reading progress, never removes. **Progress is a legacy-site post** (`POST /user_status.json` with the home page's csrf session; `postProgress`, its own `PROGRESS_POST_BUDGET`), **only when Goodreads has the book currently-reading at another position** (`/home/load_reading_sessions`, read once a run): each post is a feed update, so never retried in a run. **Goodreads shelves per edition: write only to the edition found shelved (`findEdition`) or remembered (`gr`)**; the first unshelved candidate only for a book new since the baseline (`onRecord`), or the manager gets duplicates (Piranesi, 2026-12-16). **At most `APPSYNC_CALL_BUDGET` API calls a run** (the WAF refuses the 7th without its challenge token; don't solve the challenge); reads are book pages, never the API.
 

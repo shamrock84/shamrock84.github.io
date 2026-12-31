@@ -34,6 +34,10 @@
 // `resource=bookstop` ({ userBookId }) moves Reading or Paused to Did Not
 // Finish; `resource=bookrate` ({ userBookId, rating }) re-rates a Read book;
 // `resource=bookremove` ({ userBookId }) deletes a bare Want to Read row.
+// `resource=booksdiscover` is myBooks' Discover card (api/_lib/booksdiscover.mjs):
+// GET public → { anticipated, popular, at, errors, stale, ignored }, cached 6
+// hours in the store; POST { action: 'ignore' | 'unignore', bookId }
+// login-gated → { ignored }.
 //
 // mytv.html (myTV) rides here as well: its Admin tab's Tasks and Quick Links
 // are `?resource=tvtasks` / `?resource=tvquicklinks`, keys `tv:*`, same gating.
@@ -165,6 +169,7 @@ import { LIBRARY_DETAILS_KEY, detailIdsToFetch, detailEntry, buildLibrary } from
 import { EPIC_TOKEN_KEY, EPIC_MATCH_KEY, EPIC_LIBRARY_KEY, validEpicCode, exchangeEpicCode, refreshEpic, readEpicLibrary, catalogToFetch, readEpicCatalog, epicKeysToMatch, epicMatches, epicLibraryDoc, MATCH_VERSION, withEpicOwned } from './_lib/epicimport.mjs';
 import { PSN_MATCH_KEY, PSN_LIBRARY_KEY, readPsn, keysToMatch, psnMatches, psnPlays, psnLibraryDoc, withPsnPlay } from './_lib/psnimport.mjs';
 import { validateBookUpdate, updateReadingBook, validateBookSearch, searchBooks, validateBookAdd, addBook, validateBookResume, resumeBook, pauseBook, stopBook, validateBookRate, rateBook, removeWantedBook } from './_lib/bookupdate.mjs';
+import { BOOKS_DISCOVER_CACHE_KEY, BOOKS_DISCOVER_IGNORED_KEY, booksDiscoverFresh, buildBooksDiscover, validateBooksDiscoverWrite } from './_lib/booksdiscover.mjs';
 
 // Upstash keys. Deliberately not vikings.js's or bangers.js's: sharing one
 // would show each page the other's tasks and toolbar.
@@ -595,6 +600,66 @@ async function handleBookUpdate(req, res, fetchFn, resource = 'bookupdate') {
   } catch (err) {
     // The token never appears in a message (it travels only in a header).
     res.status(err.status || 502).json({ error: err.status ? err.message : `Couldn't ${spec.verb} Hardcover: ${err.message}` });
+  }
+}
+
+// myBooks' Discover card: handleGamesDiscover's shape, on Hardcover. GET is
+// public and reaches Hardcover only when the cached lists are stale; a failed
+// rebuild answers the old ones with `stale: true`.
+async function handleBooksDiscover(req, res, fetchFn) {
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    res.status(405).json({ error: 'booksdiscover is GET or POST.' });
+    return;
+  }
+  if (req.method === 'POST') {
+    if (!process.env.SESSION_SECRET) {
+      res.status(500).json({ error: 'SESSION_SECRET is not configured on this deployment.' });
+      return;
+    }
+    if (!bearerOk(req)) {
+      res.status(401).json({ error: 'Log in again — your session has expired or is invalid.' });
+      return;
+    }
+  }
+  const store = resolveStore(process.env);
+  if (!store) {
+    res.status(500).json({ error: 'No store is configured on this deployment (see resolveStore in api/plans.js).' });
+    return;
+  }
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method === 'POST') {
+      const { value, error } = validateBooksDiscoverWrite(req.body);
+      if (error) {
+        res.status(400).json({ error: `Nothing was saved — ${error}` });
+        return;
+      }
+      if (value.action === 'ignore') await storeHashSet(store, BOOKS_DISCOVER_IGNORED_KEY, String(value.bookId), { at: new Date().toISOString() });
+      else await storeHashDelete(store, BOOKS_DISCOVER_IGNORED_KEY, String(value.bookId));
+      const [ignored] = await storeHashGetAll(store, [BOOKS_DISCOVER_IGNORED_KEY]);
+      res.status(200).json({ ignored: ignoredIds(ignored) });
+      return;
+    }
+    const [cached, [ignored]] = await Promise.all([
+      storeGet(store, BOOKS_DISCOVER_CACHE_KEY).catch(() => null),
+      storeHashGetAll(store, [BOOKS_DISCOVER_IGNORED_KEY]),
+    ]);
+    let doc = cached;
+    let stale = false;
+    if (!booksDiscoverFresh(cached)) {
+      try {
+        if (!validTokenText(process.env.HARDCOVER_TOKEN)) throw Object.assign(new Error('HARDCOVER_TOKEN is not configured on this deployment, or looks mangled.'), { status: 503 });
+        doc = await buildBooksDiscover(process.env.HARDCOVER_TOKEN, fetchFn);
+        await storeSet(store, BOOKS_DISCOVER_CACHE_KEY, doc);
+      } catch (err) {
+        if (!doc) throw err;
+        stale = doc === cached; // else the new lists, only not cached
+      }
+    }
+    res.status(200).json({ anticipated: doc.anticipated ?? null, popular: doc.popular ?? null, at: doc.at, errors: doc.errors || {}, stale, ignored: ignoredIds(ignored) });
+  } catch (err) {
+    // The token never appears in a message (it travels only in a header).
+    res.status(err.status || 502).json({ error: err.status ? err.message : `Couldn't load Discover: ${err.message}` });
   }
 }
 
@@ -1300,6 +1365,10 @@ export default async function handler(req, res, fetchFn = fetch) {
   }
   if (resource === 'gamesrefresh') {
     await handleGamesRefresh(req, res, fetchFn);
+    return;
+  }
+  if (resource === 'booksdiscover') {
+    await handleBooksDiscover(req, res, fetchFn);
     return;
   }
   if (Object.hasOwn(HARDCOVER_RESOURCES, resource)) {

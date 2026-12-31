@@ -13,7 +13,13 @@ name: Probe Hardcover API (manual, read-only)
 #
 # Read-only: about a dozen GraphQL queries, no mutations.
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      probe:
+        description: "library: the manager's own shelves. discover: trending and unreleased lists (probe-hardcover-discover.mjs)."
+        type: choice
+        options: [library, discover]
+        default: library
 
 jobs:
   probe:
@@ -41,4 +47,7 @@ jobs:
       - name: Probe Hardcover
         env:
           HARDCOVER_TOKEN: ${{ secrets.HARDCOVER_TOKEN }}
-        run: node scripts/probe-hardcover.mjs
+          PROBE: ${{ inputs.probe }}
+        run: |
+          if [ "$PROBE" = "discover" ]; then node scripts/probe-hardcover-discover.mjs
+          else node scripts/probe-hardcover.mjs; fi
