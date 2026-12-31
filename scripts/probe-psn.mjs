@@ -81,6 +81,14 @@
 //       VR Demo Disc.
 //     - Spot check of the 12 most played id matches: all right (Dragon Age:
 //       Inquisition, The Witcher 3, Baldur's Gate 3, Elden Ring…).
+//   RUN 3 (2026-12-31, the same NPSSO as RUN 1, saved 2026-12-17: 14 days
+//     on, past the refresh token's 10): sign-in from the NPSSO still works
+//     ("authorize" 302 with an access code; tokens as RUN 1, 1 hour / 10
+//     days, no rotation). So an NPSSO outlives the refresh token, and signing
+//     in from it every run (psnimport.mjs) is right; it lasts at least two
+//     weeks, its real life still unknown (re-check if a run reports it
+//     expired). 358 titles, 342 games; 308 matched by concept id, 323 with
+//     one-match names, as RUN 2. No token in the log.
 
 const AUTH_BASE = 'https://ca.account.sony.com/api/authz/v3/oauth';
 const CLIENT_ID = '09515159-7237-4370-9b40-3806e67c0891';
