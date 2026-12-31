@@ -45,19 +45,26 @@ for (const n of ['TrendingBookType', 'books']) {
 const FIELDS = 'id title slug release_date release_year users_count ratings_count activities_count compilation canonical_id book_category_id image { url } contributions { contribution author { name } }';
 const show = (rows) => rows.forEach((b, i) => console.log(`${String(i + 1).padStart(2)}. ${b.title} | ${(b.contributions || []).slice(0, 2).map((c) => `${c.author?.name}${c.contribution ? ` (${c.contribution})` : ''}`).join(', ')} | ${b.release_date} | users ${b.users_count} ratings ${b.ratings_count} act ${b.activities_count} | comp ${b.compilation} canon ${b.canonical_id} cat ${b.book_category_id} | cover ${b.image?.url ? 'y' : 'n'}`));
 
-for (const days of [7, 30, 90]) {
-  const t = await gql(`books_trending last ${days} days`, 'query($f: date!, $t: date!) { books_trending(from: $f, to: $t, limit: 50, offset: 0) { ids error } }', { f: day(-days), t: day(0) });
-  const ids = t?.books_trending?.ids || [];
-  console.log(`${ids.length} ids, error ${t?.books_trending?.error}: ${ids.join(',')}`);
+// RUN 1 asked with from/to (7, 30, 90 days): the same 50 ids each time.
+const en = await gql('enum TrendingDuration', '{ __type(name: "TrendingDuration") { kind enumValues { name } } }');
+const durations = (en?.__type?.enumValues || []).map((v) => v.name);
+console.log(`${en?.__type?.kind}: ${durations.join(', ')}`);
+const lists = {};
+for (const d of durations.slice(0, 6)) {
+  const t = await gql(`books_trending duration ${d}, limit 100`, `query($d: TrendingDuration) { books_trending(duration: $d, limit: 100, offset: 0) { ids error } }`, { d });
+  const ids = lists[d] = t?.books_trending?.ids || [];
+  console.log(`${ids.length} ids, error ${t?.books_trending?.error}`);
   if (ids.length) {
     const b = await gql('  their books', `query($ids: [Int!]) { books(where: {id: {_in: $ids}}) { ${FIELDS} } }`, { ids });
     const by = new Map((b?.books || []).map((x) => [x.id, x]));
-    show(ids.map((id) => by.get(id)).filter(Boolean).slice(0, days === 30 ? 50 : 15));
+    console.log(`${by.size} of ${ids.length} found`);
+    show(ids.map((id) => by.get(id)).filter(Boolean).slice(0, 25));
   }
 }
+for (const a of Object.keys(lists)) console.log(`${a}: shares ${Object.keys(lists).map((b) => `${lists[a].filter((x) => lists[b].includes(x)).length} with ${b}`).join(', ')}`);
 
-for (const [label, to] of [['no end date', null], ['within two years', day(730)]]) {
+for (const [label, to] of [['within two years', day(730)]]) {
   const where = `release_date: {_gt: $d${to ? ', _lte: $e' : ''}}`;
-  const a = await gql(`anticipated by users_count, ${label}`, `query($d: date!${to ? ', $e: date!' : ''}) { books(where: {${where}}, order_by: {users_count: desc}, limit: 60) { ${FIELDS} } }`, { d: day(0), ...(to ? { e: to } : {}) });
+  const a = await gql(`anticipated by users_count, ${label}`, `query($d: date!${to ? ', $e: date!' : ''}) { books(where: {${where}}, order_by: {users_count: desc}, limit: 100) { ${FIELDS} } }`, { d: day(0), ...(to ? { e: to } : {}) });
   show(a?.books || []);
 }
