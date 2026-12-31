@@ -42,9 +42,9 @@ globalThis.fetch = async (url, init = {}) => {
   return new Response(JSON.stringify(out));
 };
 
-async function call(handler, method, { query, body, auth = token } = {}) {
+async function call(handler, method, { query, body, auth = token, key } = {}) {
   const res = { code: null, headers: {}, setHeader(k, v) { this.headers[k] = v; }, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; }, end(b) { this.bytes = b; return this; } };
-  await handler({ method, query: query || {}, body: body || {}, headers: auth ? { authorization: `Bearer ${auth}` } : {} }, res);
+  await handler({ method, query: query || {}, body: body || {}, headers: { ...(auth ? { authorization: `Bearer ${auth}` } : {}), ...(key ? { 'x-tasks-key': key } : {}) } }, res);
   return res;
 }
 const upload = async (bytes, name = 'shot.png', type = 'image/png') => call(fam, 'POST', { body: { resource: 'taskfile', name, type, data: Buffer.from(bytes).toString('base64') } });
@@ -90,6 +90,27 @@ await check('bad data and unknown ids are refused', async () => {
   assert.equal((await read('a'.repeat(24))).code, 404);
   assert.equal((await read('../fam:tasks')).code, 404);
   assert.equal((await call(fam, 'POST', { body: { resource: 'taskfile', remove: 'fam:tasks' } })).code, 400);
+});
+
+const KEY = 'k'.repeat(40);
+await check('the read-only key opens the two reads and nothing else', async () => {
+  const id = (await upload('hello')).body.file.id;
+  const get = (handler, query, key) => call(handler, 'GET', { query, auth: null, key }).then((r) => r.code);
+  assert.equal(await get(fam, { resource: 'alltasks' }, KEY), 401, 'no key configured');
+  process.env.TASKS_READ_KEY = 'short';
+  assert.equal(await get(fam, { resource: 'alltasks' }, 'short'), 401, 'a short key counts as none');
+  process.env.TASKS_READ_KEY = KEY;
+  for (const bad of [undefined, '', 'x'.repeat(40)]) assert.equal(await get(fam, { resource: 'alltasks' }, bad), 401);
+  assert.equal(await get(fam, { resource: 'alltasks' }, KEY), 200);
+  assert.equal(await get(fam, { resource: 'taskfile', id }, KEY), 200);
+  for (const resource of ['tasks', 'fishtasks', 'sitebadges']) assert.equal(await get(fam, { resource }, KEY), 401, resource);
+  assert.equal(await get(plans, {}, KEY), 401);
+  assert.equal(await get(vikings, { resource: 'tasks' }, KEY), 401);
+  for (const body of [{ resource: 'taskfile', data: 'aGk=' }, { resource: 'taskfile', remove: id }, { resource: 'tasks', tasks: { t1: null } }]) {
+    assert.equal((await call(fam, 'POST', { auth: null, key: KEY, body })).code, 401);
+  }
+  assert.equal((await call(fam, 'POST', { body: { resource: 'alltasks' } })).code, 400);
+  delete process.env.TASKS_READ_KEY;
 });
 
 const base = { text: 'Fix it', category: 'Bug', done: false, order: 1, createdAt: 1, completedAt: null };
@@ -142,6 +163,16 @@ for (const [name, site] of Object.entries(SITES)) {
     assert.deepEqual(fileKeys(), [], 'deleting the task deletes its file');
   });
 }
+
+await check('alltasks answers every site, open tasks only, and nothing else of the plans', async () => {
+  for (const site of Object.values(SITES)) await site.save({ ...base });
+  db.set('fish:tasks', JSON.stringify({ t1: base, t2: { ...base, done: true } }));
+  db.set('myffl:plans', JSON.stringify({ tasks: { t1: base }, contractPlans: { a: { b: '3' } } }));
+  const { body } = await call(fam, 'GET', { query: { resource: 'alltasks' } });
+  assert.deepEqual(Object.keys(body), ['sites']);
+  assert.deepEqual(Object.keys(body.sites).sort(), ['bangers', 'books', 'fam', 'ffl', 'fish', 'games', 'tv', 'vst']);
+  for (const tasks of Object.values(body.sites)) assert.deepEqual(Object.keys(tasks), ['t1']);
+});
 
 const source = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 await check('every page with a Tasks card loads the script and makes every call', () => {
