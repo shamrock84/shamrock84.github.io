@@ -95,7 +95,7 @@
 // { action: 'drop-show', show } the Watching card's stop button (to Did
 // not finish), { action: 'restore-show', show } the Dropped card's Restore, and
 // { action: 'rate', show, rating } a show's stars (Trakt's 1–10; 0 clears).
-// { action: 'anticipated-ignore', show, ignore? } is the Anticipated card's −
+// { action: 'anticipated-ignore', show, ignore? } is the Discover card's −
 // (ignore: false is its Undo); stored here, nothing goes to Trakt.
 // { action: 'hold', show, season, until, weekly?, premiere? } holds a non-US
 // show's season until its US date, or (weekly) one episode a week from its US
@@ -834,7 +834,7 @@ async function handleTvTrakt(req, res, fetchFn) {
     else if (action === 'search') res.status(200).json(await searchShows({ ...ctx, query: req.body.query }));
     else if (action === 'watchlist') res.status(200).json(await addToWatchlist({ ...ctx, show: req.body.show }));
     else if (action === 'watchlist-off') res.status(200).json(await removeFromWatchlist({ ...ctx, show: req.body.show }));
-    // The Anticipated card's − and its Undo (ignore: false); stored here, nothing goes to Trakt.
+    // The Discover card's − and its Undo (ignore: false); stored here, nothing goes to Trakt.
     else if (action === 'anticipated-ignore') res.status(200).json(await ignoreAnticipated({ ...ctx, show: req.body.show, ignore: req.body.ignore !== false }));
     else {
       const out = await traktWrite({ ...ctx, action, body: req.body });

@@ -29,6 +29,11 @@
 //   /shows/popular?extended=full,images       Popular: the same, from
 //       Trakt's popular chart; its top POPULAR_LIMIT only (753 shows, 8
 //       pages, on 2026-12-13), one read. Bare shows, not { show } items.
+//   /calendars/all/shows/premieres/<start>/30?extended=full,images   Newest: every
+//       season premiere of the last 90 days, new shows and new seasons, from
+//       Trakt's whole calendar, not the account's (60 to 150 a month,
+//       probe-trakt RUN 6; /shows/new would be new shows only), as
+//       NEWEST_WINDOWS reads (newestPaths); the page shows newest first
 // buildShowsModel turns those answers into the cards; it is pure, so
 // test-mytv.mjs runs it on fixtures.
 //
@@ -71,8 +76,20 @@ export const RECENT_DAYS = 365;
 export const MAX_PROGRESS = 60;
 export const BULK_DAY = 150;
 export const POPULAR_LIMIT = 100;
+// Newest's span: 30-day reads, side by side. Never one longer read: Trakt
+// answers 200 but silently stops about 43 days in (asked for 180 days from
+// 2026-07-05 it ended at 08-17), which would drop the newest shows.
+export const NEWEST_WINDOW_DAYS = 30;
+export const NEWEST_WINDOWS = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PROGRESS_CONCURRENCY = 6;
+// The windows end today (UTC), back to back, the latest first.
+export function newestPaths(now) {
+  return Array.from({ length: NEWEST_WINDOWS }, (_, i) => {
+    const start = new Date(now - ((i + 1) * NEWEST_WINDOW_DAYS - 1) * DAY_MS).toISOString().slice(0, 10);
+    return `/calendars/all/shows/premieres/${start}/${NEWEST_WINDOW_DAYS}?extended=full,images`;
+  });
+}
 export const POSTERS_KEY = 'tv:posters';
 export const MAX_POSTER_FETCH = 250;
 const POSTER_CONCURRENCY = 8;
@@ -395,11 +412,11 @@ export function sortWatchlist(rows, now) {
   });
 }
 
-export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], anticipated = [], popular = [], ignoredAnticipated = {}, progress = {}, index = emptyIndex(), ratings = [], holds = {}, started = {}, now = Date.now() }) {
+export function buildShowsModel({ watched = [], dropped = [], watchlist = [], calendar = [], anticipated = [], popular = [], newest = [], ignoredAnticipated = {}, progress = {}, index = emptyIndex(), ratings = [], holds = {}, started = {}, now = Date.now() }) {
   const held = activeHolds(holds, now);
   const heldShows = []; // weekly holds, for their US days in Airing soon
   const droppedIds = new Set(dropped.map(idOf).filter(Boolean));
-  const out = { watching: [], stalled: [], caughtUp: [], finished: [], dropped: [], watchlist: [], upcoming: [], anticipated: [], popular: [], history: null, stats: null, builtAt: new Date(now).toISOString() };
+  const out = { watching: [], stalled: [], caughtUp: [], finished: [], dropped: [], watchlist: [], upcoming: [], anticipated: [], popular: [], newest: [], history: null, stats: null, builtAt: new Date(now).toISOString() };
   for (const item of watched) {
     const show = item.show || {};
     const id = show.ids && show.ids.trakt;
@@ -471,15 +488,27 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
   // the read failed, so the page can tell that from an empty chart. Shows
   // ignored with − (either card) and genres the manager never watches
   // (ANTICIPATED_SKIP_GENRES) are left out. Anticipated's items are
-  // { list_count, show }; Popular's are bare shows.
-  for (const [key, items] of [['anticipated', anticipated], ['popular', popular]]) {
+  // { list_count, show }; Popular's are bare shows. Newest's are calendar
+  // entries ({ first_aired, episode, show }), put newest first here: only
+  // what has premiered by now, each show once, at its latest season (the
+  // windows overlap by a day, and a show can start two seasons in 90 days).
+  // `premiere` is that season and its date; firstAired stays the show's own.
+  let premiered = null;
+  if (newest !== null) {
+    const aired = (a) => Date.parse((a && (a.first_aired || (a.show && a.show.first_aired))) || '');
+    const seen = new Set();
+    premiered = newest.filter((a) => aired(a) <= now).sort((a, b) => aired(b) - aired(a))
+      .filter((a) => { const id = idOf(a); return id && !seen.has(id) && seen.add(id); })
+      .map((a) => ({ show: a.show, premiere: { season: (a.episode && a.episode.season) || null, at: a.first_aired || a.show.first_aired } }));
+  }
+  for (const [key, items] of [['anticipated', anticipated], ['popular', popular], ['newest', premiered]]) {
     if (items === null) { out[key] = null; continue; }
     for (const a of items) {
       const show = a && (a.show || (a.ids ? a : null));
       const id = show && show.ids && show.ids.trakt;
       if (!id || ignoredAnticipated[id]) continue;
       if ((Array.isArray(show.genres) ? show.genres : []).some((g) => ANTICIPATED_SKIP_GENRES.includes(g))) continue;
-      out[key].push({ ...brief(show), firstAired: show.first_aired || null, status: show.status || null, ...(a.show ? { listCount: Number(a.list_count) || 0 } : {}) });
+      out[key].push({ ...brief(show), firstAired: show.first_aired || null, status: show.status || null, ...(key === 'anticipated' ? { listCount: Number(a.list_count) || 0 } : {}), ...(key === 'newest' ? { premiere: a.premiere } : {}) });
     }
   }
 
@@ -557,7 +586,7 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
   // From the UTC day before, for 16 days: the page shows local days, and the
   // viewer's today and next 13 days fall inside that in any time zone.
   const calendarStart = new Date(now - DAY_MS).toISOString().slice(0, 10);
-  let [{ index, rebuilt }, watched, dropped, watchlist, calendarAnswer, ratings, anticipated, popularAnswer] = await Promise.all([
+  let [{ index, rebuilt }, watched, dropped, watchlist, calendarAnswer, ratings, anticipated, popularAnswer, newest] = await Promise.all([
     syncHistoryIndex(ctx),
     getAll(ctx, '/sync/watched/shows?extended=full,images'),
     getAll(ctx, '/users/hidden/dropped?type=show'),
@@ -569,6 +598,12 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
     getAll(ctx, '/shows/anticipated?extended=full,images').catch(() => null),
     // And Popular, its top POPULAR_LIMIT in one read (not every page).
     traktGet({ ...ctx, path: `/shows/popular?extended=full,images&page=1&limit=${POPULAR_LIMIT}` }).catch(() => null),
+    // And Newest. One window lost loses the card (null), not a silent gap in it.
+    Promise.all(newestPaths(now).map(async (path) => {
+      const r = await traktGet({ ...ctx, path });
+      if (r.status !== 200 || !Array.isArray(r.body)) throw new Error(`HTTP ${r.status}`);
+      return r.body;
+    })).then((windows) => windows.flat()).catch(() => null),
   ]);
   const popular = popularAnswer && popularAnswer.status === 200 && Array.isArray(popularAnswer.body) ? popularAnswer.body : null;
   const holds = (await kv.get(HOLDS_KEY).catch(() => null)) || {};
@@ -597,7 +632,7 @@ export async function loadShows({ kv, fetchFn, clientId, tmdbToken, refresh = fa
       if (r && r.status === 200 && r.body) progress[id] = r.body;
     }
   }));
-  const model = buildShowsModel({ watched, dropped, watchlist, calendar, anticipated, popular, ignoredAnticipated, progress, index, ratings, holds, started, now });
+  const model = buildShowsModel({ watched, dropped, watchlist, calendar, anticipated, popular, newest, ignoredAnticipated, progress, index, ratings, holds, started, now });
   model.progressRead = ids.length;
   model.historyRebuilt = rebuilt;
   model.posters = await addPosters(model, { kv, fetchFn, tmdbToken });
@@ -871,8 +906,8 @@ export async function setHold({ kv, fetchFn, clientId, tmdbToken, show, season, 
 }
 
 // ---- Ignoring a chart show ------------------------------------------------------
-// The − on Anticipated and Popular: "not interested", so the show leaves both
-// cards for good (one list: the key's name predates Popular). Trakt has no
+// The − on Discover's tiles: "not interested", so the show leaves every chart
+// (CHARTS) for good (one list: the key's name predates the others). Trakt has no
 // such thing for its public charts, so it is ours: { [id]: { at, title } } in
 // ANTICIPATED_IGNORED_KEY, read by loadShows. Ignoring patches the cached
 // model (keeping its expiry); un-ignoring (the page's Undo) rebuilds it, since
@@ -882,8 +917,8 @@ export async function setHold({ kv, fetchFn, clientId, tmdbToken, show, season, 
 // rebuild), and a show can leave Popular's top 100 and return. The map
 // grows only by the manager's clicks.
 export const ANTICIPATED_IGNORED_KEY = 'tv:anticipated:ignored';
-const CHARTS = ['anticipated', 'popular'];
-// Whole genres hidden from Anticipated, by Trakt's genre slug (extended=full).
+const CHARTS = ['anticipated', 'popular', 'newest'];
+// Whole genres hidden from every chart, by Trakt's genre slug (extended=full).
 // 'anime' is Trakt's own tag, separate from 'animation': on the 2026-12-13
 // chart it marked 22 of 69 shows (One Piece, Kagurabachi, …), while US
 // cartoons (ted, Dad's House) carry 'animation' and a live-action Japanese
@@ -1134,7 +1169,7 @@ function epName(season, number) { return `S${String(season).padStart(2, '0')}E${
 // in NETWORK_LOGOS_KEY and set on the row as networkLogo/networkName. A show
 // whose poster was cached before logos existed is asked again once (within
 // the same MAX_POSTER_FETCH a load), so the logos fill in over a few loads.
-const POSTER_ORDER = ['watching', 'upcoming', 'finished', 'watchlist', 'caughtUp', 'stalled', 'dropped', 'anticipated', 'popular'];
+const POSTER_ORDER = ['watching', 'upcoming', 'finished', 'watchlist', 'caughtUp', 'stalled', 'dropped', 'anticipated', 'popular', 'newest'];
 
 function tmdbRequest(token, path) {
   const t = String(token || '').trim();
