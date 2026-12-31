@@ -6,7 +6,7 @@ name: Notify via Pushover (manual)
 # first tap and leaves no way back to the session; a Pushover message stays
 # in the app and can carry the PR or session link. The Routine's sandbox
 # reaches neither Pushover nor Vercel, and the credentials live in Vercel
-# only, so it dispatches this workflow instead (the fetch-tasks.yml pattern).
+# only, so it dispatches this workflow instead.
 # Needs PUSHOVER_APP_TOKEN and PUSHOVER_USER_KEY as GitHub Actions secrets
 # (same values as the Vercel env vars api/game-time-check.js reads) — the run
 # fails with a clear message if either is missing. No checkout: nothing here

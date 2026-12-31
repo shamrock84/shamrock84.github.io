@@ -94,7 +94,7 @@ The committed snapshot is real, so the page renders offline. To see logged-in UI
 
 The manager files work for Claude in the Tasks card (`renderTasksCard`).
 
-- **Fetch every site's with `NODE_USE_ENV_PROXY=1 node scripts/fetch-all-tasks.mjs [dir]`**, which also downloads attachments. It needs no password in the "Shamrock84" cloud environment, whose network adds the read-only key (`tasksKeyOk`). Fall back to `fetch-tasks.yml` only if that fails: this repo is public, so its log publishes the task text. Don't ask the user to paste it.
+- **Fetch every site's with `NODE_USE_ENV_PROXY=1 node scripts/fetch-all-tasks.mjs [dir]`**, which also downloads attachments. It needs no password in the "Shamrock84" cloud environment, whose network adds the read-only key (`tasksKeyOk`). If it fails, report the error; never read tasks through a workflow, whose log is public.
 - **Only act on `Bug` and `Site Enhancement`.** Other categories are the manager's own.
 - **File new tasks with `scripts/add-tasks.mjs` / `add-tasks.yml`** (default category `Site Enhancement`). It posts `mode: 'merge'` with brand-new ids only, so it can add but never alter a task, and skips any exact text already present.
 - **Once merged, mark done with `scripts/mark-tasks-done.mjs` / `mark-tasks-done.yml`**, matched by exact `text`. It must POST `mode: 'replace'` after re-fetching the whole document, because `merge` lets the stored copy win.

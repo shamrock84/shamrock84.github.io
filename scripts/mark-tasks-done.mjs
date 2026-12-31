@@ -1,13 +1,13 @@
-// Write CLI, the counterpart to the read-only scripts/fetch-tasks.mjs — marks
+// Write CLI, the counterpart to the read-only scripts/fetch-all-tasks.mjs — marks
 // one or more Tasks-card items done once the code implementing them has
 // merged. Matched by exact `text` (case-sensitive, whitespace included) —
 // there is no id to pass from the command line, so an exact-text collision
 // between two tasks marks both; that is a real but narrow risk worth taking
 // over inventing a second lookup key nothing else on the page uses.
 //
-// Requires SITE_PASSWORD in the environment, same as fetch-tasks.mjs.
+// Requires SITE_PASSWORD in the environment (the password api/login.js checks).
 //
-// Unlike fetch-tasks.mjs this WRITES to the shared store, and has to use
+// Unlike fetch-all-tasks.mjs this WRITES to the shared store, and has to use
 // api/plans.js's `mode: 'replace'` to do it: `mode: 'merge'` (the default)
 // has `stored` win on any key already present (see mergeTasks in
 // api/plans.js), which would silently no-op an update to an EXISTING task's
