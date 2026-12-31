@@ -29,9 +29,10 @@
 //   /shows/popular?extended=full,images       Popular: the same, from
 //       Trakt's popular chart; its top POPULAR_LIMIT only (753 shows, 8
 //       pages, on 2026-12-13), one read. Bare shows, not { show } items.
-//   /calendars/all/shows/new/<start>/30?extended=full,images   Newest: every
-//       series premiere (S01E01) of the last 90 days, Trakt's whole calendar,
-//       not the account's (10 to 50 a month, probe-trakt RUN 5), as
+//   /calendars/all/shows/premieres/<start>/30?extended=full,images   Newest: every
+//       season premiere of the last 90 days, new shows and new seasons, from
+//       Trakt's whole calendar, not the account's (60 to 150 a month,
+//       probe-trakt RUN 6; /shows/new would be new shows only), as
 //       NEWEST_WINDOWS reads (newestPaths); the page shows newest first
 // buildShowsModel turns those answers into the cards; it is pure, so
 // test-mytv.mjs runs it on fixtures.
@@ -86,7 +87,7 @@ const PROGRESS_CONCURRENCY = 6;
 export function newestPaths(now) {
   return Array.from({ length: NEWEST_WINDOWS }, (_, i) => {
     const start = new Date(now - ((i + 1) * NEWEST_WINDOW_DAYS - 1) * DAY_MS).toISOString().slice(0, 10);
-    return `/calendars/all/shows/new/${start}/${NEWEST_WINDOW_DAYS}?extended=full,images`;
+    return `/calendars/all/shows/premieres/${start}/${NEWEST_WINDOW_DAYS}?extended=full,images`;
   });
 }
 export const POSTERS_KEY = 'tv:posters';
@@ -489,14 +490,16 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
   // (ANTICIPATED_SKIP_GENRES) are left out. Anticipated's items are
   // { list_count, show }; Popular's are bare shows. Newest's are calendar
   // entries ({ first_aired, episode, show }), put newest first here: only
-  // what has premiered by now, once each (the windows can overlap by a day).
+  // what has premiered by now, each show once, at its latest season (the
+  // windows overlap by a day, and a show can start two seasons in 90 days).
+  // `premiere` is that season and its date; firstAired stays the show's own.
   let premiered = null;
   if (newest !== null) {
     const aired = (a) => Date.parse((a && (a.first_aired || (a.show && a.show.first_aired))) || '');
     const seen = new Set();
     premiered = newest.filter((a) => aired(a) <= now).sort((a, b) => aired(b) - aired(a))
       .filter((a) => { const id = idOf(a); return id && !seen.has(id) && seen.add(id); })
-      .map((a) => ({ show: { ...a.show, first_aired: a.first_aired || a.show.first_aired } }));
+      .map((a) => ({ show: a.show, premiere: { season: (a.episode && a.episode.season) || null, at: a.first_aired || a.show.first_aired } }));
   }
   for (const [key, items] of [['anticipated', anticipated], ['popular', popular], ['newest', premiered]]) {
     if (items === null) { out[key] = null; continue; }
@@ -505,7 +508,7 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
       const id = show && show.ids && show.ids.trakt;
       if (!id || ignoredAnticipated[id]) continue;
       if ((Array.isArray(show.genres) ? show.genres : []).some((g) => ANTICIPATED_SKIP_GENRES.includes(g))) continue;
-      out[key].push({ ...brief(show), firstAired: show.first_aired || null, status: show.status || null, ...(key === 'anticipated' ? { listCount: Number(a.list_count) || 0 } : {}) });
+      out[key].push({ ...brief(show), firstAired: show.first_aired || null, status: show.status || null, ...(key === 'anticipated' ? { listCount: Number(a.list_count) || 0 } : {}), ...(key === 'newest' ? { premiere: a.premiere } : {}) });
     }
   }
 

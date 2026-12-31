@@ -424,15 +424,17 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   // Newest: calendar entries, latest premiere first, whatever order they came
   // in; nothing yet to air, one tile a show, anime and ignored shows out.
   const prem = (id, days, extra = {}) => ({ first_aired: daysAgo(days), episode: { season: 1, number: 1 }, show: { title: `N${id}`, ids: { trakt: id }, ...extra } });
-  const fresh = [prem(90, 40), prem(91, 2), prem(92, -1), prem(93, 5, { genres: ['anime'] }), prem(94, 3), prem(91, 2), prem(95, 1), { first_aired: daysAgo(1) }];
+  const season = (id, days, n) => ({ ...prem(id, days, { first_aired: '2020-01-01T00:00:00.000Z' }), episode: { season: n, number: 1 } });
+  const fresh = [prem(90, 40), season(91, 60, 2), season(91, 2, 3), prem(92, -1), prem(93, 5, { genres: ['anime'] }), prem(94, 3), season(91, 2, 3), prem(95, 1), { first_aired: daysAgo(1) }];
   const nw = buildShowsModel({ newest: fresh, ignoredAnticipated: { 94: { at: NOW } }, now: NOW }).newest;
   assert.deepEqual(nw.map((r) => r.id), [95, 91, 90]);
-  assert.equal(nw[0].firstAired, daysAgo(1));
+  assert.deepEqual(nw.map((r) => r.premiere.season), [1, 3, 1], "a new season counts, a show's latest one");
+  assert.deepEqual([nw[1].premiere.at, nw[1].firstAired], [daysAgo(2), '2020-01-01T00:00:00.000Z']);
   assert.equal(nw[0].listCount, undefined);
   assert.equal(buildShowsModel({ newest: null, now: NOW }).newest, null);
   // Its reads: 30-day windows, back to back, the first ending today. One
   // longer read is cut short by Trakt without an error.
-  assert.deepEqual(newestPaths(Date.parse('2026-12-31T12:00:00Z')).map((p) => p.match(/new\/(.+)\?extended=full,images$/)[1]), ['2026-12-02/30', '2026-11-02/30', '2026-10-03/30']);
+  assert.deepEqual(newestPaths(Date.parse('2026-12-31T12:00:00Z')).map((p) => p.match(/all\/shows\/premieres\/(.+)\?extended=full,images$/)[1]), ['2026-12-02/30', '2026-11-02/30', '2026-10-03/30']);
   // An ignored show (the card's −) is left out.
   assert.deepEqual(buildShowsModel({ watched, anticipated, ignoredAnticipated: { 50: { at: NOW } }, index: indexFrom(watched), now: NOW }).anticipated.map((r) => r.id), [51]);
 }
@@ -446,7 +448,7 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   let newestFails = '';
   const newChart = [{ first_aired: new Date(NOW - 86400000).toISOString(), show: { title: 'Soon', ids: { trakt: 50 } } }, { first_aired: new Date(NOW - 2 * 86400000).toISOString(), show: { title: 'Fresh', ids: { trakt: 53 } } }];
   const answer = (body) => ({ status: 200, text: async () => JSON.stringify(body), headers: new Map() });
-  const fetchFn = async (url, init) => (url.includes('/shows/anticipated') ? answer(chart) : url.includes('/shows/popular') ? (popularPath = url, answer(popChart)) : url.includes('/calendars/all/shows/new/') ? (newestFails && url.includes(newestFails) ? { ...answer(null), status: 500 } : answer(newChart)) : t.ctx.fetchFn(url, init));
+  const fetchFn = async (url, init) => (url.includes('/shows/anticipated') ? answer(chart) : url.includes('/shows/popular') ? (popularPath = url, answer(popChart)) : url.includes('/calendars/all/shows/premieres/') ? (newestFails && url.includes(newestFails) ? { ...answer(null), status: 500 } : answer(newChart)) : t.ctx.fetchFn(url, init));
   const ctx = { ...t.ctx, fetchFn };
   const charts = buildShowsModel({ anticipated: chart, popular: popChart, newest: newChart, now: NOW });
   await t.kv.set(SHOWS_CACHE_KEY, { ...t.model, anticipated: charts.anticipated, popular: charts.popular, newest: charts.newest });

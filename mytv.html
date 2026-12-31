@@ -2946,15 +2946,15 @@ var MyTV = (function () {
 		const reviewAll = reviewRows(shows), reviewShown = byPageQuery(reviewAll);
 		fillStrip('review', reviewShown, emptyText(reviewAll, reviewShown, 'No finished shows yet.'), null, reviewAll.length);
 		// Discover: Trakt's public Anticipated or Popular chart in its order, or
-		// Newest, the last 90 days' series premieres, latest first (not yours;
+		// Newest, the last 90 days' new shows and new seasons, latest first (not yours;
 		// the model's `anticipated`/`popular`/`newest`, null when the read
 		// failed, missing from a model built before the view existed), less the shows already on another card (MyTV.chartRows).
 		// Same tiles, with its network (manager prefers streaming originals to
 		// network TV), + (Want to watch, which also takes it off) and −
-		// (ignore) and its premiere date.
+		// (ignore) and its premiere date (Newest: the season's, and which).
 		const chart = cardView.discover, chartName = { anticipated: 'Anticipated', popular: 'Popular', newest: 'Newest' }[chart];
 		const chartAll = MyTV.chartRows(shows, chart), chartShown = byPageQuery(chartAll);
-		fillStrip('discover', chartShown, !shows[chart] ? `Couldn't load Trakt's ${chartName} list. Try the refresh button.` : emptyText(chartAll, chartShown, `Nothing new on Trakt's ${chartName} list.`), (r) => [tileNet(r), chartActions(r), meta2(r.firstAired ? MyTV.ctDate(r.firstAired) : (r.year ? String(r.year) : ''))], chartAll.length);
+		fillStrip('discover', chartShown, !shows[chart] ? `Couldn't load Trakt's ${chartName} list. Try the refresh button.` : emptyText(chartAll, chartShown, `Nothing new on Trakt's ${chartName} list.`), (r) => [tileNet(r), chartActions(r), ...(r.premiere ? [meta2(r.premiere.season > 1 ? `Season ${r.premiere.season}` : 'New show'), meta2(MyTV.ctDate(r.premiere.at))] : [meta2(r.firstAired ? MyTV.ctDate(r.firstAired) : (r.year ? String(r.year) : ''))])], chartAll.length);
 		renderRateBar();
 
 		// Want to watch: yet to premiere first, soonest first, then newest added
