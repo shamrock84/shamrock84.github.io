@@ -16,6 +16,10 @@ paths:
   - "scripts/clear-watchlist-started.mjs"
   - "scripts/restore-watched-dropped.mjs"
   - "vikings.html"
+  - "scripts/fetch-vikings-games.mjs"
+  - "scripts/lib/vikings-games.mjs"
+  - "data/vikings-games.json"
+  - ".github/workflows/sync-vikings-games.yml"
   - "bangers.html"
   - "index.html"
   - "fish.html"
@@ -57,6 +61,7 @@ paths:
 - **GET is public and POST login-gated — the opposite of `plans.js`**; editing lives only in the Admin tab.
 - **The schedule is home games only**: `nflSchedules.teams.MIN` plus `nflPreseason`, kept out of `nflSchedules` so myFFL's bye logic never sees it. Patches key on `${season}-${week}` (`-p` preseason, `-po1..3` playoffs). Earlier seasons are `data/vikings-history.json` (`backfill-vikings-history.yml`, yearly).
 - **`SEAT_GROUPS` (the season tickets) are home games only; an away game shows just the seats added to it by hand** (`awaySeatGroups`). **Never renumber a seat in `SEAT_GROUPS` or rename a venue id in `VENUES` once data is saved.** Travel (`vikings:travel`) stores no derived venue or result (`venueFor`, `tripResult`).
+- **The Stats tab joins two things at render time**: who was there (seat names and trips, `statGames`/`witnessed`; "Sold" and "COVID" are nobody) and what happened (`data/vikings-games.json`, every game witnessed or not, from nflverse via `sync-vikings-games.yml`, `lib/vikings-games.mjs`, `test-vikings-games.mjs`). They meet on the week key, so a shifted week credits the wrong game silently; the fetch refuses a season whose scores disagree with the schedule. A game's typed `memory` lives in the ticket store.
 
 ## myBangers (`api/bangers.js`, `test-bangers.mjs`)
 

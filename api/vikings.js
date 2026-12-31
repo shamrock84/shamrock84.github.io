@@ -15,7 +15,7 @@
 // Don't gate the GET, and don't move this into the plans document, which is
 // login-only on read.
 //
-// POST is a per-game patch — { game, face?, seats? } — not a whole-document
+// POST is a per-game patch — { game, face?, seats?, info?, memory? } — not a whole-document
 // replace, so a page holding a stale copy can only touch the cell it edited.
 // Within a patch an empty string deletes the value. One account, one document
 // (VIKINGS_KEY); the read-modify-write isn't atomic, which is fine for a
@@ -74,6 +74,9 @@ const MAX_GAMES = 300;
 const MAX_SEATS_PER_PATCH = 12;
 const MAX_NAME_LENGTH = 60;
 const MAX_FACE_LENGTH = 8;
+// One line about the game, shown on the public Stats tab's Memories card. Same
+// limit as a trip's notes, which that card shows too.
+const MAX_MEMORY_LENGTH = 300;
 // `2026-9` is regular-season week 9; `2026-p3` is preseason week 3, which
 // would otherwise collide with a regular-season week of the same number.
 // `2026-po1` is a hand-entered playoff row: the schedule feed can't know them,
@@ -105,8 +108,8 @@ function validatePatch(patch) {
   if (typeof patch.game !== 'string' || !GAME_KEY.test(patch.game)) {
     errors.push('game must look like 2026-9, 2026-p3 or 2026-po1');
   }
-  if (patch.face === undefined && patch.seats === undefined && patch.info === undefined) {
-    errors.push('nothing to save: send face, seats and/or info');
+  if (patch.face === undefined && patch.seats === undefined && patch.info === undefined && patch.memory === undefined) {
+    errors.push('nothing to save: send face, seats, info and/or memory');
   }
   if (patch.info !== undefined) {
     const info = patch.info;
@@ -121,6 +124,9 @@ function validatePatch(patch) {
   }
   if (patch.face !== undefined && (typeof patch.face !== 'string' || patch.face.trim().length > MAX_FACE_LENGTH)) {
     errors.push(`face must be a string up to ${MAX_FACE_LENGTH} characters`);
+  }
+  if (patch.memory !== undefined && (typeof patch.memory !== 'string' || patch.memory.trim().length > MAX_MEMORY_LENGTH)) {
+    errors.push(`memory must be a string up to ${MAX_MEMORY_LENGTH} characters`);
   }
   if (patch.seats !== undefined) {
     const seats = patch.seats;
@@ -141,16 +147,20 @@ function validatePatch(patch) {
 }
 
 // Pure: returns a new document with a validated patch applied. A game left
-// with no face value, info or seat is dropped, so clearing a row clears it.
+// with no face value, info, memory or seat is dropped, so clearing a row clears it.
 function applyPatch(doc, patch) {
   const games = {};
   for (const [k, v] of Object.entries((doc && doc.games) || {})) {
-    games[k] = { ...(v.face ? { face: v.face } : {}), ...(v.info ? { info: { ...v.info } } : {}), seats: { ...(v.seats || {}) } };
+    games[k] = { ...(v.face ? { face: v.face } : {}), ...(v.info ? { info: { ...v.info } } : {}), ...(v.memory ? { memory: v.memory } : {}), seats: { ...(v.seats || {}) } };
   }
   const game = games[patch.game] || { seats: {} };
   if (patch.face !== undefined) {
     const face = patch.face.trim();
     if (face) game.face = face; else delete game.face;
+  }
+  if (patch.memory !== undefined) {
+    const memory = patch.memory.trim();
+    if (memory) game.memory = memory; else delete game.memory;
   }
   for (const [k, raw] of Object.entries(patch.info || {})) {
     const text = raw.trim();
@@ -162,7 +172,7 @@ function applyPatch(doc, patch) {
     const name = raw.trim();
     if (name) game.seats[id] = name; else delete game.seats[id];
   }
-  if (game.face || game.info || Object.keys(game.seats).length) games[patch.game] = game;
+  if (game.face || game.info || game.memory || Object.keys(game.seats).length) games[patch.game] = game;
   else delete games[patch.game];
   return { games, updatedAt: Date.now() };
 }
