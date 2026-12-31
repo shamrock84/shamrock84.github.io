@@ -80,6 +80,17 @@ check('an empty string deletes, and an emptied game disappears', () => {
   assert.deepEqual(none.games, {});
 });
 
+check('a memory saves, survives other patches, clears, and is length-checked', () => {
+  assert.ok(ok({ game: '2022-15', memory: 'Down 33' }));
+  assert.ok(!ok({ game: '2022-15', memory: 'x'.repeat(301) }));
+  assert.ok(!ok({ game: '2022-15', memory: 5 }));
+  const a = applyPatch(emptyDocument(), { game: '2022-15', memory: ' Down 33 ' });
+  assert.deepEqual(a.games['2022-15'], { memory: 'Down 33', seats: {} });
+  const b = applyPatch(applyPatch(a, { game: '2022-15', seats: { 1: 'Jeff' } }), { game: '2022-16', face: '9' });
+  assert.deepEqual(b.games['2022-15'], { memory: 'Down 33', seats: { 1: 'Jeff' } });
+  assert.deepEqual(applyPatch(a, { game: '2022-15', memory: '' }).games, {});
+});
+
 const task = (o = {}) => ({ text: 'Fix it', category: 'Bug', done: false, createdAt: 5, ...o });
 const okTasks = (p) => validateTaskPatch(p).errors.length === 0;
 check('task patch: accepts upserts and deletes', () => {

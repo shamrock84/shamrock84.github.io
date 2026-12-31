@@ -1,0 +1,68 @@
+name: Sync Vikings Games
+
+# Writes data/vikings-games.json (touchdowns, player lines and big plays per
+# Vikings game, for myVST's Stats tab) from nflverse's public files via
+# scripts/fetch-vikings-games.mjs; the reasoning is in
+# scripts/lib/vikings-games.mjs.
+#
+# Schedule: GitHub's own scheduler, like sync-books.yml, since nobody waits on
+# it. nflverse rebuilds its files overnight in season (finished by about 10:00
+# UTC), so one run a day after that is enough. A day with no newly finished
+# game downloads nothing. From March to August there are no games, so no runs.
+#
+# Commits to main, so deploy-pages.yml lists this workflow's name under
+# workflow_run. Rename one, rename both.
+on:
+  schedule:
+    - cron: '52 13 * 1,2,9-12 *'
+  workflow_dispatch:
+    inputs:
+      all:
+        description: 'Reread every season, not just the current one'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  # Its own group: it writes only data/vikings-games.json.
+  group: vikings-games-write
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Blobless + sparse checkout, the same block everywhere; see
+      # sync-fantasy-rosters.yml.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            api
+            scripts
+            config
+            data
+            .github
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Read nflverse
+        run: node scripts/fetch-vikings-games.mjs ${{ inputs.all && '--all' || '' }}
+
+      # Even when one season failed: the script keeps that season's old data.
+      - name: Commit and push if changed
+        if: ${{ !cancelled() }}
+        env:
+          SNAPSHOT_FILES: data/vikings-games.json
+          SNAPSHOT_MESSAGE: Update Vikings game stats
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          bash scripts/push-snapshot.sh

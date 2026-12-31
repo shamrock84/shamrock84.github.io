@@ -478,6 +478,32 @@
 		.pie-legend { list-style: none; margin: 0; padding: 0; font-size: 0.85rem; }
 		.pie-legend li { display: flex; align-items: center; gap: 0.4rem; }
 		.pie-swatch { width: 0.8rem; height: 0.8rem; border-radius: 2px; flex: none; }
+		/* Stats tab: number tiles, the small pickers, the tables and memories. */
+		.stats-who { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; margin-bottom: 0.6rem; font-size: 0.85rem; color: var(--muted); }
+		.stats-who select { font: inherit; font-size: 16px; padding: 0.25rem 0.5rem; border: 1px solid var(--border); border-radius: 6px; background: var(--card-bg); color: var(--text); }
+		.stats-who + .card { margin-top: 0; }
+		.stat-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 0.5rem; }
+		.stat-tile { padding: 0.6rem 0.7rem; border-radius: 8px; background: var(--chip-bg); }
+		.stat-value { font-size: 1.5rem; font-weight: 700; line-height: 1.15; color: var(--accent); }
+		.stat-label { font-size: 0.8rem; }
+		.stat-note { font-size: 0.74rem; color: var(--muted); }
+		.stats-sub { margin: 1.1rem 0 0.3rem; font-size: 0.95rem; color: var(--accent); }
+		.stats-pills { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.5rem; }
+		.stats-pill { font: inherit; font-size: 0.8rem; padding: 0.25rem 0.7rem; border-radius: 999px; border: 1px solid var(--border); background: var(--card-bg); color: var(--muted); cursor: pointer; }
+		.stats-pill.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+		.stats-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+		.stats-table th.num, .stats-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+		.stats-table td.wrap { white-space: normal; }
+		.stats-table .stat-game { display: block; font-size: 0.8em; color: var(--muted); }
+		.stats-more { margin-top: 0.4rem; }
+		.stats-foot { margin: 0.7rem 0 0; font-size: 0.76rem; color: var(--muted); }
+		.memory-list { list-style: none; margin: 0; padding: 0; }
+		.memory-list li { padding: 0.55rem 0; border-bottom: 1px solid var(--border); }
+		.memory-list li:last-child { border-bottom: none; }
+		.memory-kind { font-size: 0.76rem; font-weight: 700; color: var(--gold-chip-text); }
+		.memory-text { font-weight: 600; overflow-wrap: anywhere; }
+		.memory-game { font-size: 0.82rem; color: var(--muted); }
+		.memory-line { display: block; margin: 0.2rem 0 0.2rem 1.3rem; font-size: 0.82rem; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 		.season-head { margin-bottom: 0.6rem; }
 		.season-title { display: flex; align-items: baseline; gap: 0.7rem; margin: 0 0 0.6rem; font-size: 1.1rem; font-weight: 700; color: var(--accent); }
 		.season-card > summary, .season-mini > summary {
@@ -666,7 +692,7 @@
 		// melbostads.com/vikings — who is in each season-ticket seat for every
 		// Vikings home game. Five tabs: Schedule (this season), Travel (away
 		// games attended: a stadium map and a trip list), History (an earlier
-		// season, picked from a dropdown) and Stats (all-time cards) are
+		// season, picked from a dropdown) and Stats (all-time cards, see that section) are
 		// read-only text for everyone; Admin exists only when logged in (the same password and
 		// token as myFFL, same localStorage key) and holds the Tasks card and
 		// the Seasons card, where every seat and face value, 2007 on, is an
@@ -923,7 +949,7 @@
 		const infoOf = (g) => (tickets.games[g.key] || {}).info || {};
 		const hasContent = (g) => {
 			const t = tickets.games[g.key] || {};
-			return !!(t.face || t.info || Object.keys(t.seats || {}).length);
+			return !!(t.face || t.info || t.memory || Object.keys(t.seats || {}).length);
 		};
 		// What a row is called to a screen reader.
 		const gameLabel = (g) => g.manual
@@ -1013,6 +1039,20 @@
 				adder = el('div', { class: 'add-seat' }, [num, add]);
 			}
 			return [{ title: 'Seats', where: ids.length ? 'Added for this game' : 'None yet', seats: ids.map((id) => ({ id, label: `Seat ${id}` })), adder }];
+		}
+
+		function memoryLine(g, editable) {
+			const value = (tickets.games[gameKey(g)] || {}).memory || '';
+			if (!editable) return value ? el('span', { class: 'memory-line', text: value }) : null;
+			const input = el('input', { type: 'text', value, maxlength: '300', autocomplete: 'off', placeholder: 'Memory', 'aria-label': `${gameLabel(g)}, memory` });
+			let last = value;
+			input.addEventListener('change', () => {
+				const next = input.value.trim();
+				if (next === last) return;
+				last = next;
+				saveCell(input, g, { memory: next });
+			});
+			return el('div', { class: 'memory-line' }, [input]);
 		}
 
 		function faceCell(g, editable) {
@@ -1133,6 +1173,14 @@
 					]);
 					return el('tr', { class: `seat-row ${cls}${gi === groups.length - 1 ? ' last' : ''}`.trim() }, [el('td', { colspan: '5' }, [line])]);
 				});
+
+				// One line about the game, typed here and shown on the Stats tab's
+				// Memories card (and under the seats for everyone once there is one).
+				const memory = memoryLine(g, editable && (!g.away || hasSeats(g)));
+				if (memory) {
+					if (seatRows.length) seatRows[seatRows.length - 1].classList.remove('last');
+					seatRows.push(el('tr', { class: `seat-row last ${cls}`.trim() }, [el('td', { colspan: '5' }, [memory])]));
+				}
 
 				// Chevron inside the date cell, before whatever is already there.
 				const btn = el('button', { type: 'button', class: 'chev' });
@@ -1278,8 +1326,11 @@
 				saveView();
 			});
 		}
+		// The Stats tab's pickers: whose games count (a seat name, '' = anyone's),
+		// and which table the Score Averages and Best Players cards show.
+		const statsPrefs = { who: '', averages: 'overall', players: 'pa' };
 		function saveView() {
-			try { localStorage.setItem(VIEW_KEY, JSON.stringify({ tab, showAllGames, openPrefs, sectionFolded, travelFolded, seasonOpen, taskOpen })); } catch (e) { /* works for this visit */ }
+			try { localStorage.setItem(VIEW_KEY, JSON.stringify({ tab, showAllGames, openPrefs, sectionFolded, travelFolded, seasonOpen, taskOpen, statsPrefs })); } catch (e) { /* works for this visit */ }
 		}
 		(function restoreView() {
 			let saved = null;
@@ -1295,6 +1346,7 @@
 			Object.assign(seasonOpen.admin, plain(so.admin));
 			Object.assign(taskOpen, plain(saved.taskOpen));
 			Object.assign(travelFolded, plain(saved.travelFolded));
+			for (const [k, v] of Object.entries(plain(saved.statsPrefs))) if (k in statsPrefs && typeof v === 'string') statsPrefs[k] = v;
 		})();
 		// A tab can be linked to: melbostads.com/vikings#<tab> (also /myVST#<tab>,
 		// which forwards the hash) opens on that tab (the id, or its label run
@@ -1373,15 +1425,10 @@
 			return `Total (${fmtRecord(played)})` + (seen.length ? ` | Witnessed (${fmtRecord(seen)})` : '');
 		}
 
-		// Regular-season games with a result, every season on file. `witnessed`
-		// keeps those where at least one seat has a name (home or away).
-		function allTimePlayed(witnessed) {
-			const years = [...historyYears(), ...(snapshotSeason ? [Number(snapshotSeason)] : [])];
-			return years.flatMap((y) => {
-				const d = seasonData(y);
-				if (!d) return [];
-				return playedGames(d.schedule).filter((g) => !witnessed || hasSeats({ key: `${y}-${g.wk}` }));
-			});
+		// Regular-season games with a result, every season on file. `onlyWitnessed`
+		// keeps those somebody went to (witnessed, below).
+		function allTimePlayed(onlyWitnessed) {
+			return statGames().filter((g) => !g.playoff && (!onlyWitnessed || witnessed(g)));
 		}
 
 		// A W-L(-T) pie in plain SVG; wins in the accent purple, losses in gold,
@@ -1432,15 +1479,306 @@
 			]);
 			const card = el('div', { class: 'card' }, [head, el('div', { class: 'pie-grid' }, [
 				recordPie('Total', allTimePlayed(false)),
-				recordPie('Witnessed', allTimePlayed(true), ticketsFailed ? `Couldn’t load seat names (${ticketsFailed}).` : ''),
+				recordPie(statsPrefs.who ? `Witnessed by ${statsPrefs.who}` : 'Witnessed', allTimePlayed(true), ticketsFailed ? `Couldn’t load seat names (${ticketsFailed}).` : ''),
 			])]);
 			makeCollapsible(card, head, 'stats-performance');
 			return card;
 		}
 
+		// ---- Stats --------------------------------------------------------------
+		// Which games count is decided here, from the seat names and the Travel
+		// tab's trips; what happened in them comes from data/vikings-games.json
+		// (scripts/lib/vikings-games.mjs has the shape), fetched when the tab first
+		// opens. Regular season and playoffs, no preseason (the source has none);
+		// the Performance card stays regular season only, like every record here.
+		// Everything is counted at render time, so a seat name fixed in Admin moves
+		// every card.
+		const GAMES_URL = '/data/vikings-games.json';
+		let gamesDoc = null;
+		let gamesState = 'idle'; // idle | loading | ready | error
+		function loadGames() {
+			if (gamesState !== 'idle') return;
+			gamesState = 'loading';
+			fetch(GAMES_URL)
+				.then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+				.then((d) => { gamesDoc = d.seasons; gamesState = 'ready'; })
+				.catch(() => { gamesState = 'error'; })
+				.then(() => { if (tab === 'stats') renderAll(); });
+		}
+
+		// Seat entries that aren't people. A game whose seats were all sold, or a
+		// 2020 game played to an empty stadium, was not witnessed.
+		const NOT_PEOPLE = /^(sold|covid)$/i;
+		// "Jason/Braden" is two people sharing a seat.
+		const namesIn = (text) => String(text || '').split('/').map((s) => s.trim()).filter((s) => s && !NOT_PEOPLE.test(s));
+
+		// Every game with a result on file: { key, season, playoff, opp, home, day,
+		// r, pf, pa, who: Set of names, d: what happened (or undefined) }. This
+		// season's playoffs come from the games file, since the schedule feed has
+		// none until the season is backfilled.
+		function statGames() {
+			const out = [];
+			for (const season of [...historyYears(), ...(snapshotSeason ? [Number(snapshotSeason)] : [])]) {
+				const data = seasonData(season);
+				if (!data) continue;
+				const details = (gamesDoc && gamesDoc[season]) || {};
+				const past = historyDoc && historyDoc.seasons && historyDoc.seasons[season];
+				const post = past && season !== Number(snapshotSeason)
+					? past.postseason || []
+					: Object.entries(details).filter(([k]) => k.startsWith('po')).map(([k, g]) => ({ ...g, wk: Number(k.slice(2)) }));
+				const add = (g, playoff) => {
+					const id = `${playoff ? 'po' : ''}${g.wk}`;
+					const key = `${season}-${id}`;
+					// The feeds' kickoffs are UTC; a night game's date is the Central one.
+					const day = /T/.test(g.at || '') ? new Date(g.at).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }) : g.at || '';
+					const who = new Set(Object.values((tickets.games[key] || {}).seats || {}).flatMap(namesIn));
+					const trip = g.home ? null : trips.find((t) => t.opp === g.opp && Math.abs(dayNumber(t.date) - dayNumber(day)) <= 1);
+					if (trip) (trip.who || '').split(',').flatMap(namesIn).forEach((n) => who.add(n));
+					out.push({ key, season, playoff, opp: g.opp, home: g.home, day, r: g.r, pf: g.pf, pa: g.pa, who, trip, d: details[id] });
+				};
+				playedGames(data.schedule).forEach((g) => add(g, false));
+				playedGames(post).forEach((g) => add(g, true));
+			}
+			return out;
+		}
+		const witnessed = (g) => (statsPrefs.who ? g.who.has(statsPrefs.who) : g.who.size > 0 || !!g.trip);
+
+		const shortDay = (day) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(day); return m ? `${Number(m[2])}/${Number(m[3])}/${m[1].slice(2)}` : ''; };
+		const nickname = (abbr) => (TEAM_NAMES[abbr] || abbr).split(' ').pop();
+		const gameText = (g) => `${g.home ? 'vs' : 'at'} ${nickname(g.opp)} ${shortDay(g.day)}`;
+		const scoreText = (g) => `${g.r} ${g.pf}\u2013${g.pa}`;
+		const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+		const sum = (list, f) => list.reduce((a, x) => a + (f(x) || 0), 0);
+
+		// Whose games count. Lists everyone with two or more, most first; a name
+		// remembered from before but no longer on a seat falls back to anyone.
+		function whoPicker() {
+			const counts = new Map();
+			for (const g of statGames()) for (const n of g.who) counts.set(n, (counts.get(n) || 0) + 1);
+			const people = [...counts].filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+			if (statsPrefs.who && !counts.has(statsPrefs.who)) statsPrefs.who = '';
+			const select = el('select', { id: 'stats-who' });
+			select.appendChild(el('option', { value: '', text: 'Anyone' }));
+			for (const [name, n] of people) select.appendChild(el('option', { value: name, text: `${name} (${n})` }));
+			if (statsPrefs.who && !people.some(([n]) => n === statsPrefs.who)) select.appendChild(el('option', { value: statsPrefs.who, text: `${statsPrefs.who} (1)` }));
+			select.value = statsPrefs.who;
+			select.addEventListener('change', () => { statsPrefs.who = select.value; saveView(); renderAll(); });
+			return el('div', { class: 'stats-who' }, [el('label', { for: 'stats-who', text: 'Witnessed by' }), select]);
+		}
+
+		const note = (text, kind) => el('div', { class: `message${kind ? ' ' + kind : ''}`, text });
+		function statsCard(title, key, children) {
+			const head = el('h2', { class: 'card-heading', text: title });
+			const card = el('div', { class: 'card' }, [head, ...children]);
+			makeCollapsible(card, head, key);
+			return card;
+		}
+		// A card that needs the games file: `build` runs only once it is here.
+		// Games too recent to be in it are counted out loud, not silently missed.
+		function detailCard(title, key, seen, build) {
+			if (gamesState === 'error') return statsCard(title, key, [note('Couldn\u2019t load the game details. Reload the page to try again.', 'error')]);
+			if (gamesState !== 'ready') return statsCard(title, key, [note('Loading\u2026')]);
+			const have = seen.filter((g) => g.d);
+			const late = seen.length - have.length;
+			return statsCard(title, key, [
+				...(have.length ? build(have) : [note('Nothing on file for these games yet.')]),
+				late ? el('p', { class: 'stats-foot', text: `${plural(late, 'recent game')} not counted yet. Details arrive the day after a game.` }) : null,
+			]);
+		}
+
+		// columns: [heading, numeric?]; a cell is text, or [text, small line under it].
+		function statsTable(columns, rows) {
+			const cell = (v, i) => {
+				const [text, under] = Array.isArray(v) ? v : [v];
+				return el('td', { class: columns[i][1] ? 'num' : 'wrap' }, [document.createTextNode(typeof text === 'number' ? text.toLocaleString('en-US') : String(text)), under ? el('span', { class: 'stat-game', text: under }) : null]);
+			};
+			return el('table', { class: 'stats-table' }, [
+				el('thead', {}, [el('tr', {}, columns.map(([name, isNum]) => el('th', { class: isNum ? 'num' : '', text: name })))]),
+				el('tbody', {}, rows.map((r) => el('tr', {}, r.map(cell)))),
+			]);
+		}
+		// The first `limit` rows, with a button for the rest.
+		function longTable(columns, rows, limit) {
+			const box = el('div', {}, [statsTable(columns, rows.slice(0, limit))]);
+			if (rows.length > limit) {
+				const more = el('button', { type: 'button', class: 'all-toggle stats-more', text: `Show all ${rows.length}` });
+				more.addEventListener('click', () => { box.textContent = ''; box.appendChild(statsTable(columns, rows)); });
+				box.appendChild(more);
+			}
+			return box;
+		}
+		function statsPills(pref, options) {
+			return el('div', { class: 'stats-pills' }, options.map(([id, label]) => {
+				const on = statsPrefs[pref] === id;
+				const b = el('button', { type: 'button', class: `stats-pill${on ? ' active' : ''}`, 'aria-pressed': String(on), text: label });
+				b.addEventListener('click', () => { statsPrefs[pref] = id; saveView(); renderAll(); });
+				return b;
+			}));
+		}
+		const subhead = (text) => el('h3', { class: 'stats-sub', text });
+		function tiles(list) {
+			return el('div', { class: 'stat-tiles' }, list.map(([value, label, under]) => el('div', { class: 'stat-tile' }, [
+				el('div', { class: 'stat-value', text: String(value) }), el('div', { class: 'stat-label', text: label }), under ? el('div', { class: 'stat-note', text: under }) : null,
+			])));
+		}
+
+		// Longest run of wins among the games given, oldest first.
+		function winStreak(seen) {
+			let best = [];
+			let run = [];
+			for (const g of seen) {
+				run = g.r === 'W' ? [...run, g] : [];
+				if (run.length > best.length) best = run;
+			}
+			return best;
+		}
+
+		function numbersCard(seen) {
+			return detailCard('By the Numbers', 'stats-numbers', seen, (have) => {
+				const tds = have.flatMap((g) => g.d.td);
+				const ours = tds.filter((t) => t.us).length;
+				const kicks = have.flatMap((g) => g.d.pl).filter((p) => p.k);
+				const streak = winStreak(seen);
+				const road = seen.filter((g) => !g.home).length;
+				const post = seen.filter((g) => g.playoff).length;
+				return [tiles([
+					[seen.length, 'Games', [road && `${road} on the road`, post && `${post} playoff`].filter(Boolean).join(', ')],
+					[fmtRecord(seen), 'Record', `${Math.round((seen.filter((g) => g.r === 'W').length / seen.length) * 100)}% wins`],
+					[ours, 'Vikings touchdowns', `${(ours / have.length).toFixed(1)} a game`],
+					[tds.length - ours, 'Opponent touchdowns', `${((tds.length - ours) / have.length).toFixed(1)} a game`],
+					[sum(kicks, (p) => p.k[0]), 'Vikings field goals', kicks.length ? `Longest ${Math.max(...kicks.map((p) => p.k[2]))} yards` : ''],
+					[sum(have, (g) => g.d.to), 'Takeaways', `${(sum(have, (g) => g.d.to) / have.length).toFixed(1)} a game`],
+					[sum(have, (g) => g.d.sk), 'Vikings sacks', `${(sum(have, (g) => g.d.sk) / have.length).toFixed(1)} a game`],
+					[streak.length, 'Longest win streak', streak.length > 1 ? `${shortDay(streak[0].day)} to ${shortDay(streak[streak.length - 1].day)}` : ''],
+				]), el('p', { class: 'stats-foot', text: 'Regular season and playoffs. Only games with someone\u2019s name on a seat count.' })];
+			});
+		}
+
+		const TD_KINDS = { pass: 'Passing', rush: 'Rushing', int: 'Interception return', fumble: 'Fumble return', punt: 'Punt return or block', kick: 'Kickoff return', other: 'Other return' };
+		function touchdownsCard(seen) {
+			return detailCard('Touchdowns Witnessed', 'stats-touchdowns', seen, (have) => {
+				const tds = have.flatMap((g) => g.d.td.filter((t) => t.us).map((t) => ({ ...t, g })));
+				if (!tds.length) return [note('No Vikings touchdowns yet.')];
+				const kinds = Object.entries(TD_KINDS).map(([k, label]) => [label, tds.filter((t) => t.k === k).length]).filter(([, n]) => n);
+				const scorers = new Map();
+				for (const t of tds) {
+					const s = scorers.get(t.n) || { n: t.n, total: 0, rush: 0, pass: 0, ret: 0 };
+					s.total++;
+					s[t.k === 'rush' || t.k === 'pass' ? t.k : 'ret']++;
+					scorers.set(t.n, s);
+				}
+				const ranked = [...scorers.values()].sort((a, b) => b.total - a.total || (a.n < b.n ? -1 : 1));
+				const longest = [...tds].sort((a, b) => b.y - a.y).slice(0, 5);
+				return [
+					tiles(kinds.map(([label, n]) => [n, label])),
+					subhead('Who scored them'),
+					longTable([['Player'], ['Total', 1], ['Rush', 1], ['Catch', 1], ['Return', 1]], ranked.map((s) => [s.n, s.total, s.rush || '\u2013', s.pass || '\u2013', s.ret || '\u2013']), 10),
+					subhead('Longest'),
+					statsTable([['Touchdown'], ['Yards', 1]], longest.map((t) => [[t.k === 'pass' ? `${t.n} from ${t.by}` : t.k === 'rush' ? `${t.n} run` : `${t.n}, ${TD_KINDS[t.k].toLowerCase()}`, gameText(t.g)], t.y])),
+				];
+			});
+		}
+
+		// Needs no games file: the scores are in the schedule.
+		function averagesCard(seen) {
+			const avg = (list, f) => (list.length ? (sum(list, f) / list.length).toFixed(1) : '\u2013');
+			const row = (label, list) => {
+				const diff = list.length ? sum(list, (g) => g.pf - g.pa) / list.length : 0;
+				return [String(label), list.length, fmtRecord(list), avg(list, (g) => g.pf), avg(list, (g) => g.pa), `${diff > 0 ? '+' : diff < 0 ? '\u2212' : ''}${Math.abs(diff).toFixed(1)}`];
+			};
+			const by = (f) => { const m = new Map(); for (const g of seen) { if (!m.has(f(g))) m.set(f(g), []); m.get(f(g)).push(g); } return [...m]; };
+			const groups = {
+				overall: () => {
+					const keys = new Set(seen.map((g) => g.key));
+					return [['Witnessed', seen], ['Every other game', statGames().filter((g) => !keys.has(g.key))], ['Home', seen.filter((g) => g.home)], ['Road', seen.filter((g) => !g.home)],
+						['Playoffs', seen.filter((g) => g.playoff)], ['Wins', seen.filter((g) => g.r === 'W')], ['Losses', seen.filter((g) => g.r === 'L')]].filter(([, l]) => l.length);
+				},
+				season: () => by((g) => g.season).sort((a, b) => b[0] - a[0]),
+				opponent: () => by((g) => nickname(g.opp)).sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1)),
+			};
+			const pick = groups[statsPrefs.averages] ? statsPrefs.averages : 'overall';
+			const first = { overall: 'Games', season: 'Season', opponent: 'Opponent' }[pick];
+			return statsCard('Score Averages', 'stats-averages', [
+				statsPills('averages', [['overall', 'Overall'], ['season', 'By season'], ['opponent', 'By opponent']]),
+				longTable([[first], ['No.', 1], ['W-L', 1], ['Vikings', 1], ['Opp.', 1], ['+/\u2212', 1]], groups[pick]().map(([label, list]) => row(label, list)), 12),
+			]);
+		}
+
+		// Per category: the stat array's columns, how a total ranks, and the text
+		// of one game. `k`'s third number is a longest kick, so it takes the best
+		// rather than adding up. No Games column for defense: a line exists only in
+		// a game with a sack, interception or forced fumble, so it isn't games played.
+		const PLAYER_STATS = {
+			pa: { label: 'Passing', cols: ['Yards', 'TD', 'INT'], total: (s) => [s[2], s[3], s[4]], rank: (s) => s[2] + s[3] / 100, line: (s) => `${s[0]}/${s[1]}, ${s[2]} yards, ${s[3]} TD, ${s[4]} INT` },
+			ru: { label: 'Rushing', cols: ['Carries', 'Yards', 'TD'], total: (s) => s, rank: (s) => s[1] + s[2] / 100, line: (s) => `${plural(s[0], 'carry', 'carries')}, ${s[1]} yards, ${s[2]} TD` },
+			re: { label: 'Receiving', cols: ['Catches', 'Yards', 'TD'], total: (s) => s, rank: (s) => s[1] + s[2] / 100, line: (s) => `${plural(s[0], 'catch', 'catches')}, ${s[1]} yards, ${s[2]} TD` },
+			d: { label: 'Defense', cols: ['Sacks', 'INT', 'Forced fum.'], total: (s) => s, rank: (s) => s[0] + s[1] + s[2] + s[1] / 100, line: (s) => [s[0] && plural(s[0], 'sack'), s[1] && plural(s[1], 'interception'), s[2] && plural(s[2], 'forced fumble')].filter(Boolean).join(', ') },
+			k: { label: 'Kicking', cols: ['Made', 'Tried', 'Longest'], total: (s) => s, rank: (s) => s[0] + s[2] / 100, line: (s) => `${s[0]} of ${s[1]}, longest ${s[2]} yards` },
+		};
+		function playersCard(seen) {
+			return detailCard('Best Players Witnessed', 'stats-players', seen, (have) => {
+				const cat = PLAYER_STATS[statsPrefs.players] ? statsPrefs.players : 'pa';
+				const def = PLAYER_STATS[cat];
+				const lines = have.flatMap((g) => g.d.pl.filter((p) => p[cat]).map((p) => ({ n: p.n, s: p[cat], g })));
+				const totals = new Map();
+				for (const { n, s } of lines) {
+					const t = totals.get(n) || { n, games: 0, s: s.map(() => 0) };
+					t.games++;
+					t.s = t.s.map((v, i) => (cat === 'k' && i === 2 ? Math.max(v, s[i]) : v + s[i]));
+					totals.set(n, t);
+				}
+				const ranked = [...totals.values()].sort((a, b) => def.rank(b.s) - def.rank(a.s));
+				const games = [...lines].sort((a, b) => def.rank(b.s) - def.rank(a.s)).slice(0, 5);
+				return [
+					statsPills('players', Object.entries(PLAYER_STATS).map(([id, d]) => [id, d.label])),
+					longTable([['Player'], ...(cat === 'd' ? [] : [['Games', 1]]), ...def.cols.map((c) => [c, 1])], ranked.map((t) => [t.n, ...(cat === 'd' ? [] : [t.games]), ...def.total(t.s)]), 8),
+					subhead('Best single games'),
+					statsTable([['Player'], ['Line']], games.map((l) => [[l.n, `${gameText(l.g)}, ${scoreText(l.g)}`], def.line(l.s)])),
+				];
+			});
+		}
+
+		// The manager's own lines first (a game's Memory in Admin, a trip's
+		// notes), then what the games file can tell was memorable.
+		function memoriesCard(seen) {
+			const own = seen.flatMap((g) => [(tickets.games[g.key] || {}).memory, g.trip && g.trip.notes].filter(Boolean).map((text) => ({ text, g }))).reverse();
+			const item = (kind, text, g) => el('li', {}, [
+				kind ? el('div', { class: 'memory-kind', text: kind }) : null,
+				el('div', { class: 'memory-text', text }),
+				el('div', { class: 'memory-game', text: `${gameText(g)}, ${scoreText(g)}` }),
+			]);
+			const clock = (p) => { const t = (p.t || '').replace(/^0(?=\d)/, ''); const q = p.q > 4 ? 'overtime' : ['first', 'second', 'third', 'fourth'][p.q - 1] + ' quarter'; return `${t} left in ${p.q > 4 ? q : `the ${q}`}`; };
+			return detailCard('Memories', 'stats-memories', seen, (have) => {
+				const top = (list, f) => list.reduce((a, g) => (f(g) > (a ? f(a) : 0) ? g : a), null);
+				const out = [];
+				const add = (kind, g, text) => { if (g) out.push(item(kind, text(g), g)); };
+				add('Biggest comeback', top(have, (g) => g.d.back), (g) => `Down ${g.d.back}, won by ${g.pf - g.pa}`);
+				add('Biggest win', top(seen, (g) => g.pf - g.pa), (g) => `Won by ${g.pf - g.pa}`);
+				add('Highest scoring', top(seen, (g) => g.pf + g.pa), (g) => `${g.pf + g.pa} points between them`);
+				add('Longest play', top(have, (g) => g.d.long && g.d.long.y), (g) => g.d.long.x);
+				add('Hardest loss', top(have, (g) => g.d.blew), (g) => `Led by ${g.d.blew}, lost by ${g.pa - g.pf}`);
+				add('First game on file', seen[0], () => 'Where this list starts');
+				const late = have.filter((g) => g.d.win).reverse();
+				const swings = have.flatMap((g) => (g.d.big || []).map((p) => ({ ...p, g }))).sort((a, b) => (b.w1 - b.w0) - (a.w1 - a.w0)).slice(0, 5);
+				return [
+					...(own.length ? [subhead('In your words'), el('ul', { class: 'memory-list' }, own.map((m) => item('', m.text, m.g)))] : []),
+					...(own.length ? [subhead('From the record book')] : []),
+					el('ul', { class: 'memory-list' }, out),
+					...(late.length ? [subhead('Won it late'), el('ul', { class: 'memory-list' }, late.map((g) => item('', `${g.d.win.x}, ${clock(g.d.win)}`, g)))] : []),
+					...(swings.length ? [subhead('Biggest swings toward the Vikings'), el('ul', { class: 'memory-list' }, swings.map((p) => item(`Win chance ${p.w0}% to ${p.w1}%`, `${p.x}, ${clock(p)}`, p.g)))] : []),
+					el('p', { class: 'stats-foot', text: `Plays, player stats and win chances from nflverse.${isLoggedIn() ? ' Add your own memory under any game\u2019s seats in the Admin tab\u2019s Seasons card.' : ''}` }),
+				];
+			});
+		}
+
 		function statsView() {
 			if (historyError) return [message(`Couldn’t load earlier seasons (${historyError}).`, 'error')];
-			return [performanceCard()];
+			loadGames();
+			const seen = statGames().filter(witnessed).sort((a, b) => (a.day < b.day ? -1 : 1));
+			const cards = [whoPicker(), performanceCard()];
+			if (ticketsFailed) return cards; // the pie already says why
+			if (!seen.length) return [...cards, message('No games with a name on a seat yet.')];
+			return [...cards, numbersCard(seen), touchdownsCard(seen), averagesCard(seen), playersCard(seen), memoriesCard(seen)];
 		}
 
 		// ---- Travel -------------------------------------------------------------
