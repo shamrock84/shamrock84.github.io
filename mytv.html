@@ -937,22 +937,30 @@ var MyTV = (function () {
 		});
 		return groups;
 	}
-	// Airing soon's pages: AIRING_DAYS CT days each, page 0 from today, over
-	// AIRING_SPAN days. Nothing before today is shown: the server reads the
-	// calendar from the UTC day before (tvshows.mjs), so last night's prime
-	// time is in it (it once showed as yesterday).
-	var AIRING_DAYS = 3, AIRING_SPAN = 14;
-	function airingPage(items, now, page) {
-		var pages = Math.ceil(AIRING_SPAN / AIRING_DAYS);
-		page = Math.max(0, Math.min(pages - 1, page || 0));
-		var today = ctDay(now);
-		var first = page * AIRING_DAYS, last = Math.min(AIRING_SPAN, first + AIRING_DAYS) - 1;
-		var from = addDays(today, first), to = addDays(today, last);
-		var label = page === 0 ? 'Next ' + AIRING_DAYS + ' days' : first === last ? dayText(to) : dayText(from) + ' – ' + dayText(to);
-		return {
-			page: page, pages: pages, label: label,
-			items: (items || []).filter(function (it) { var t = Date.parse(it.firstAired); if (isNaN(t)) return false; var d = ctDay(t); return d >= from && d <= to; }),
-		};
+	// Airing soon's entries: AIRING_SPAN CT days from today, in time order, a
+	// show's episodes on one day as one entry (`last` is the final one, `count`
+	// how many), so a season dropped whole is one line, not a page and a half.
+	// Nothing before today is shown: the server reads the calendar from the
+	// UTC day before (tvshows.mjs), so last night's prime time is in it (it
+	// once showed as yesterday).
+	var AIRING_SPAN = 14;
+	function airings(items, now) {
+		var from = ctDay(now), to = addDays(from, AIRING_SPAN - 1), byKey = {}, out = [];
+		(items || []).forEach(function (it) {
+			var t = Date.parse(it.firstAired);
+			if (isNaN(t)) return;
+			var d = ctDay(t), key = it.id + '|' + d;
+			if (d < from || d > to) return;
+			if (byKey[key]) { byKey[key].last = it; byKey[key].count++; return; }
+			out.push(byKey[key] = Object.assign({}, it, { last: it, count: 1 }));
+		});
+		return out;
+	}
+	// "S02E01", or a day's batch: "S02E01–E08".
+	function epRange(it) {
+		if (!(it.count > 1)) return epCode(it.season, it.number);
+		var end = epCode(it.last.season, it.last.number);
+		return epCode(it.season, it.number) + '–' + (it.last.season === it.season ? end.slice(end.indexOf('E')) : end);
 	}
 	// Where a show already is in the Shows model, for the search results.
 	var LIBRARY_LABELS = [['watching', 'Watching'], ['stalled', 'Not watched in a year'], ['caughtUp', 'Caught up'], ['finished', 'Finished'], ['dropped', 'Did not finish'], ['watchlist', 'Want to watch']];
@@ -980,7 +988,7 @@ var MyTV = (function () {
 	}
 
 	return { parseCsv: parseCsv, watchedKeys: watchedKeys, planImport: planImport, chunks: chunks, backupFrom: backupFrom, BACKUP_FILES: BACKUP_FILES, hasMorePages: hasMorePages, pagedPath: pagedPath, notFoundNames: notFoundNames,
-		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airingPage: airingPage, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, ctDate: ctDate, flag: flag, countryName: countryName, abroad: abroad, holdDate: holdDate, stars: stars, byRating: byRating, chartRows: chartRows, TIME_ZONE: TIME_ZONE };
+		epCode: epCode, plural: plural, timeAgo: timeAgo, dayLabel: dayLabel, groupByDay: groupByDay, pct: pct, traktUrl: traktUrl, airings: airings, epRange: epRange, libraryState: libraryState, ctDay: ctDay, ctYear: ctYear, ctTime: ctTime, ctDate: ctDate, flag: flag, countryName: countryName, abroad: abroad, holdDate: holdDate, stars: stars, byRating: byRating, chartRows: chartRows, TIME_ZONE: TIME_ZONE };
 })();
 </script>
 
@@ -2006,7 +2014,7 @@ var MyTV = (function () {
 	let showsToken = 0;        // a stale answer (after logout, or a newer load) is dropped
 	const showsPage = { watching: 0, upcoming: 0, watchlist: 0, dropped: 0 };
 	const showsOpen = { caughtUp: false };
-	const PAGE_SIZE = { watching: 5, watchlist: 5, dropped: 5 };
+	const PAGE_SIZE = { watching: 5, upcoming: 5, watchlist: 5, dropped: 5 };
 	// The watched button. One write at a time: each patches the server's cached
 	// model, and two at once would each patch the copy from before the other.
 	// A show whose write went unanswered stays locked until the next load:
@@ -2598,19 +2606,23 @@ var MyTV = (function () {
 		document.getElementById(`${id}-note`).textContent = countNote(rows.length, total);
 	}
 
-	// A page of a list and its ‹ 1–5 of 20 › pager.
+	// A page of a list, drawn row by row.
 	function fillPaged(key, rows, draw) {
 		const box = document.getElementById(key);
+		box.textContent = '';
+		pageOf(key, rows).forEach((r) => box.appendChild(draw(r)));
+	}
+	// The rows on a list's current page; draws its ‹ 1–5 of 20 › pager.
+	function pageOf(key, rows) {
 		const pager = document.getElementById(`${key}-pager`);
 		const size = PAGE_SIZE[key];
 		const pages = Math.max(1, Math.ceil(rows.length / size));
 		showsPage[key] = Math.min(showsPage[key], pages - 1);
 		const start = showsPage[key] * size;
-		box.textContent = '';
-		rows.slice(start, start + size).forEach((r) => box.appendChild(draw(r)));
+		const shown = rows.slice(start, start + size);
 		pager.textContent = '';
 		pager.classList.toggle('hidden', pages < 2);
-		if (pages < 2) return;
+		if (pages < 2) return shown;
 		const go = (d) => { showsPage[key] += d; renderShows(); };
 		const prev = el('button', { type: 'button', class: 'pager-btn', 'aria-label': 'Previous page', text: '‹' });
 		const next = el('button', { type: 'button', class: 'pager-btn', 'aria-label': 'Next page', text: '›' });
@@ -2619,6 +2631,7 @@ var MyTV = (function () {
 		prev.addEventListener('click', () => go(-1));
 		next.addEventListener('click', () => go(1));
 		pager.append(prev, el('span', { text: `${start + 1}–${Math.min(start + size, rows.length)} of ${rows.length}` }), next);
+		return shown;
 	}
 	// A "Show N more" toggle for a secondary list (Caught up).
 	// While the Search box filters the page, the toggle's matches show open
@@ -2887,22 +2900,21 @@ var MyTV = (function () {
 		document.getElementById('watching-note').textContent = countNote(watchingRows.length, watchingAll.length);
 		fillToggle('caughtup-btn', 'caughtup', 'caughtUp', byPageQuery(shows.caughtUp), 'caught up, waiting for more', (r) => plainRow(r, now, r.status ? r.status.replace(/^\w/, (c) => c.toUpperCase()) : '', null, [starsLine(r, 'watching', true), ...holdLines(r, 'caughtup')]));
 
-		// Airing soon, three local days a page (MyTV.airingPage), by day.
-		const upAll = shows.upcoming;
+		// Airing soon, PAGE_SIZE shows a page (MyTV.airings) under day headings.
+		const upAll = MyTV.airings(shows.upcoming, now);
 		const upList = byPageQuery(upAll);
-		const win = MyTV.airingPage(upList, now, showsPage.upcoming);
-		showsPage.upcoming = win.page;
-		document.getElementById('upcoming-note').textContent = win.label;
+		document.getElementById('upcoming-note').textContent = 'Next 2 weeks';
 		const up = document.getElementById('upcoming');
 		up.textContent = '';
 		const offered = new Set(); // "Set US date" once per show on a page
-		MyTV.groupByDay(win.items, now).forEach((g) => {
+		MyTV.groupByDay(pageOf('upcoming', upList), now).forEach((g) => {
 			const group = el('div', { class: 'day-group' }, [el('h3', { class: 'day-label', text: g.label })]);
 			g.items.forEach((it) => {
 				// A weekly hold's US day has no time (tvshows.mjs, usDay).
 				const time = it.usDay ? 'US release' : MyTV.ctTime(it.firstAired);
-				const ep = el('span', { class: 'show-next' }, [el('b', { text: MyTV.epCode(it.season, it.number) })]);
-				if (it.episodeTitle) ep.appendChild(document.createTextNode(` · ${it.episodeTitle}`));
+				const ep = el('span', { class: 'show-next' }, [el('b', { text: MyTV.epRange(it) })]);
+				if (it.count > 1) ep.appendChild(document.createTextNode(` · ${it.count} episodes`));
+				else if (it.episodeTitle) ep.appendChild(document.createTextNode(` · ${it.episodeTitle}`));
 				const first = !offered.has(it.id);
 				offered.add(it.id);
 				const action = !isLoggedIn() ? null : earlyWatchable(it) ? watchButton({ ...it, next: { season: it.season, number: it.number, title: it.episodeTitle || null } }, 'upcoming') : null;
@@ -2910,19 +2922,7 @@ var MyTV = (function () {
 			});
 			up.appendChild(group);
 		});
-		emptyNote(up, emptyText(upAll, upList, win.page === 0 ? `Nothing you watch airs in the next 3 days.` : `Nothing you watch airs ${win.label.replace(' – ', ' to ')}.`));
-		const upPager = document.getElementById('upcoming-pager');
-		upPager.textContent = '';
-		upPager.classList.toggle('hidden', !upList.length);
-		if (upList.length) {
-			const prev = el('button', { type: 'button', class: 'pager-btn', 'aria-label': 'Earlier days', text: '‹' });
-			const next = el('button', { type: 'button', class: 'pager-btn', 'aria-label': 'Later days', text: '›' });
-			prev.disabled = win.page === 0;
-			next.disabled = win.page >= win.pages - 1;
-			prev.addEventListener('click', () => { showsPage.upcoming--; renderShows(); });
-			next.addEventListener('click', () => { showsPage.upcoming++; renderShows(); });
-			upPager.append(prev, el('span', { text: `${win.page + 1} of ${win.pages}` }), next);
-		}
+		emptyNote(up, emptyText(upAll, upList, 'Nothing you watch airs in the next 2 weeks.'));
 
 		renderHistory(shows.history, now);
 		renderSearch();
