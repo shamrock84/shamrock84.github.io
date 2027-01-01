@@ -2215,12 +2215,16 @@ var MyTV = (function () {
 	}
 	// Airing soon's ✓, for watching an episode before it airs: only on a
 	// show's earliest episode there, and only when nothing aired is still
-	// unwatched before it (a Watching row with another next episode).
+	// unwatched before it: a show in progress with another next episode, or one
+	// on Want to watch with episodes already out (unless this is its first).
 	function earlyWatchable(it) {
 		const first = shows.upcoming.find((u) => u.id === it.id);
 		if (!first || first.season !== it.season || first.number !== it.number) return false;
-		const w = shows.watching.find((r) => r.id === it.id);
-		return !(w && w.next && !(w.next.season === it.season && w.next.number === it.number));
+		const w = [...shows.watching, ...shows.stalled].find((r) => r.id === it.id);
+		if (w) return !w.next || (w.next.season === it.season && w.next.number === it.number);
+		const caught = [...shows.caughtUp, ...shows.finished].some((r) => r.id === it.id);
+		const listed = !caught && shows.watchlist.find((r) => r.id === it.id);
+		return !(listed && listed.aired > 0 && !(it.season === 1 && it.number === 1));
 	}
 
 	// Starting a show takes it off the watchlist: any ✓ on a show that's on it
