@@ -933,8 +933,8 @@ export const NEWEST_SKIP_GENRES = ['soap'];
 // US channel, and a foreign show counts only on a channel listed here, one
 // that reaches US viewers (a German show on Prime Video stays, one on ARTE
 // goes). A US service missing from this list loses only its foreign shows.
-const NEWEST_SKIP_CHANNELS = ['hgtv', 'travel channel', 'adult swim'];
-const US_CHANNELS = ['netflix', 'prime video', 'amazon', 'apple tv', 'apple tv+', 'disney+', 'hulu', 'hbo', 'hbo max', 'max', 'peacock', 'paramount+', 'paramount+ with showtime', 'showtime', 'starz', 'mgm+', 'amc', 'amc+', 'acorn tv', 'britbox', 'shudder', 'sundance now', 'sundancetv', 'bbc america', 'pbs', 'abc', 'cbs', 'nbc', 'fox', 'the cw', 'fx', 'fxx', 'syfy', 'usa network', 'tnt', 'tbs', 'bravo', 'a&e', 'history', 'discovery channel', 'discovery+', 'national geographic', 'cartoon network', 'nickelodeon', 'disney channel', 'hallmark channel', 'hallmark+', 'telemundo', 'roku', 'the roku channel', 'tubi', 'youtube'];
+const NEWEST_SKIP_CHANNELS = ['hgtv', 'travel channel', 'adult swim', 'tlc', 'food network', 'a&e', 'nickelodeon', 'disney channel', 'cartoon network', 'animal planet', 'science', 'oxygen', 'telemundo', 'history', 'national geographic', 'discovery channel'];
+const US_CHANNELS = ['netflix', 'prime video', 'amazon', 'apple tv', 'apple tv+', 'disney+', 'hulu', 'hbo', 'hbo max', 'max', 'peacock', 'paramount+', 'paramount+ with showtime', 'showtime', 'starz', 'mgm+', 'amc', 'amc+', 'acorn tv', 'britbox', 'shudder', 'sundance now', 'sundancetv', 'bbc america', 'pbs', 'abc', 'cbs', 'nbc', 'fox', 'the cw', 'fx', 'fxx', 'syfy', 'usa network', 'tnt', 'tbs', 'bravo', 'discovery+', 'hallmark channel', 'hallmark+', 'roku', 'the roku channel', 'tubi', 'youtube'];
 export function newestChannel(show) {
   const channel = String(show.network || '').trim().toLowerCase();
   if (NEWEST_SKIP_CHANNELS.includes(channel)) return false;
