@@ -24,7 +24,7 @@ paths:
 - **The login retries transient failures; a cookieless 200 does not** (`mflLogin`, `test-mfl-login-retry.mjs`); that is wrong credentials.
 - **`TYPE=league` is read once per league per run and threaded as a local — never a field on the result**, which would ship to every visitor. Its slow half is cached in `data/mfl-league-meta.json` (`lib/league-meta.mjs`, `test-league-meta.mjs`), a separate file because the page downloads all of `rosters.json`.
 - **Owner names come from the league's regional host** (`fetchMflOwnerNames`); the generic host mishandles the session (`probe-mfl-owner-name.mjs`). Render via `teamNameWithOwner`.
-- **The season is per league, resolved by availability** (`resolveSeason`, `test-season-rollover.mjs`). Only a definitive absence moves a league — never a 429 or ESPN 401.
+- **The season is per league, resolved by availability** (`resolveSeason`, `test-season-rollover.mjs`). Only a definitive absence moves a league — never a 429 or ESPN 401. **The default year (`YEAR`, `providers.mjs`) is the NFL season, never the calendar year** (`test-season-year.mjs`): the calendar breaks every league on January 1.
 - **Scoring format is read from the league** (`detectScoringFormat`); a rate other than 1, 0.5 or 0 is `null`, never a rounded guess.
 - **The availability pass runs last, once a day, and must not be folded into the roster fetch** — that cost enough rate limit to 429 what followed.
 - **A finished `draftonly` league's roster is frozen** (`draftonlyRosterIsSettled`, `test-draftonly-freeze.mjs`); standings are still fetched every sync, and scoring is skipped by *type*. A roster growing after its draft means `draftInProgress` is still true.

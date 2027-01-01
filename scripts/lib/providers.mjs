@@ -2,8 +2,19 @@
 // full GitHub Actions sync) and api/live-scoring.js (the Vercel live-scoring
 // proxy). Keeping this in one place means the two never drift out of sync.
 
-export const YEAR = process.env.MFL_YEAR || String(new Date().getFullYear());
-const BASE = `https://api.myfantasyleague.com/${YEAR}`;
+import { nflSeasonPhase } from './fantasypros.mjs';
+
+// The NFL season year, NOT the calendar year: January and the first half of
+// February still belong to the season that kicked off the September before.
+// Reading the calendar here broke every league at midnight on 2027-01-01, in
+// fantasy championship week: MFL's 2027 login and ESPN's 2027 leagues both
+// answered "Not Found", so live scoring returned nothing and every sync died
+// at the login. Pinned by test-season-year.mjs.
+//
+// `let` because mflLogin steps it back a year, once, when the offseason has
+// begun but MFL hasn't opened the new season's site. Importers see the change
+// (live binding), so the global lookups below follow the login.
+export let YEAR = process.env.MFL_YEAR || String(nflSeasonPhase().season);
 const ESPN_S2 = process.env.ESPN_S2;
 const ESPN_SWID = process.env.ESPN_SWID;
 // fantasy.espn.com's API redirects (sometimes to a generic marketing page
@@ -156,7 +167,7 @@ export async function fetchWithTransientRetry(url, options, label, delays = TRAN
 }
 
 export async function mflLogin(username, password) {
-  const url = `${BASE}/login?USERNAME=${encodeURIComponent(username)}&PASSWORD=${encodeURIComponent(password)}&XML=1`;
+  const url = `https://api.myfantasyleague.com/${YEAR}/login?USERNAME=${encodeURIComponent(username)}&PASSWORD=${encodeURIComponent(password)}&XML=1`;
   const res = await fetchWithTransientRetry(url, { redirect: 'follow' }, 'MFL login');
   const text = await res.text();
 
@@ -173,6 +184,18 @@ export async function mflLogin(username, password) {
     if (m) cookie = m[0];
   }
   if (!cookie) {
+    // The season year turns over the day after the Super Bowl, and MFL opens
+    // the new year's site on its own schedule. Until it does, last year's site
+    // is the live one. Offseason only: in season a missing site is a real
+    // fault, and quietly reading last year would show finished games as live.
+    // Cannot loop: YEAR no longer equals the season once stepped back.
+    const { inSeason, season } = nflSeasonPhase();
+    const siteMissing = res.status === 404 || /<h1>\s*not found/i.test(text);
+    if (siteMissing && !inSeason && !process.env.MFL_YEAR && YEAR === String(season)) {
+      console.warn(`MFL has no ${YEAR} site yet; using ${season - 1}`);
+      YEAR = String(season - 1);
+      return mflLogin(username, password);
+    }
     throw new Error(`MFL login did not return a session cookie. Response: ${text.slice(0, 300)}`);
   }
   return cookie;
@@ -210,7 +233,7 @@ async function mflLoginForImport(username, password, leagueId, season = YEAR) {
   }
 
   const hostMatch = res.url.match(/^https:\/\/([^/]+)\//);
-  const host = hostMatch ? hostMatch[1] : new URL(BASE).host;
+  const host = hostMatch ? hostMatch[1] : 'api.myfantasyleague.com';
   return { cookie, host };
 }
 
