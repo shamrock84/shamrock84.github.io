@@ -508,6 +508,7 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
       const id = show && show.ids && show.ids.trakt;
       if (!id || ignoredAnticipated[id]) continue;
       if ((Array.isArray(show.genres) ? show.genres : []).some((g) => ANTICIPATED_SKIP_GENRES.includes(g) || (key === 'newest' && NEWEST_SKIP_GENRES.includes(g)))) continue;
+      if (key === 'newest' && !newestChannel(show)) continue;
       out[key].push({ ...brief(show), firstAired: show.first_aired || null, status: show.status || null, ...(key === 'anticipated' ? { listCount: Number(a.list_count) || 0 } : {}), ...(key === 'newest' ? { premiere: a.premiere } : {}) });
     }
   }
@@ -927,6 +928,18 @@ export const ANTICIPATED_SKIP_GENRES = ['anime'];
 // And from Newest alone: soaps, which start a "season" every year (EastEnders'
 // 43rd). Other long-running shows stay, whatever their season (manager's call).
 export const NEWEST_SKIP_GENRES = ['soap'];
+// Nor HGTV, nor anything on a foreign channel. Trakt gives the show's country
+// but only the channel's name, so: a US show (or one with no country) is on a
+// US channel, and a foreign show counts only on a channel listed here, one
+// that reaches US viewers (a German show on Prime Video stays, one on ARTE
+// goes). A US service missing from this list loses only its foreign shows.
+const NEWEST_SKIP_CHANNELS = ['hgtv'];
+const US_CHANNELS = ['netflix', 'prime video', 'amazon', 'apple tv', 'apple tv+', 'disney+', 'hulu', 'hbo', 'hbo max', 'max', 'peacock', 'paramount+', 'paramount+ with showtime', 'showtime', 'starz', 'mgm+', 'amc', 'amc+', 'acorn tv', 'britbox', 'shudder', 'sundance now', 'sundancetv', 'bbc america', 'pbs', 'abc', 'cbs', 'nbc', 'fox', 'the cw', 'fx', 'fxx', 'syfy', 'usa network', 'tnt', 'tbs', 'bravo', 'a&e', 'history', 'discovery channel', 'discovery+', 'national geographic', 'adult swim', 'cartoon network', 'nickelodeon', 'disney channel', 'hallmark channel', 'hallmark+', 'telemundo', 'roku', 'the roku channel', 'tubi', 'youtube'];
+export function newestChannel(show) {
+  const channel = String(show.network || '').trim().toLowerCase();
+  if (NEWEST_SKIP_CHANNELS.includes(channel)) return false;
+  return !show.country || String(show.country).toLowerCase() === 'us' || US_CHANNELS.includes(channel);
+}
 export async function ignoreAnticipated({ kv, fetchFn, clientId, tmdbToken, show, ignore = true, now = Date.now() }) {
   if (!(Number.isInteger(show) && show > 0)) throw Object.assign(new Error('Not saved — show must be a Trakt id.'), { status: 400 });
   const cached = await kv.get(SHOWS_CACHE_KEY).catch(() => null);
