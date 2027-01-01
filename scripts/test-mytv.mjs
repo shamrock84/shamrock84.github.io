@@ -1642,8 +1642,20 @@ const rebuiltIn = (calls, from) => calls.slice(from).some((c) => c.path.startsWi
 {
   // The page: Airing soon's ✓ only on a show's first episode there, and not past an unwatched aired one.
   assert.ok(html.includes("earlyWatchable(it) ? watchButton({ ...it, next: { season: it.season, number: it.number, title: it.episodeTitle || null } }, 'upcoming')"));
-  const ew = html.slice(html.indexOf('function earlyWatchable'), html.indexOf('function earlyWatchable') + 600);
-  assert.ok(ew.includes('shows.upcoming.find((u) => u.id === it.id)') && ew.includes('w.next &&'));
+  const early = (model, it) => vm.runInNewContext(`(${html.match(/function earlyWatchable\(it\) \{[\s\S]*?\n\t\}/)[0]})`, { shows: { watching: [], stalled: [], caughtUp: [], finished: [], watchlist: [], upcoming: [it], ...model } })(it);
+  const ep = (season, number) => ({ id: 1, season, number });
+  const next = (season, number) => [{ id: 1, next: { season, number } }];
+  for (const list of ['watching', 'stalled']) {
+    assert.equal(early({ [list]: next(1, 4) }, ep(1, 4)), true, `${list}: it is the next one`);
+    assert.equal(early({ [list]: next(1, 2) }, ep(1, 4)), false, `${list}: behind`);
+  }
+  assert.equal(early({ caughtUp: [{ id: 1 }] }, ep(2, 1)), true);
+  assert.equal(early({ upcoming: [ep(2, 1), ep(2, 2)] }, ep(2, 2)), false, 'only its earliest there');
+  // Want to watch: nothing watched, so behind once anything has aired (its first episode may have, today).
+  assert.equal(early({ watchlist: [{ id: 1, aired: 3 }] }, ep(1, 4)), false);
+  assert.equal(early({ watchlist: [{ id: 1, aired: 0 }] }, ep(1, 1)), true);
+  assert.equal(early({ watchlist: [{ id: 1, aired: 1 }] }, ep(1, 1)), true);
+  assert.equal(early({ caughtUp: [{ id: 1 }], watchlist: [{ id: 1, aired: 8 }] }, ep(2, 1)), true, 'listed but caught up');
 }
 
 // ---- Start (Want to watch → Watching without a play) ------------------------------
