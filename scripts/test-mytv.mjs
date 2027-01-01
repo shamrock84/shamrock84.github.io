@@ -432,6 +432,10 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.deepEqual([nw[1].premiere.at, nw[1].firstAired], [daysAgo(2), '2020-01-01T00:00:00.000Z']);
   assert.equal(nw[0].listCount, undefined);
   assert.equal(buildShowsModel({ newest: null, now: NOW }).newest, null);
+  // Soaps are left out of Newest only; a long run alone is no reason to be.
+  const soap = { title: 'Soap', genres: ['drama', 'soap'], ids: { trakt: 96 } };
+  const long = buildShowsModel({ newest: [{ ...season(96, 1, 43), show: soap }, season(97, 1, 284)], popular: [soap], now: NOW });
+  assert.deepEqual([long.newest.map((r) => r.id), long.popular.map((r) => r.id)], [[97], [96]]);
   // Its reads: 30-day windows, back to back, the first ending today. One
   // longer read is cut short by Trakt without an error.
   assert.deepEqual(newestPaths(Date.parse('2026-12-31T12:00:00Z')).map((p) => p.match(/all\/shows\/premieres\/(.+)\?extended=full,images$/)[1]), ['2026-12-02/30', '2026-11-02/30', '2026-10-03/30']);
