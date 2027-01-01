@@ -432,8 +432,8 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.deepEqual([nw[1].premiere.at, nw[1].firstAired], [daysAgo(2), '2020-01-01T00:00:00.000Z']);
   assert.equal(nw[0].listCount, undefined);
   assert.equal(buildShowsModel({ newest: null, now: NOW }).newest, null);
-  // No HGTV and no foreign channel; a foreign show on a US service stays.
-  for (const [country, network, want] of [['us', 'HGTV', false], ['us', 'NBC', true], ['us', 'Some New Service', true], ['de', 'Prime Video', true], ['kr', 'Netflix', true], ['gb', 'BBC One', false], ['au', 'ABC TV', false], ['kr', null, false], [null, null, true]]) {
+  // No skipped channel (HGTV, …) and no foreign one; a foreign show on a US service stays.
+  for (const [country, network, want] of [['us', 'HGTV', false], ['us', 'Travel Channel', false], ['us', 'Adult Swim', false], ['us', 'A&E', false], ['gb', 'National Geographic', false], ['us', 'Bravo', true], ['us', 'CBS', true], ['us', 'NBC', true], ['us', 'Some New Service', true], ['de', 'Prime Video', true], ['kr', 'Netflix', true], ['gb', 'BBC One', false], ['au', 'ABC TV', false], ['kr', null, false], [null, null, true]]) {
     assert.equal(newestChannel({ country, network }), want, `${country} ${network}`);
   }
   const bbc = { title: 'B', country: 'gb', network: 'BBC One', ids: { trakt: 98 } };
