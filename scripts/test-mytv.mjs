@@ -1058,37 +1058,29 @@ const play = (id, show, season, number, at, title = `Show ${show}`) => ({ id, wa
   assert.ok(!/item\.seasons|\.seasons \|\| \[\]/.test(lib), 'nothing reads the watched list\'s seasons any more');
 }
 
-// ---- Airing soon: three local days a page ------------------------------------------
+// ---- Airing soon: five shows a page ------------------------------------------------
 {
   const ct = (d, h, m = 0) => Date.UTC(2026, 11, d, h + 6, m);   // CST, UTC−6
   const now = ct(10, 15);                                          // Thu Dec 10, 3pm CT
-  const at = (d, h) => ({ firstAired: new Date(ct(d, h)).toISOString() });
+  const at = (d, h, id = d * 100 + h, number = 1, season = 1) => ({ id, season, number, firstAired: new Date(ct(d, h)).toISOString() });
   const items = [at(10, 1), at(10, 21), at(12, 23), at(13, 0), at(15, 20), at(23, 20), at(24, 2)];
-  const p0 = plain(T.airingPage(items, now, 0));
-  assert.equal(p0.pages, 5, '14 days in pages of 3');
-  assert.equal(p0.label, 'Next 3 days');
-  assert.equal(p0.items.length, 3, 'today (aired or not) through the end of Dec 12');
-  const p1 = plain(T.airingPage(items, now, 1));
-  assert.equal(p1.label, 'Dec 13 – Dec 15');
-  assert.equal(p1.items.length, 2, 'from local midnight on the 13th');
-  assert.equal(plain(T.airingPage(items, now, 2)).items.length, 0);
-  const p4 = plain(T.airingPage(items, now, 4));
-  assert.equal(p4.label, 'Dec 22 – Dec 23', 'the last page holds the last two days');
-  assert.equal(p4.items.length, 1, 'nothing past the 14 days');
-  assert.equal(plain(T.airingPage(items, now, 9)).page, 4, 'a page past the end is clamped');
-  assert.equal(plain(T.airingPage(items, now, -2)).page, 0);
-  assert.ok(html.includes('id="upcoming-pager"') && !html.includes('next 14 days'));
+  assert.equal(plain(T.airings(items, now)).length, 6, 'today (aired or not) through the 14th day, no gaps for empty days');
+  // A show's episodes on one day are one entry; the same show another day, or another show, is its own.
+  const batch = plain(T.airings([at(14, 2, 7, 1, 2), at(14, 2, 8, 4), at(14, 2, 7, 2, 2), at(14, 2, 7, 3, 2), at(15, 2, 7, 4, 2)], now));
+  assert.deepEqual(batch.map((x) => [x.id, x.number, x.count, T.epRange(x)]), [[7, 1, 3, 'S02E01–E03'], [8, 4, 1, 'S01E04'], [7, 4, 1, 'S02E04']]);
+  assert.ok(html.includes('id="upcoming-pager"') && /PAGE_SIZE = \{[^}]*upcoming: 5/.test(html), 'five a page');
+  assert.ok(html.includes("MyTV.groupByDay(pageOf('upcoming', upList), now)"), 'paged, then headed by day');
   // Last night's airings (the calendar starts a UTC day early) are never shown as "Airing soon".
   const lastNight = [{ firstAired: new Date(ct(9, 21)).toISOString() }, { firstAired: new Date(ct(9, 23, 59)).toISOString() }, ...items];
-  // CT, not the device's zone: 11:30pm CT on the 12th is 05:30 UTC on the 13th, and still page 0.
-  assert.equal(plain(T.airingPage([{ firstAired: new Date(ct(12, 23, 30)).toISOString() }], now, 0)).items.length, 1);
+  // CT, not the device's zone: 11:30pm CT on the 23rd (the last day) is 05:30 UTC on the 24th, and still in.
+  assert.equal(plain(T.airings([{ id: 1, firstAired: new Date(ct(23, 23, 30)).toISOString() }], now)).length, 1);
   assert.equal(T.ctTime(new Date(ct(10, 20)).toISOString()), '8:00 PM CT');
   assert.equal(T.ctDay(ct(31, 23)), '2026-12-31');
   assert.equal(T.ctYear(Date.UTC(2027, 0, 1, 3)), 2026, 'New Year in UTC is still 2026 in CT');
   assert.equal(T.TIME_ZONE, 'America/Chicago');
   assert.ok(!/getFullYear\(\)|getMonth\(\)|getDate\(\)/.test(html.slice(html.indexOf('<script id="mytv-logic">'))), 'no device-zone date parts anywhere in the page\'s script');
-  assert.equal(plain(T.airingPage(lastNight, now, 0)).items.length, 3, 'Dec 9 is gone on Dec 10');
-  assert.ok(!plain(T.groupByDay(plain(T.airingPage(lastNight, now, 0)).items, now)).some((g) => g.label.includes('Dec 9')));
+  assert.equal(plain(T.airings(lastNight, now)).length, 6, 'Dec 9 is gone on Dec 10');
+  assert.ok(!plain(T.groupByDay(plain(T.airings(lastNight, now)), now)).some((g) => g.label.includes('Dec 9')));
 }
 
 // ---- Search and add (tvshows.mjs searchShows / addToWatchlist) -------------------------
