@@ -507,7 +507,7 @@ export function buildShowsModel({ watched = [], dropped = [], watchlist = [], ca
       const show = a && (a.show || (a.ids ? a : null));
       const id = show && show.ids && show.ids.trakt;
       if (!id || ignoredAnticipated[id]) continue;
-      if ((Array.isArray(show.genres) ? show.genres : []).some((g) => ANTICIPATED_SKIP_GENRES.includes(g))) continue;
+      if ((Array.isArray(show.genres) ? show.genres : []).some((g) => ANTICIPATED_SKIP_GENRES.includes(g) || (key === 'newest' && NEWEST_SKIP_GENRES.includes(g)))) continue;
       out[key].push({ ...brief(show), firstAired: show.first_aired || null, status: show.status || null, ...(key === 'anticipated' ? { listCount: Number(a.list_count) || 0 } : {}), ...(key === 'newest' ? { premiere: a.premiere } : {}) });
     }
   }
@@ -924,6 +924,9 @@ const CHARTS = ['anticipated', 'popular', 'newest'];
 // cartoons (ted, Dad's House) carry 'animation' and a live-action Japanese
 // show (Quiztopia) neither, so both stay.
 export const ANTICIPATED_SKIP_GENRES = ['anime'];
+// And from Newest alone: soaps, which start a "season" every year (EastEnders'
+// 43rd). Other long-running shows stay, whatever their season (manager's call).
+export const NEWEST_SKIP_GENRES = ['soap'];
 export async function ignoreAnticipated({ kv, fetchFn, clientId, tmdbToken, show, ignore = true, now = Date.now() }) {
   if (!(Number.isInteger(show) && show > 0)) throw Object.assign(new Error('Not saved — show must be a Trakt id.'), { status: 400 });
   const cached = await kv.get(SHOWS_CACHE_KEY).catch(() => null);
