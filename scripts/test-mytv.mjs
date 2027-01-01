@@ -22,7 +22,7 @@ import { TASKS_KEY as BANGERS_TASKS_KEY, QUICKLINKS_KEY as BANGERS_QUICKLINKS_KE
 import { createToken } from '../api/_lib/auth.mjs';
 import { pkceChallenge, pkcePair, startLink, pollLink, accessToken, traktGet, validReadPath, unlink, traktWrite, validateHistoryAdd, validateShowIds, validateHistoryIds, validateRating, PENDING_KEY, TOKENS_KEY } from '../api/_lib/trakt.mjs';
 import vm from 'node:vm';
-import { newestPaths, publicShows, SHOWS_LAST_KEY, sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, unstartShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, MAX_PREMIERE_EPISODES, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE, UNKNOWN_DAY } from '../api/_lib/tvshows.mjs';
+import { newestPaths, newestChannel, publicShows, SHOWS_LAST_KEY, sortWatchlist, ignoreAnticipated, ANTICIPATED_IGNORED_KEY, buildShowsModel, loadShows, markWatched, unmarkWatched, addPosters, searchShows, addToWatchlist, restoreShow, dropShow, startShow, unstartShow, restoreWatchedDropped, STARTED_KEY, applyPendingHidden, HIDDEN_PENDING_KEY, clearStartedFromWatchlist, rateShow, setHold, validateHold, activeHolds, holdProgress, usEpisodeDay, WEEKLY_HOLD_WEEKS, MAX_PREMIERE_EPISODES, HOLDS_KEY, validSearchQuery, emptyIndex, indexPlays, unindexPlay, syncHistoryIndex, HISTORY_KEY, ctDay, SHOWS_CACHE_KEY, BULK_DAY, POSTERS_KEY, MAX_POSTER_FETCH, TMDB_IMAGE_BASE, NETWORK_LOGOS_KEY, TMDB_LOGO_BASE, UNKNOWN_DAY } from '../api/_lib/tvshows.mjs';
 
 const html = readFileSync(new URL('../mytv.html', import.meta.url), 'utf8');
 
@@ -432,6 +432,13 @@ const indexFrom = (watched) => { const i = emptyIndex(); indexPlays(i, historyOf
   assert.deepEqual([nw[1].premiere.at, nw[1].firstAired], [daysAgo(2), '2020-01-01T00:00:00.000Z']);
   assert.equal(nw[0].listCount, undefined);
   assert.equal(buildShowsModel({ newest: null, now: NOW }).newest, null);
+  // No HGTV and no foreign channel; a foreign show on a US service stays.
+  for (const [country, network, want] of [['us', 'HGTV', false], ['us', 'NBC', true], ['us', 'Some New Service', true], ['de', 'Prime Video', true], ['kr', 'Netflix', true], ['gb', 'BBC One', false], ['au', 'ABC TV', false], ['kr', null, false], [null, null, true]]) {
+    assert.equal(newestChannel({ country, network }), want, `${country} ${network}`);
+  }
+  const bbc = { title: 'B', country: 'gb', network: 'BBC One', ids: { trakt: 98 } };
+  const byChannel = buildShowsModel({ newest: [{ ...prem(98, 1), show: bbc }, prem(99, 1, { country: 'gb', network: 'Netflix' })], popular: [bbc], now: NOW });
+  assert.deepEqual([byChannel.newest.map((r) => r.id), byChannel.popular.map((r) => r.id)], [[99], [98]]);
   // Soaps are left out of Newest only; a long run alone is no reason to be.
   const soap = { title: 'Soap', genres: ['drama', 'soap'], ids: { trakt: 96 } };
   const long = buildShowsModel({ newest: [{ ...season(96, 1, 43), show: soap }, season(97, 1, 284)], popular: [soap], now: NOW });
