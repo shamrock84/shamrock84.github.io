@@ -146,11 +146,16 @@ const PRESEASON_TEAMS = ['MIN'];
 // Used by all three writers of this file — this script and both backfills,
 // which import it rather than keeping their own copy, so the format cannot
 // drift between a sync commit and a backfill commit.
+//
+// commishContact is dropped here, in the one place every writer passes through:
+// this file is public and the contacts now live in the private store
+// (CONTACTS_KEY in api/save-leagues.js). A league carried over from an older
+// snapshot, or a config not yet saved since the move, would still bring one.
 export function serializeSnapshot(output) {
   const parts = [];
   for (const [key, value] of Object.entries(output)) {
     if (key === 'leagues' && Array.isArray(value)) {
-      parts.push(`${JSON.stringify(key)}: [\n${value.map((l) => JSON.stringify(l)).join(',\n')}\n]`);
+      parts.push(`${JSON.stringify(key)}: [\n${value.map(({ commishContact, ...league }) => JSON.stringify(league)).join(',\n')}\n]`);
     } else {
       parts.push(`${JSON.stringify(key)}: ${JSON.stringify(value)}`);
     }
@@ -1408,7 +1413,6 @@ async function main() {
         provider: league.provider || null,
         tags: league.tags || [],
         rulesUrl: league.rulesUrl || null,
-        commishContact: league.commishContact || null,
         rosterLimit: league.rosterLimit || null,
         // Only present when true, so the other leagues carry nothing extra.
         ...(league.weeklyMedianGame ? { weeklyMedianGame: true } : {}),
@@ -1500,7 +1504,6 @@ async function main() {
       result.tags = league.tags || [];
       result.provider = league.provider || null;
       result.rulesUrl = league.rulesUrl || null;
-      result.commishContact = league.commishContact || null;
       result.rosterLimit = league.rosterLimit || null;
       if (league.weeklyMedianGame) result.weeklyMedianGame = true;
       result.irEligibility = league.irEligibility || null;
@@ -1539,7 +1542,6 @@ async function main() {
         provider: league.provider || null,
         tags: league.tags || [],
         rulesUrl: league.rulesUrl || null,
-        commishContact: league.commishContact || null,
         rosterLimit: league.rosterLimit || null,
         // Only present when true, so the other leagues carry nothing extra.
         ...(league.weeklyMedianGame ? { weeklyMedianGame: true } : {}),
