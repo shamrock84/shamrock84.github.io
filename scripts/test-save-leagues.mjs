@@ -354,7 +354,9 @@ check('ends with a newline', out.endsWith('\n'));
 // anything rewrites the file byte-for-byte identically, so the only diff a real
 // save produces is the change itself rather than whole-file whitespace churn.
 const onDisk = await readFile(CONFIG_PATH, 'utf8');
-check('an unedited save is a byte-for-byte no-op', out === onDisk,
+// Bar one thing: a commissioner contact still in the file is moved to the
+// private store by the next save (test-commish-contacts.mjs).
+check('an unedited save is a byte-for-byte no-op', out === onDisk.replace(/, "commishContact": "[^"]*"/g, ''),
   out === onDisk ? '' : 'serialize() no longer matches the file\'s hand-written spacing');
 check('array spacing matches the existing style', serialize(undefined, [{ tags: ['a', 'b'] }]).includes('["a", "b"]'));
 check('handles a config with no _readme', JSON.parse(serialize(undefined, [mergeLeague(base())])).leagues.length === 1);
