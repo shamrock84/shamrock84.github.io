@@ -12,6 +12,9 @@ name: Probe ESPN FPI (manual, read-only, no secrets needed)
 on:
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
 jobs:
   probe:
     runs-on: ubuntu-latest

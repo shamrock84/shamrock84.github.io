@@ -19,6 +19,9 @@ name: Probe ESPN Depth Chart Slot Semantics (manual, read-only, no secrets neede
 on:
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
 jobs:
   probe:
     runs-on: ubuntu-latest

@@ -49,6 +49,9 @@ on:
         type: string
         default: ''
 
+permissions:
+  contents: read
+
 jobs:
   probe:
     runs-on: ubuntu-latest

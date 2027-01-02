@@ -21,6 +21,9 @@ on:
         options: [library, discover]
         default: library
 
+permissions:
+  contents: read
+
 jobs:
   probe:
     runs-on: ubuntu-latest

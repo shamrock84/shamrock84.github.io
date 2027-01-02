@@ -21,6 +21,9 @@ on:
         required: false
         default: '2025'
 
+permissions:
+  contents: read
+
 jobs:
   probe:
     runs-on: ubuntu-latest

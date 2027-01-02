@@ -31,6 +31,9 @@ on:
         required: true
         default: '2026,2028'
 
+permissions:
+  contents: read
+
 jobs:
   probe:
     runs-on: ubuntu-latest

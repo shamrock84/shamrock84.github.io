@@ -8,6 +8,9 @@ name: Test Login Endpoint (manual, no secrets needed)
 on:
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest

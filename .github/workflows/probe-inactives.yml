@@ -27,6 +27,9 @@ on:
         description: Minutes between Sleeper player-dump reads
         default: '15'
 
+permissions:
+  contents: read
+
 jobs:
   probe:
     runs-on: ubuntu-latest

@@ -46,7 +46,7 @@ for (const e of exclude) {
   assert.ok(tracked.some(f => covers(e, f)), `exclude entry "${e}" matches no tracked file — renamed? It would be published again`);
 }
 
-const MUST_PUBLISH = ['myffl.html', 'index.html', 'site-switcher.js', 'analytics.js', 'config/leagues.json', 'data/rosters.json', 'images', 'fflicons', 'mfl/logos'];
+const MUST_PUBLISH = ['myffl.html', 'index.html', 'site-switcher.js', 'analytics.js', 'goatcounter.js', 'config/leagues.json', 'data/rosters.json', 'images', 'fflicons', 'mfl/logos'];
 for (const p of MUST_PUBLISH) {
   const hit = exclude.find(e => covers(e, p));
   assert.ok(!hit, `"${p}" is loaded by URL but excluded by "${hit}"`);

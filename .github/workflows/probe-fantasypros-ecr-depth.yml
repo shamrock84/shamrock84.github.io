@@ -15,6 +15,9 @@ name: Probe FantasyPros ECR Depth (manual, read-only)
 on:
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
 jobs:
   probe:
     runs-on: ubuntu-latest
