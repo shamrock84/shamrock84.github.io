@@ -25,6 +25,12 @@
 // works exactly as it did before this existed. Rate limiting is a second
 // line behind the password, and an Upstash outage must not lock the manager
 // out of their own site.
+//
+// Changing SITE_PASSWORD: update it in Vercel AND in the repo's Actions secrets
+// (the task workflows log in with that copy), then ship any commit touching
+// api/, since Vercel only hands the new value to a new deployment and
+// vercel.json's ignoreCommand skips a dashboard Redeploy. Tokens already issued
+// stay valid for up to 30 days unless SESSION_SECRET is changed too.
 
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createToken } from './_lib/auth.mjs';
