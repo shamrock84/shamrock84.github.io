@@ -29,6 +29,9 @@ on:
         required: false
         default: 'Open'
 
+permissions:
+  contents: read
+
 jobs:
   notify:
     runs-on: ubuntu-latest

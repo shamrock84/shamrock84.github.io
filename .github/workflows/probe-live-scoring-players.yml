@@ -44,6 +44,9 @@ on:
         required: false
         default: '1'
 
+permissions:
+  contents: read
+
 jobs:
   probe:
     runs-on: ubuntu-latest

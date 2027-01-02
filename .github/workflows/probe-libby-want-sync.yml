@@ -41,6 +41,9 @@ on:
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
 jobs:
   probe:
     if: ${{ !inputs.web_capture }}

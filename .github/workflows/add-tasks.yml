@@ -21,6 +21,9 @@ on:
         required: false
         default: 'Site Enhancement'
 
+permissions:
+  contents: read
+
 jobs:
   add:
     runs-on: ubuntu-latest
