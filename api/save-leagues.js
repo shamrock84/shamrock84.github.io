@@ -20,6 +20,20 @@
 
 import { verifyToken } from './_lib/auth.mjs';
 import { applyCors } from './_lib/cors.mjs';
+import { storeGet, storeSet } from './_lib/store.mjs';
+import { resolveStore } from './plans.js';
+
+// Commissioner contacts ({ leagueId: email or link }) live here, in the Upstash
+// store, and never in the repo: config/leagues.json and data/rosters.json are
+// both public, and these are other people's addresses. GET returns them (login
+// required); a save sends `commishContacts` with only the entries that changed,
+// '' meaning cleared, so a stale tab or a failed read can't wipe the rest.
+// A commishContact still sitting on a league, in the committed file or sent by
+// a page cached from before the move, is adopted into the store by the same
+// save that strips it from the file (RETIRED_KEYS).
+const CONTACTS_KEY = 'myffl:commish-contacts';
+const MAX_CONTACTS = 200;
+const MAX_CONTACT_LENGTH = 300;
 
 const OWNER = 'shamrock84';
 const REPO = 'shamrock84.github.io';
@@ -46,11 +60,13 @@ const QUICKLINK_VISIBILITIES = new Set(['never', 'loggedin']);
 //   commishEmail — renamed to commishContact, which accepts a URL as well as
 //                  an email address (for a commissioner who'd rather not be
 //                  emailed at all).
+//   commishContact — moved to the private store (CONTACTS_KEY above). Listing
+//                  it here is what keeps an address out of the public repo.
 //   cutdownRosterSize — renamed to rosterLimit, which every league type now
 //                  carries. mergeLeague reads the old key when the new one is
 //                  absent, so a save from a page loaded before the rename
 //                  keeps the number instead of dropping it.
-const RETIRED_KEYS = new Set(['format', 'commishEmail', 'cutdownRosterSize']);
+const RETIRED_KEYS = new Set(['format', 'commishEmail', 'commishContact', 'cutdownRosterSize']);
 // The injury designations MFL's league settings offer for "Player Must Be
 // Classified As ... Before Being Deactivated" (the IR rule). MFL's API doesn't
 // expose that setting (probe-mfl-ir-eligibility.mjs), so it is set by hand.
@@ -65,7 +81,7 @@ const SCORING_FORMATS = new Set(['PPR', 'HALF', 'STD']);
 // appended after — see mergeLeague below for why that matters.
 const KEY_ORDER = [
   'id', 'franchiseId', 'name', 'displayName', 'type', 'provider',
-  'tags', 'lineupPilot', 'rankingType', 'scoring', 'season', 'startYear', 'rulesUrl', 'commishContact',
+  'tags', 'lineupPilot', 'rankingType', 'scoring', 'season', 'startYear', 'rulesUrl',
   'rosterLimit', 'irEligibility', 'irSalaryPercent',
   'nickname', 'style', 'visibility',
   'dues', 'payout1', 'payout2', 'payout3', 'payoutDivisionWinner', 'payoutWeeklyHigh', 'payoutSeasonHigh',
@@ -140,7 +156,7 @@ function isValidMoneyField(v) {
 
 // Exported for the unit test in scripts/test-save-leagues.mjs. Vercel only ever
 // invokes the default export, so extra named exports cost nothing at runtime.
-export { validate, validateQuickLinks, mergeLeague, mergeLink, serialize, isStaleBase, withLeagueLinksEntry };
+export { validate, validateQuickLinks, mergeLeague, mergeLink, serialize, isStaleBase, withLeagueLinksEntry, validateContacts, mergeContacts, CONTACTS_KEY };
 
 // Returns an array of human-readable problems — empty means valid. Phrased for
 // someone reading them in a browser, not a stack trace.
@@ -252,12 +268,7 @@ function validate(leagues) {
     // a DM (slack://channel?team=TEAM_ID&id=USER_ID), which Slack's own docs
     // confirm is the real scheme; there is no separate slack://user form.
     if (league.commishContact != null && league.commishContact !== '') {
-      const contact = isNonEmptyString(league.commishContact) ? league.commishContact.trim() : '';
-      const looksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact);
-      const looksLikeUrl = /^(https?|slack):\/\//i.test(contact);
-      if (!contact || !(looksLikeEmail || looksLikeUrl)) {
-        errors.push(`${label}: commissioner contact must be an email address or a link starting with http://, https://, or slack://.`);
-      }
+      if (!isContact(league.commishContact)) errors.push(`${label}: ${CONTACT_RULE}`);
     }
     if (league.rulesUrl != null && league.rulesUrl !== '') {
       if (!isNonEmptyString(league.rulesUrl) || !/^https?:\/\//i.test(league.rulesUrl)) {
@@ -380,6 +391,40 @@ function validateQuickLinks(links) {
   return errors;
 }
 
+const CONTACT_RULE = 'commissioner contact must be an email address or a link starting with http://, https://, or slack://.';
+
+function isContact(value) {
+  const contact = isNonEmptyString(value) ? value.trim() : '';
+  if (!contact || contact.length > MAX_CONTACT_LENGTH) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact) || /^(https?|slack):\/\//i.test(contact);
+}
+
+// `changes` is the page's { leagueId: contact } diff; absent means none.
+// Takes the leagues too so an error can name the league rather than its id.
+function validateContacts(changes, leagues) {
+  if (changes === undefined) return [];
+  if (changes === null || typeof changes !== 'object' || Array.isArray(changes)) return ['commishContacts must be an object.'];
+  const entries = Object.entries(changes);
+  if (entries.length > MAX_CONTACTS) return [`commishContacts has more than ${MAX_CONTACTS} entries.`];
+  const nameOf = (id) => (Array.isArray(leagues) ? leagues : []).find((l) => String(l?.id).trim() === id)?.name || id;
+  return entries.filter(([, v]) => v !== '' && !isContact(v)).map(([id]) => `${nameOf(id)}: ${CONTACT_RULE}`);
+}
+
+// The contacts document after a save. Later sources win: what the committed
+// file still carries fills gaps only, then a pre-move page's leagues, then the
+// explicit changes.
+function mergeContacts(stored, { fileLeagues = [], leagues = [], changes = {} } = {}) {
+  const next = new Map(Object.entries(stored || {}));
+  const held = (list) => (list || []).filter((l) => l && isContact(l.commishContact)).map((l) => [String(l.id).trim(), l.commishContact.trim()]);
+  for (const [id, contact] of held(fileLeagues)) if (!next.has(id)) next.set(id, contact);
+  for (const [id, contact] of held(leagues)) next.set(id, contact);
+  for (const [id, value] of Object.entries(changes)) {
+    if (value === '') next.delete(id);
+    else next.set(id, value.trim());
+  }
+  return Object.fromEntries(next);
+}
+
 // Drops blank optional fields, trims strings, and — importantly — carries
 // through any key this endpoint doesn't know about. The Admin tab only renders
 // the fields in KEY_ORDER, so without this a field added to the config later
@@ -425,7 +470,6 @@ function mergeLeague(league) {
   put('season', league.season == null ? '' : String(league.season).trim());
   put('startYear', league.startYear == null ? '' : String(league.startYear).trim());
   put('rulesUrl', league.rulesUrl);
-  put('commishContact', league.commishContact == null ? '' : String(league.commishContact).trim());
   // A real JSON number like the payouts below, not a quoted string like
   // season: it's arithmetic (rosterCount - rosterLimit in cutsNeededFor),
   // and it is already stored unquoted in the three leagues that carried it
@@ -552,10 +596,8 @@ async function githubGet(token) {
     throw new Error(`Couldn't read the current config (GitHub returned ${res.status}): ${body.slice(0, 200)}`);
   }
   const json = await res.json();
-  return {
-    sha: json.sha,
-    parsed: JSON.parse(Buffer.from(json.content, 'base64').toString('utf8')),
-  };
+  const text = Buffer.from(json.content, 'base64').toString('utf8');
+  return { sha: json.sha, text, parsed: JSON.parse(text) };
 }
 
 // True when the page told us which version it loaded and that is no longer
@@ -566,8 +608,8 @@ function isStaleBase(baseSha, currentSha) {
 }
 
 export default async function handler(req, res) {
-  if (applyCors(req, res, { methods: 'POST, OPTIONS', headers: 'Content-Type, Authorization' })) return;
-  if (req.method !== 'POST') {
+  if (applyCors(req, res, { methods: 'GET, POST, OPTIONS', headers: 'Content-Type, Authorization' })) return;
+  if (req.method !== 'GET' && req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
@@ -584,6 +626,22 @@ export default async function handler(req, res) {
     return;
   }
 
+  const store = resolveStore(process.env);
+  const noStore = { error: 'No store is configured on this deployment (see resolveStore in api/plans.js), so commissioner contacts are unavailable.' };
+  if (req.method === 'GET') {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!store) {
+      res.status(500).json(noStore);
+      return;
+    }
+    try {
+      res.status(200).json({ contacts: (await storeGet(store, CONTACTS_KEY)) || {} });
+    } catch (err) {
+      res.status(502).json({ error: `Couldn't read the commissioner contacts: ${err.message}` });
+    }
+    return;
+  }
+
   const token = process.env.GITHUB_CONTENTS_TOKEN;
   if (!token) {
     res.status(500).json({
@@ -592,8 +650,8 @@ export default async function handler(req, res) {
     return;
   }
 
-  const { leagues, quickLinks, baseSha } = req.body || {};
-  const errors = [...validate(leagues), ...validateQuickLinks(quickLinks)];
+  const { leagues, quickLinks, baseSha, commishContacts } = req.body || {};
+  const errors = [...validate(leagues), ...validateQuickLinks(quickLinks), ...validateContacts(commishContacts, leagues)];
   if (errors.length) {
     res.status(400).json({ error: 'Nothing was saved — please fix these first:', details: errors });
     return;
@@ -603,7 +661,7 @@ export default async function handler(req, res) {
     // Re-read immediately before writing: the sha doubles as the concurrency
     // check, and _readme is taken from the file rather than the browser so the
     // schema notes can never be edited or dropped from the Admin tab.
-    const { sha, parsed } = await githubGet(token);
+    const { sha, text, parsed } = await githubGet(token);
     // That re-read only protects the instant between this GET and the PUT
     // below. The window that matters is the one since the browser LOADED the
     // config: a save made from a stale copy — another device, or a reload
@@ -620,6 +678,28 @@ export default async function handler(req, res) {
       return;
     }
     const content = serialize(parsed._readme, leagues.map(mergeLeague), withLeagueLinksEntry(quickLinks).map(mergeLink));
+
+    // Contacts are stored BEFORE the commit: that commit is what removes them
+    // from the file, so a store failure must stop it or the address is lost.
+    // Skipped when there is nothing to store, so a store outage only ever
+    // blocks a save that touches a contact.
+    const touchesContacts = Object.keys(commishContacts || {}).length > 0
+      || [...(parsed.leagues || []), ...leagues].some((l) => l && l.commishContact);
+    if (touchesContacts) {
+      if (!store) {
+        res.status(500).json(noStore);
+        return;
+      }
+      const stored = (await storeGet(store, CONTACTS_KEY)) || {};
+      await storeSet(store, CONTACTS_KEY, mergeContacts(stored, { fileLeagues: parsed.leagues, leagues, changes: commishContacts }));
+    }
+
+    // A contact-only edit leaves the file as it was; committing it anyway
+    // would be an empty commit and a pointless Pages deploy.
+    if (content === text) {
+      res.status(200).json({ ok: true, count: leagues.length, commit: null, sha });
+      return;
+    }
 
     const putRes = await fetch(
       `https://api.github.com/repos/${OWNER}/${REPO}/contents/${PATH}`,

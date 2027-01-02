@@ -263,7 +263,8 @@ check('drops a blank team id', !('franchiseId' in merged), JSON.stringify(merged
 check('drops empty tags', !('tags' in merged));
 check('drops lineupPilot when off', !('lineupPilot' in merged));
 check('drops a blank rules link', !('rulesUrl' in merged));
-check('drops a blank commissioner contact', !('commishContact' in mergeLeague({ ...base(), commishContact: '' })));
+// The file is public; contacts go to the private store (test-commish-contacts.mjs).
+check('never writes a commissioner contact to the config', !('commishContact' in mergeLeague({ ...base(), commishContact: 'c@example.com' })));
 // Stored unquoted, like the payouts and unlike season/startYear — cutsNeededFor
 // subtracts it from a roster count. The Admin tab's text input hands it over as
 // a string, so this is the conversion that keeps the three leagues that already
@@ -281,7 +282,6 @@ check('rejects an unknown IR eligibility code', validate(withField('irEligibilit
 check('rejects IR eligibility that is not a list', validate(withField('irEligibility', 'IR')).length > 0);
 check('stores IR eligibility in canonical order', JSON.stringify(mergeLeague({ ...base(), irEligibility: ['QUESTIONABLE', 'IR'] }).irEligibility) === '["IR","QUESTIONABLE"]');
 check('drops an empty IR eligibility list', !('irEligibility' in mergeLeague({ ...base(), irEligibility: [] })));
-check('trims a commissioner contact', mergeLeague({ ...base(), commishContact: '  c@e.com ' }).commishContact === 'c@e.com');
 check('drops a blank nickname', !('nickname' in mergeLeague({ ...base(), nickname: '' })));
 check('trims a nickname', mergeLeague({ ...base(), nickname: '  MNMx  ' }).nickname === 'MNMx');
 check('drops a blank toolbar style', !('style' in mergeLeague({ ...base(), style: '' })));
@@ -354,7 +354,9 @@ check('ends with a newline', out.endsWith('\n'));
 // anything rewrites the file byte-for-byte identically, so the only diff a real
 // save produces is the change itself rather than whole-file whitespace churn.
 const onDisk = await readFile(CONFIG_PATH, 'utf8');
-check('an unedited save is a byte-for-byte no-op', out === onDisk,
+// Bar one thing: a commissioner contact still in the file is moved to the
+// private store by the next save (test-commish-contacts.mjs).
+check('an unedited save is a byte-for-byte no-op', out === onDisk.replace(/, "commishContact": "[^"]*"/g, ''),
   out === onDisk ? '' : 'serialize() no longer matches the file\'s hand-written spacing');
 check('array spacing matches the existing style', serialize(undefined, [{ tags: ['a', 'b'] }]).includes('["a", "b"]'));
 check('handles a config with no _readme', JSON.parse(serialize(undefined, [mergeLeague(base())])).leagues.length === 1);

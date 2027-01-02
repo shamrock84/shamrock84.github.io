@@ -6078,6 +6078,34 @@
 		// server treats as no check at all rather than as a mismatch.
 		let leagueConfigSha = null;
 		let authToken = localStorage.getItem(AUTH_TOKEN_KEY) || null;
+		// Commissioner contacts, leagueId -> email or link. Other people's
+		// addresses, so they are in the private store behind the login (GET on
+		// SAVE_LEAGUES_URL), not in the public config or snapshot, and never in
+		// localStorage. Null means not loaded: the Admin tab then hides the
+		// field and a save leaves the stored contacts alone.
+		let commishContacts = null;
+
+		async function loadCommishContacts() {
+			if (!isLoggedIn()) return;
+			const token = authToken;
+			try {
+				const res = await fetch(SAVE_LEAGUES_URL, { cache: 'no-store', headers: { Authorization: `Bearer ${token}` } });
+				if (!res.ok) return;
+				const { contacts } = await res.json();
+				// Logged out (or in again) while this was in flight.
+				if (token !== authToken || !contacts) return;
+				const changed = JSON.stringify(contacts) !== JSON.stringify(commishContacts || {});
+				commishContacts = contacts;
+				// The Rosters card's contact link is already rendered without
+				// them; never rebuild the page under a focused field.
+				const focused = document.activeElement;
+				const typing = focused && /^(INPUT|TEXTAREA|SELECT)$/.test(focused.tagName);
+				if (changed && pageData && !typing) renderGrid();
+			} catch {
+				// Offline or the store is down: the link and the field just
+				// don't appear.
+			}
+		}
 
 		function isLoggedIn() {
 			return !!authToken;
@@ -6097,10 +6125,13 @@
 			// Logging in is the other moment plans become reachable — the page
 			// may have loaded logged out, when syncPlans() does nothing.
 			syncPlans();
+			loadCommishContacts();
 		}
 
 		function doLogout() {
 			authToken = null;
+			commishContacts = null;
+			leagueConfig = null; // the Admin tab's copy carries the contacts too
 			localStorage.removeItem(AUTH_TOKEN_KEY);
 			if (window.shellAuth) window.shellAuth.save(null);
 			clearTimeout(planPushTimer);
@@ -7248,7 +7279,7 @@
 		}
 
 		// Contact link for the needs-contract banner. Two shapes depending on
-		// what commishContact holds: an email address becomes a mailto:
+		// what commishContacts holds for the league: an email address becomes a mailto:
 		// pre-filled with every player this manager has actually pencilled in
 		// a length for (not just every player still missing one; once a real
 		// contractYear lands from a sync, that player drops out here too,
@@ -7264,18 +7295,19 @@
 		function buildContractContactLink(league) {
 			if (!isLoggedIn()) return null;
 			// No contact, no link — deliberately, and not only as a safety net.
-			// Clearing commishContact is how you switch this off for a league
+			// Clearing the contact is how you switch this off for a league
 			// whose commissioner wants to be reached some other way entirely.
 			// It also removes the failure this used to have: a mailto to a
 			// placeholder opens looking entirely normal and reaches nobody.
-			if (!league.commishContact) return null;
+			const savedContact = commishContacts?.[league.id];
+			if (!savedContact) return null;
 			const plans = (league.players || [])
 				.filter((p) => !(Number(p.contractYear) > 0))
 				.map((p) => ({ name: p.name, years: getContractPlan(league.id, p.id) }))
 				.filter((p) => p.years);
 			if (plans.length === 0) return null;
 
-			const contact = league.commishContact.trim();
+			const contact = savedContact.trim();
 			const body = plans.map((p) => `${p.name}: ${p.years} year${p.years === '1' ? '' : 's'}`).join('\n');
 
 			// That league's own season — during the rollover window it can
@@ -19396,12 +19428,23 @@
 			try {
 				// Cache-bust for the same reason data/rosters.json does: Pages'
 				// CDN will happily serve the pre-save copy otherwise.
-				const res = await fetch(`${LEAGUES_CONFIG_URL}?t=${Date.now()}`, { cache: 'no-store' });
+				const [res] = await Promise.all([
+					fetch(`${LEAGUES_CONFIG_URL}?t=${Date.now()}`, { cache: 'no-store' }),
+					loadCommishContacts(),
+				]);
 				if (!res.ok) throw new Error(`HTTP ${res.status}`);
 				// Hashed from the raw bytes, not a re-serialization, so it matches
 				// the sha GitHub holds for the file Pages served.
 				const bytes = new Uint8Array(await res.arrayBuffer());
 				leagueConfig = JSON.parse(new TextDecoder().decode(bytes));
+				// Laid over the leagues so the contact edits and dirty-tracks
+				// like any other field; adminSavePayload takes it off again. A
+				// contact still in the file (not saved since the move) shows
+				// until the next save moves it to the store.
+				for (const league of leagueConfig.leagues || []) {
+					const contact = commishContacts?.[league.id];
+					if (contact) league.commishContact = contact;
+				}
 				leagueConfigSha = await gitBlobSha(bytes).catch(() => null);
 				leagueConfigError = null;
 				if (pageData) renderQuickLinks();
@@ -19410,6 +19453,21 @@
 				leagueConfigSha = null;
 				leagueConfigError = err.message;
 			}
+		}
+
+		// What Save sends: the leagues without their contacts, and only the
+		// contacts that differ from what was loaded ('' clears one). Nothing is
+		// sent for them when they never loaded.
+		function adminSavePayload() {
+			const servedContact = new Map((leagueConfig?.leagues || []).map((l) => [String(l.id), l.commishContact || '']));
+			const changes = {};
+			const leagues = adminDraft.map(({ commishContact, ...league }) => {
+				const id = String(league.id ?? '').trim();
+				const contact = (commishContact || '').trim();
+				if (commishContacts && id && contact !== (servedContact.get(id) || '')) changes[id] = contact;
+				return league;
+			});
+			return { leagues, quickLinks: adminLinksDraft, commishContacts: changes, baseSha: leagueConfigSha };
 		}
 
 		// git's object id for a file: SHA-1 over "blob <length>\0" + the bytes.
@@ -19486,10 +19544,11 @@
 				problemsEl.innerHTML = '';
 				problemsEl.classList.add('hidden');
 				try {
+					const payload = adminSavePayload();
 					const res = await fetch(SAVE_LEAGUES_URL, {
 						method: 'POST',
 						headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
-						body: JSON.stringify({ leagues: adminDraft, quickLinks: adminLinksDraft, baseSha: leagueConfigSha }),
+						body: JSON.stringify(payload),
 					});
 					const body = await res.json().catch(() => ({}));
 					if (res.status === 401) {
@@ -19506,6 +19565,13 @@
 						throw new Error(body.error || `HTTP ${res.status}`);
 					}
 					leagueConfig.leagues = JSON.parse(JSON.stringify(adminDraft));
+					if (commishContacts) {
+						for (const league of leagueConfig.leagues) {
+							const id = String(league.id).trim();
+							if (league.commishContact) commishContacts[id] = league.commishContact;
+							else delete commishContacts[id];
+						}
+					}
 					leagueConfig.quickLinks = JSON.parse(JSON.stringify(adminLinksDraft));
 					renderQuickLinks();
 					// What this session now has is the version just committed, so the
@@ -20003,7 +20069,9 @@
 					// a link (opened as-is) — the latter is for a commissioner who'd
 					// rather be reached some other way, e.g. a Discord invite or a
 					// slack://channel?team=…&id=… deep link straight to their DM.
-					if (league.type === 'salarycap') {
+					// Hidden when the stored contacts didn't load: an empty box would
+					// read as "none set". Kept behind the login, not in the config.
+					if (league.type === 'salarycap' && commishContacts) {
 						field('Commissioner contact', adminText(league.commishContact, 'name@example.com, https://…, or slack://…', (v) => { league.commishContact = v || undefined; }), 'wide');
 					}
 
@@ -21227,6 +21295,7 @@
 				// on another device. Not awaited — a slow or unreachable store
 				// must not hold up the page.
 				syncPlans();
+				loadCommishContacts();
 				// Same reasoning — the digest already rendered off the sync
 				// snapshot alone, and this only refines it once game states
 				// are in.
